@@ -2,7 +2,7 @@ import { ucapsaBrand, ucapsaColorKeyPalette, withAlpha } from '../../constants/b
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Calendar, type DateData } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -15,6 +15,7 @@ import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { getVisibleAnnouncements } from '../../services/announcements.service';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
+import { readPublicCalendar, refreshPublicCalendar } from '../../services/offline/public-calendar-repository';
 import { getVisibleEventOccurrenceCancellations } from '../../services/event-occurrence-cancellations.service';
 import { getVisibleEvents } from '../../services/events.service';
 import { clientReadKeys, readClientResource, writeClientResource, type CalendarClassesOfflineSnapshot } from '../../services/client-read-cache.service';
@@ -125,6 +126,12 @@ function practiceTimeLabel(value: string) {
 }
 
 export default function CalendarScreen() {
+  const { user, role } = useSession();
+  // A change of account or role must reset all calendar and roster UI state.
+  return <CalendarContent key={`${user?.id ?? 'public'}:${role ?? 'guest'}`} />;
+}
+
+function CalendarContent() {
   const { date: dateParam } = useLocalSearchParams<{ date?: string | string[] }>();
   const requestedDate = Array.isArray(dateParam) ? dateParam[0] ?? null : dateParam ?? null;
   const { user, role, isAdmin, isStaff } = useSession();
@@ -189,9 +196,12 @@ export default function CalendarScreen() {
     }
   }, [requestedDate]);
 
-    const cacheScope = user?.id ?? 'public';
+  const cacheScope = user?.id ?? 'public';
+  const calendarLoadRun = useRef(0);
 
   const loadCalendarData = useCallback(async () => {
+    const runId = ++calendarLoadRun.current;
+    const isCurrent = () => calendarLoadRun.current === runId;
     setError(null);
     setClassLoadWarning(null);
     setAdminRosterWarning(null);
@@ -199,14 +209,16 @@ export default function CalendarScreen() {
     setPracticeLoadWarning(null);
     setUsingSavedData(false);
 
+    const publicCalendar = cacheScope === 'public' ? readPublicCalendar() : null;
     const [eventCache, eventCancellationCache, announcementCache, classCache, localPracticeActivity] = await Promise.all([
-      readClientResource<UcapsaEvent[]>(cacheScope, clientReadKeys.calendarEvents),
-      readClientResource<EventOccurrenceCancellation[]>(cacheScope, clientReadKeys.calendarEventCancellations),
+      publicCalendar ? publicCalendar.then(snapshot => snapshot ? { data: snapshot.data.events, saved_at: snapshot.saved_at } : null) : readClientResource<UcapsaEvent[]>(cacheScope, clientReadKeys.calendarEvents),
+      publicCalendar ? publicCalendar.then(snapshot => snapshot ? { data: snapshot.data.cancellations, saved_at: snapshot.saved_at } : null) : readClientResource<EventOccurrenceCancellation[]>(cacheScope, clientReadKeys.calendarEventCancellations),
       cacheScope === 'public' ? readPublicAnnouncements() : readClientResource<Announcement[]>(cacheScope, clientReadKeys.announcements),
       readClientResource<CalendarClassesOfflineSnapshot>(cacheScope, clientReadKeys.calendarClasses),
       user && !isAdmin ? getCachedMyPracticeActivity(user.id) : Promise.resolve(null),
     ]);
 
+    if (!isCurrent()) return;
     setCalendarSources({
       events: Boolean(eventCache),
       eventCancellations: Boolean(eventCancellationCache),
@@ -227,10 +239,14 @@ export default function CalendarScreen() {
       setLoading(false);
     }
 
+    // The visitor can navigate dates even before any snapshot has been downloaded.
+    if (cacheScope === 'public') setLoading(false);
+
+    const publicRefresh = cacheScope === 'public' ? refreshPublicCalendar() : null;
     const [eventResult, eventCancellationResult, announcementResult, classResult, practiceResult, adminRosterResult] = await Promise.allSettled([
-      withOperationTimeout(getVisibleEvents(), DEFAULT_READ_TIMEOUT_MS, 'calendar-events'),
+      withOperationTimeout(publicRefresh ? publicRefresh.then(snapshot => snapshot.data.events) : getVisibleEvents(), DEFAULT_READ_TIMEOUT_MS, 'calendar-events'),
       withOperationTimeout(
-        getVisibleEventOccurrenceCancellations(),
+        publicRefresh ? publicRefresh.then(snapshot => snapshot.data.cancellations) : getVisibleEventOccurrenceCancellations(),
         DEFAULT_READ_TIMEOUT_MS,
         'calendar-event-cancellations',
       ),
@@ -248,25 +264,31 @@ export default function CalendarScreen() {
         : Promise.resolve([] as ProgramEnrollmentWithDetails[]),
     ]);
 
+    if (!isCurrent()) return;
     if (eventResult.status === 'fulfilled') {
       setCalendarSources((current) => ({ ...current, events: true }));
       setEvents(eventResult.value);
-      const stored = await writeClientResource(cacheScope, clientReadKeys.calendarEvents, eventResult.value);
-      setSavedAt(stored.saved_at);
+      if (cacheScope !== 'public') {
+        const stored = await writeClientResource(cacheScope, clientReadKeys.calendarEvents, eventResult.value);
+        if (!isCurrent()) return;
+        setSavedAt(stored.saved_at);
+      }
     }
     if (eventCancellationResult.status === 'fulfilled') {
       setCalendarSources((current) => ({ ...current, eventCancellations: true }));
       setEventCancellations(eventCancellationResult.value);
-      await writeClientResource(
-        cacheScope,
-        clientReadKeys.calendarEventCancellations,
-        eventCancellationResult.value,
-      );
+      if (cacheScope !== 'public') {
+        await writeClientResource(cacheScope, clientReadKeys.calendarEventCancellations, eventCancellationResult.value);
+        if (!isCurrent()) return;
+      }
     }
     if (announcementResult.status === 'fulfilled') {
       setCalendarSources((current) => ({ ...current, announcements: true }));
       setAnnouncements(announcementResult.value);
-      if (cacheScope !== 'public') await writeClientResource(cacheScope, clientReadKeys.announcements, announcementResult.value);
+      if (cacheScope !== 'public') {
+        await writeClientResource(cacheScope, clientReadKeys.announcements, announcementResult.value);
+        if (!isCurrent()) return;
+      }
     }
     if (classResult.status === 'fulfilled') {
       setCalendarSources((current) => ({ ...current, classes: true }));
@@ -279,6 +301,7 @@ export default function CalendarScreen() {
       setProgramSchedules(snapshot.schedules);
       setClassCancellations(snapshot.cancellations);
       await writeClientResource(cacheScope, clientReadKeys.calendarClasses, snapshot);
+      if (!isCurrent()) return;
     }
     if (adminRosterResult.status === 'fulfilled') {
       setAdminProgramRows(adminRosterResult.value);
@@ -309,7 +332,7 @@ export default function CalendarScreen() {
       classFailed && !classCache &&
       usablePracticeEntries === 0;
 
-    if (noUsableData) {
+    if (noUsableData && cacheScope !== 'public') {
       setError(friendlyReadError('No se pudo cargar el calendario.'));
     } else {
       if (classFailed) setClassLoadWarning('Las clases no se pudieron actualizar.');
@@ -339,8 +362,14 @@ export default function CalendarScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadCalendarData();
-      return undefined;
-    }, [loadCalendarData]),
+      let previousState = AppState.currentState;
+      const subscription = cacheScope === 'public' ? AppState.addEventListener('change', state => {
+        const resumed = state === 'active' && previousState !== 'active';
+        previousState = state;
+        if (resumed) void loadCalendarData();
+      }) : null;
+      return () => { calendarLoadRun.current += 1; subscription?.remove(); };
+    }, [cacheScope, loadCalendarData]),
   );
 
   const loadClientClassContext = useCallback(async () => {

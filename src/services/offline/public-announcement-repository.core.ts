@@ -1,5 +1,6 @@
 import type { Announcement } from '../../types/app.types';
 import type { PublicSnapshotStore } from './public-announcement-store.types';
+import { createPublicSnapshotRepository } from './public-snapshot-repository.core';
 
 function isPublic(value: unknown): value is Announcement {
   if (!value || typeof value !== 'object') return false;
@@ -18,22 +19,5 @@ function publicRows(rows: unknown): Announcement[] {
 }
 
 export function createPublicAnnouncementRepository(store: PublicSnapshotStore, fetchPublished: () => Promise<Announcement[]>) {
-  async function read() {
-    const row = await store.read();
-    if (!row) return null;
-    if (typeof row.saved_at !== 'string') throw new Error('Invalid snapshot timestamp');
-    return { data: publicRows(JSON.parse(row.payload)), saved_at: row.saved_at };
-  }
-  let inFlight: ReturnType<typeof read> | null = null;
-  function refresh() {
-    if (inFlight) return inFlight;
-    inFlight = (async () => {
-      const rows = publicRows(await fetchPublished());
-      await store.replace({ payload: JSON.stringify(rows), saved_at: new Date().toISOString() });
-      // UI receives the persisted source, not the network response.
-      return read();
-    })().finally(() => { inFlight = null; });
-    return inFlight;
-  }
-  return { read, refresh };
+  return createPublicSnapshotRepository(store, fetchPublished, publicRows);
 }
