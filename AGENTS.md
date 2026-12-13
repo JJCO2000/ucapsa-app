@@ -29,3 +29,13 @@ Rules:
 7. Keep `npm run check:ci-policy` passing. Any intentional exception requires an explicit policy change, not a bypass.
 
 The Preview OTA workflow `.github/workflows/publish-preview.yml` has one explicit exception: besides `workflow_dispatch`, it may react to the deliberate command `/publish-preview` only when the comment is created by `JJCO2000` on issue `#28`. The workflow must continue checking the exact event, action, issue number, actor and command, must check out canonical `main`, and must publish only to the `preview` channel/environment. Any broader `issue_comment` publication trigger requires an explicit policy change.
+
+## Offline-first by design (approved 2026-12-13)
+
+- **Offline-first is a permanent architectural requirement**, not a per-screen fallback. Public navigation and authorized, available local reads must not wait for the network, successful session refresh, or a remote request to fail. Preserve existing authorization boundaries; never unlock private or staff data with a cached role alone.
+- Read through a domain repository backed by persistent local storage; synchronize remote results into that store, then update the UI from it. Supabase remains the canonical authority for shared business records and permissions. Do not create parallel editable sources of truth.
+- Before changing any module, classify each operation as local read, durable deferred write, or online-only verification. Persist deferrable actions before sending; retain stable operation IDs, account isolation, explicit pending/rejected states, retry and conflict handling. Never silently lose pending work or claim a server-confirmed result without confirmation.
+- Keep public data and account-scoped caches separate; minimize private data, protect secrets, enforce logout/revocation and retention, and never use stale data to authorize payments, publish official content, grant roles, or verify bank information.
+- New/changed routes must include offline behavior and acceptance evidence: cold launch, cached read, missing snapshot, network reconnect in foreground, app restart, identity isolation, retries without duplicates, and relevant platform coverage. Validate device behavior independently of CI. Background jobs are opportunistic, never the only recovery path.
+- Migrate incrementally; preserve existing working caches and outboxes until parity is demonstrated. No blanket refactor, dependency upgrade, production migration, build or publication is authorized by this rule.
+- Read [the detailed offline-first plan](docs/architecture/OFFLINE_FIRST.md) and [SSOT](docs/UCAPSA_SYSTEM_SSOT.md) before implementation.
