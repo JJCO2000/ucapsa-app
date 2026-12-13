@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import type { ProgramSchedule, ProgramScheduleVersion, UcapsaProgram } from '../types/app.types';
 import {
+  buildProgramScheduleTimeline,
   effectiveVersionForDate,
   localTodayKey,
   normalizeProgram,
@@ -67,43 +68,10 @@ export async function getProgramSchedules(
 
 export async function getProgramScheduleTimeline(): Promise<ProgramSchedule[]> {
   const bundle = await loadScheduleBasesAndVersions();
-  const bySchedule = new Map(bundle.schedules.map((schedule) => [schedule.id, schedule]));
-  const rows = bundle.versions
-    .filter((version) => !version.retired_at)
-    .map((version) => {
-      const base = bySchedule.get(version.schedule_id);
-      return base ? overlayScheduleVersion(base, version) : null;
-    })
-    .filter(Boolean) as ProgramSchedule[];
-
-  const versionedIds = new Set(rows.map((schedule) => schedule.id));
-  for (const base of bundle.schedules) {
-    if (!versionedIds.has(base.id)) rows.push(base);
-  }
-
-  return [...rows].sort((a, b) =>
-    a.program_id.localeCompare(b.program_id)
-    || a.sequence_order - b.sequence_order
-    || String(a.effective_from ?? '').localeCompare(String(b.effective_from ?? ''))
-    || a.start_time.localeCompare(b.start_time),
-  );
+  return buildProgramScheduleTimeline(bundle);
 }
 
-export function getProgramScheduleFromTimeline(
-  timeline: ProgramSchedule[],
-  scheduleId: string,
-  dateKey: string,
-) {
-  return timeline
-    .filter((schedule) => schedule.id === scheduleId)
-    .filter((schedule) =>
-      (!schedule.effective_from || schedule.effective_from <= dateKey)
-      && (!schedule.effective_to || schedule.effective_to >= dateKey),
-    )
-    .sort((a, b) =>
-      String(b.effective_from ?? '').localeCompare(String(a.effective_from ?? '')),
-    )[0] ?? null;
-}
+export { getProgramScheduleFromTimeline } from './programs.domain';
 
 export async function changeProgramScheduleFromDate(
   scheduleId: string,

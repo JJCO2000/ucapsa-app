@@ -16,6 +16,7 @@ import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { getVisibleAnnouncements } from '../../services/announcements.service';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
 import { readPublicCalendar, refreshPublicCalendar } from '../../services/offline/public-calendar-repository';
+import { readPublicClasses, refreshPublicClasses } from '../../services/offline/public-classes-repository';
 import { getVisibleEventOccurrenceCancellations } from '../../services/event-occurrence-cancellations.service';
 import { getVisibleEvents } from '../../services/events.service';
 import { clientReadKeys, readClientResource, writeClientResource, type CalendarClassesOfflineSnapshot } from '../../services/client-read-cache.service';
@@ -214,7 +215,7 @@ function CalendarContent() {
       publicCalendar ? publicCalendar.then(snapshot => snapshot ? { data: snapshot.data.events, saved_at: snapshot.saved_at } : null) : readClientResource<UcapsaEvent[]>(cacheScope, clientReadKeys.calendarEvents),
       publicCalendar ? publicCalendar.then(snapshot => snapshot ? { data: snapshot.data.cancellations, saved_at: snapshot.saved_at } : null) : readClientResource<EventOccurrenceCancellation[]>(cacheScope, clientReadKeys.calendarEventCancellations),
       cacheScope === 'public' ? readPublicAnnouncements() : readClientResource<Announcement[]>(cacheScope, clientReadKeys.announcements),
-      readClientResource<CalendarClassesOfflineSnapshot>(cacheScope, clientReadKeys.calendarClasses),
+      cacheScope === 'public' ? readPublicClasses() : readClientResource<CalendarClassesOfflineSnapshot>(cacheScope, clientReadKeys.calendarClasses),
       user && !isAdmin ? getCachedMyPracticeActivity(user.id) : Promise.resolve(null),
     ]);
 
@@ -252,7 +253,9 @@ function CalendarContent() {
       ),
       withOperationTimeout(cacheScope === 'public' ? refreshPublicAnnouncements().then(snapshot => snapshot.data) : getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'calendar-announcements'),
       withOperationTimeout(
-        Promise.all([getPrograms(), getProgramScheduleTimeline(), getProgramClassCancellations()]),
+        cacheScope === 'public'
+          ? refreshPublicClasses().then(({ data }) => data)
+          : Promise.all([getPrograms(), getProgramScheduleTimeline(), getProgramClassCancellations()]).then(([programs, schedules, cancellations]) => ({ programs, schedules, cancellations })),
         DEFAULT_READ_TIMEOUT_MS,
         'calendar-classes',
       ),
@@ -292,16 +295,14 @@ function CalendarContent() {
     }
     if (classResult.status === 'fulfilled') {
       setCalendarSources((current) => ({ ...current, classes: true }));
-      const snapshot: CalendarClassesOfflineSnapshot = {
-        programs: classResult.value[0],
-        schedules: classResult.value[1],
-        cancellations: classResult.value[2],
-      };
+      const snapshot: CalendarClassesOfflineSnapshot = classResult.value;
       setPrograms(snapshot.programs);
       setProgramSchedules(snapshot.schedules);
       setClassCancellations(snapshot.cancellations);
-      await writeClientResource(cacheScope, clientReadKeys.calendarClasses, snapshot);
-      if (!isCurrent()) return;
+      if (cacheScope !== 'public') {
+        await writeClientResource(cacheScope, clientReadKeys.calendarClasses, snapshot);
+        if (!isCurrent()) return;
+      }
     }
     if (adminRosterResult.status === 'fulfilled') {
       setAdminProgramRows(adminRosterResult.value);
