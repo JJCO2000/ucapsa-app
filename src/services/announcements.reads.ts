@@ -128,6 +128,10 @@ export function rankHomeAnnouncements(items: Announcement[], limit = 1, now = ne
   ).slice(0, Math.max(0, limit));
 }
 
+export function selectVisibleAnnouncements(rows: Announcement[], now = new Date()) {
+  return sortVisibleAnnouncements(filterCurrentVisibleAnnouncements(rows, now));
+}
+
 export async function getVisibleAnnouncements(limit?: number): Promise<Announcement[]> {
   let query = supabase
     .from('announcements')
@@ -142,8 +146,7 @@ export async function getVisibleAnnouncements(limit?: number): Promise<Announcem
   const { data, error } = await query;
   if (error) throw error;
 
-  const current = filterCurrentVisibleAnnouncements((data ?? []).map(normalizeAnnouncement));
-  const sorted = sortVisibleAnnouncements(current);
+  const sorted = selectVisibleAnnouncements((data ?? []).map(normalizeAnnouncement));
   return limit ? sorted.slice(0, limit) : sorted;
 }
 
