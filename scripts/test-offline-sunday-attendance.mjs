@@ -85,7 +85,7 @@ const scanner=load('src/components/attendance/AttendanceScanner.tsx',{
   '../../hooks/useSession':{useSession:()=>({user,role:'member',isAdmin:false,loading:true,localReadOnly:true,isOfflineFallback:true,usingCachedProfile:true})},
   '../../services/attendance-outbox.service':outbox,
   '../../services/attendance-sync.service':{flushPendingAttendanceOperations:failNetwork,syncAttendanceOperation:failNetwork,confirmPendingClassAttendance:failNetwork},
-  '../../services/client-read-cache.service':{clientReadKeys:{programs:'programs',membership:'membership'},readClientResource:async (_,key)=>({data:key==='programs'?[row]:{status:'active'}})},
+  '../../services/client-read-cache.service':{clientReadKeys:{programs:'programs',membership:'membership'},subscribeClientResource:()=>()=>{},readClientResource:async (_,key)=>({data:key==='programs'?[row]:{status:'active'}})},
   '../../services/memberships.service':{getMyMembership:failNetwork},
   '../../services/programs.service':{...qrDomain,getMyProgramEnrollments:failNetwork,getProgramEnrollmentDogName:()=> 'Perro',getProgramLevelLabel:()=> 'Básico'},
   '../../utils/async.utils':asyncUtils,
@@ -105,6 +105,9 @@ assert.equal(sends,0);
 const capture=queued[0];
 assert.equal((await outbox.queueClassAttendance({userId:A,token:'official-qr',enrollmentId:row.enrollment.id})).id,capture.id,'double scan coalesced');
 outbox=reopen();sync=syncFor(outbox);
+let observedA=0, observedB=0, lastOutbox;
+const unsubscribeA=outbox.subscribeAttendanceOutbox(A,items=>{observedA++;lastOutbox=items});
+const unsubscribeB=outbox.subscribeAttendanceOutbox(B,()=>{observedB++});
 assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,2,'restart preserves captures');
 assert.equal((await outbox.readAttendanceOutboxStrict(B)).length,0);
 account=B;online=true;
@@ -120,12 +123,27 @@ assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,2);
 await Promise.all([sync.flushPendingAttendanceOperations(A),sync.flushPendingAttendanceOperations(A)]);
 assert.equal(accepted.size,2,'exactly one server record per class/visit');
 assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,0);
+assert.equal(lastOutbox.length,0, 'observer receives queue removal after durable sync');
+assert.equal(observedB,0, 'other accounts do not receive changes');
 assert.equal(accepted.get(capture.id).args.p_captured_at,capture.capturedAt);
 const old=await outbox.queueClassAttendance({userId:A,token:'qr',enrollmentId:'old-card'});
 rejectOld=true;await sync.flushPendingAttendanceOperations(A);
 assert.equal((await outbox.readAttendanceOutboxStrict(A))[0].state,'rejected');
 assert.equal((await outbox.readAttendanceOutboxStrict(A))[0].id,old.id);
+const changesBeforeDiskFailure=observedA;
 failingDisk=true;
 await assert.rejects(outbox.queueClassAttendance({userId:A,token:'qr',enrollmentId:'other-card'}),/no se pudo guardar/i);
 assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,1);
+assert.equal(observedA,changesBeforeDiskFailure,'no event on failed persistence');
+unsubscribeA();unsubscribeB();
+failingDisk=false;
+const cache=load('src/services/client-read-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag});
+let updated,otherEvents=0;
+const stopCache=cache.subscribeClientResource(A,cache.clientReadKeys.programs,data=>{updated=data});
+const stopOther=cache.subscribeClientResource(B,cache.clientReadKeys.programs,()=>{otherEvents++});
+await cache.writeClientResource(A,cache.clientReadKeys.programs,[{confirmed:1}]);
+assert.equal(updated[0].confirmed,1);assert.equal(otherEvents,0);
+failingDisk=true;await cache.writeClientResource(A,cache.clientReadKeys.programs,[{confirmed:2}]);
+assert.equal(updated[0].confirmed,1,'no speculative update when disk fails');
+stopCache();stopOther();
 console.log('PASS: restricted native camera, class + visit, immediate local feedback, disk/restart, double scan, account isolation, lost ack/replay, preserved rejection and failed disk');

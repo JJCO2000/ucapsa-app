@@ -23,6 +23,7 @@ import {
 } from '../services/offline-identity.service';
 import { readCachedProfile, removeCachedProfile, writeCachedProfile } from '../services/profile-cache.service';
 import type { AppRole, UserProfile } from '../types/app.types';
+import { subscribeToNetworkRecovery } from '../services/network-recovery.service';
 import { withOperationTimeout, isLikelyNetworkError } from '../utils/async.utils';
 
 const SESSION_BOOT_TIMEOUT_MS = 4_000;
@@ -604,19 +605,21 @@ export function SessionProvider({ children }: SessionProviderProps) {
     return result.status;
   }
 
-  // Retry through the single startup path; no second identity restoration path.
+  // Listen throughout the provider lifetime, including the first offline boot.
+  // The grant still opens immediately; this only requests the existing Auth path.
+  const recoveryRef = useRef(() => {});
+  recoveryRef.current = () => {
+    if ((isOfflineFallback || usingCachedProfile) && !loading && !signingOutRef.current) retryStartup();
+  };
   useEffect(() => {
-    if (!isOfflineFallback && !usingCachedProfile) return;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && !signingOutRef.current) retryStartup();
+      if (state === 'active') recoveryRef.current();
     });
-    // A device can regain connectivity without leaving the app. Retry only
-    // while foregrounded and not already recovering the session.
-    const timer = setInterval(() => {
-      if (AppState.currentState === 'active' && !loading && !signingOutRef.current) retryStartup();
-    }, 60_000);
-    return () => { subscription.remove(); clearInterval(timer); };
-  }, [isOfflineFallback, usingCachedProfile, loading]);
+    const unsubscribeNetwork = subscribeToNetworkRecovery(() => {
+      if (AppState.currentState === 'active') recoveryRef.current();
+    });
+    return () => { subscription.remove(); unsubscribeNetwork(); };
+  }, []);
 
   const value = useMemo<SessionContextValue>(
     () => ({

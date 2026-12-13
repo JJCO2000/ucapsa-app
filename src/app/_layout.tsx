@@ -14,7 +14,7 @@ import { useNotificationNavigation } from '../hooks/useNotificationNavigation';
 import { SessionProvider, useSession } from '../hooks/useSession';
 import { MemberAppearanceProvider } from '../hooks/useMemberAppearance';
 import { flushPendingAttendanceOperations } from '../services/attendance-sync.service';
-import { readAttendanceOutboxStrict } from '../services/attendance-outbox.service';
+import { subscribeToNetworkRecovery } from '../services/network-recovery.service';
 import { refreshAttendanceReads, warmClientOfflineData } from '../services/client-offline-sync.service';
 import { flushPendingPracticeSessions } from '../services/practice.service';
 import { flushPendingValueExposures } from '../services/value-exposure-outbox.service';
@@ -28,7 +28,11 @@ function RootNavigator() {
   useNotificationNavigation(!loading && !startupError && !isOfflineFallback && Boolean(user) && !usingCachedProfile && !localReadOnly && (!isStaff || isTrainer));
 
   useEffect(() => {
-    if (loading || startupError || isOfflineFallback || !user || isStaff || usingCachedProfile || localReadOnly || warmedUserRef.current === user.id) return;
+    if (loading || startupError || isOfflineFallback || !user || isStaff || usingCachedProfile || localReadOnly) {
+      warmedUserRef.current = null;
+      return;
+    }
+    if (warmedUserRef.current === user.id) return;
     warmedUserRef.current = user.id;
 
     void warmClientOfflineData(user.id).catch((error) => {
@@ -39,34 +43,34 @@ function RootNavigator() {
   useEffect(() => {
     if (loading || startupError || isOfflineFallback || !user || isStaff || usingCachedProfile || localReadOnly) return;
 
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      const previousState = appStateRef.current;
-      appStateRef.current = nextState;
-      if (nextState !== 'active' || previousState === 'active') return;
-
+    let active = true;
+    let running = false;
+    let rerun = false;
+    appStateRef.current = AppState.currentState;
+    const retryPending = () => {
+      if (!active || AppState.currentState !== 'active') return;
+      if (running) { rerun = true; return; }
+      running = true;
       void Promise.allSettled([
-        flushPendingAttendanceOperations(user.id).then(async result => { if (result.synced > 0) await refreshAttendanceReads(user.id); }),
+        flushPendingAttendanceOperations(user.id).then(async result => { if (active && result.synced > 0) await refreshAttendanceReads(user.id); }),
         flushPendingPracticeSessions(user.id),
         flushPendingValueExposures(user.id),
       ]).then((results) => {
         if (results.some((result) => result.status === 'rejected')) {
           devWarn('Could not retry one or more UCAPSA offline queues.');
         }
+      }).finally(() => {
+        running = false;
+        if (rerun) { rerun = false; retryPending(); }
       });
+    };
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const previousState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (nextState === 'active' && previousState !== 'active') retryPending();
     });
-
-    let active = true;
-    let running = false;
-    const timer = setInterval(() => {
-      if (!active || running || AppState.currentState !== 'active') return;
-      running = true;
-      void readAttendanceOutboxStrict(user.id).then(async items => {
-        if (!active || !items.some(item => item.state === 'pending')) return;
-        const result = await flushPendingAttendanceOperations(user.id);
-        if (active && result.synced > 0) await refreshAttendanceReads(user.id);
-      }).catch(error => devWarn('Could not retry pending attendance.', error)).finally(() => { running = false; });
-    }, 60_000);
-    return () => { active = false; subscription.remove(); clearInterval(timer); };
+    const unsubscribeNetwork = subscribeToNetworkRecovery(retryPending);
+    return () => { active = false; subscription.remove(); unsubscribeNetwork(); };
   }, [isOfflineFallback, isStaff, loading, startupError, user, usingCachedProfile, localReadOnly]);
 
   // During local customer-only access or unverified profile, never mount

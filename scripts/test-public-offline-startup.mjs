@@ -66,7 +66,7 @@ const root = load('src/app/_layout.tsx', {
   '../components/domain/PreregistrationLinkPrompt':{PreregistrationLinkPrompt:'PreregistrationLinkPrompt'},
   '../components/layout/PublicStartupShell':{PublicStartupShell},
   '../components/attendance/AttendanceScanner':{AttendanceScanner:'AttendanceScanner'},
-  '../services/attendance-outbox.service':{readAttendanceOutboxStrict:noop},
+  '../services/network-recovery.service':{subscribeToNetworkRecovery:()=>noop},
   '../components/layout/LocalCustomerReadShell':{LocalCustomerReadShell:'LocalCustomerReadShell'},
   '../components/layout/WebAppShell':{WebAppShell:'WebAppShell'},
   '../components/ui/LoadingScreen':{LoadingScreen:'LoadingScreen'},

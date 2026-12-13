@@ -13,6 +13,7 @@ import {
   discardAttendanceOperation,
   getPendingAttendanceOperations,
   readAttendanceOutboxStrict,
+  subscribeAttendanceOutbox,
   queueClassAttendance,
   queueMemberVisit,
   type PendingAttendanceOperation,
@@ -28,6 +29,7 @@ import {
   createMembershipOfflineSummary,
   readClientResource,
   sanitizeProgramRowsForCache,
+  subscribeClientResource,
   writeClientResource,
   type MembershipOfflineSummary,
 } from '../../services/client-read-cache.service';
@@ -216,15 +218,18 @@ export function AttendanceScanner({ screenFocused, onBack, onLogin, onAdmin, onR
   }, [screenFocused, loadData]);
 
   useEffect(() => {
-    if (!screenFocused || !user || localOnly || registering || choices.length > 0 || !outbox.some(item => item.state === 'pending')) return;
-    let active = true;
-    const timer = setInterval(() => {
-      void readAttendanceOutboxStrict(user.id).then(items => {
-        if (active && JSON.stringify(items) !== JSON.stringify(outbox)) void loadData();
-      }).catch(error => devWarn('Could not refresh pending attendance display.', error));
-    }, 2_000);
-    return () => { active = false; clearInterval(timer); };
-  }, [user, screenFocused, localOnly, registering, choices.length, outbox, loadData]);
+    if (!screenFocused || !user || isAdmin) return;
+    const stopOutbox = subscribeAttendanceOutbox(user.id, items => {
+      setOutbox(items);
+      if (!items.some(item => item.state === 'pending')) {
+        setFeedback(current => current?.kind === 'connection' && /^(Registro guardado|Visita guardada|Confirmación pendiente)/.test(current.title) ? null : current);
+      }
+    });
+    const stopPrograms = subscribeClientResource<ProgramEnrollmentWithDetails[]>(user.id, clientReadKeys.programs, rows => {
+      setEnrollments(rows.filter(item => item.enrollment.user_id === user.id));
+    });
+    return () => { stopOutbox(); stopPrograms(); };
+  }, [user, screenFocused, isAdmin]);
 
   function resetScanner() {
     scanLockRef.current = false;
