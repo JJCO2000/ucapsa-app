@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+function load(file, dependencies={}) {
+  const exports={};
+  const source=fs.readFileSync(file,'utf8');
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,{exports,JSON,Date,Array,Set,Error,Number,require:name=>{assert.ok(name in dependencies);return dependencies[name];}});
+  return exports;
+}
+const common=load('src/services/offline/public-snapshot-repository.core.ts');
+const {createPublicCalendarRepository}=load('src/services/offline/public-calendar-repository.core.ts',{'./public-snapshot-repository.core':common});
+const event=(id,audience='public')=>({id,title:'event',audience,is_published:true,archived_at:null,start_date:'2026-12-13T18:00:00Z',repeat_type:'weekly',repeat_limit:4,created_by:'synthetic'});
+const cancellation=(id,event_id)=>({id,event_id,occurrence_start:'2026-12-20T18:00:00Z',restored_at:null,cancelled_by:'synthetic',restored_by:null,reason:'synthetic'});
+let saved=null,calls=0,fail=false,diskFail=false;
+let next={events:[event('e')],cancellations:[cancellation('c','e')]};
+const store={read:async()=>saved,replace:async value=>{if(diskFail)throw Error('disk failure');saved=value;}};
+const fetcher=async()=>{calls++;if(fail)throw Error('network');return next;};
+let repo=createPublicCalendarRepository(store,fetcher);
+assert.equal(await repo.read(),null);assert.equal(calls,0);
+const [one,two]=await Promise.all([repo.refresh(),repo.refresh()]);assert.equal(calls,1);assert.equal(one.data.events[0].repeat_limit,4);assert.equal(two.data.cancellations[0].cancelled_by,null);
+repo=createPublicCalendarRepository(store,fetcher);fail=true;assert.equal((await repo.read()).data.cancellations[0].id,'c');assert.equal(calls,1);
+await assert.rejects(repo.refresh(),/network/);assert.equal((await repo.read()).data.events[0].id,'e');
+fail=false;next={events:[event('private','members')],cancellations:[]};await assert.rejects(repo.refresh(),/Invalid public calendar/);
+next={events:[event('another')],cancellations:[cancellation('orphan','e')]};await assert.rejects(repo.refresh(),/Cancellation not in public/);
+next={events:[event('e'),event('e')],cancellations:[]};await assert.rejects(repo.refresh(),/Duplicate/);
+assert.equal((await repo.read()).data.cancellations.length,1);
+next={events:[event('e')],cancellations:[]};diskFail=true;await assert.rejects(repo.refresh(),/disk failure/);assert.equal((await repo.read()).data.cancellations.length,1);
+diskFail=false;await repo.refresh();assert.equal((await repo.read()).data.cancellations.length,0);
+next={events:[],cancellations:[]};await repo.refresh();assert.equal((await repo.read()).data.events.length,0);assert.equal((await repo.read()).data.cancellations.length,0);
+console.log('PASS: public calendar local read, single refresh, recurrence metadata, atomic event/cancellation snapshot, private/orphan/duplicate rejection, failed refresh and restored/deleted rows');
