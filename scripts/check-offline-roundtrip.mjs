@@ -24,7 +24,7 @@ function mustNot(rel, pattern, message) {
 // Offline cold start: local identity may open cached views, never authorize server operations.
 for (const token of [
   'rememberVerifiedLocalUser', 'readVerifiedLocalUser', 'clearVerifiedLocalUser',
-  'isBackendUnreachable', 'AsyncStorage', 'user_id',
+  'offlineIdentityStorage', 'AsyncStorage', 'user_id',
 ]) {
   if (!read('src/services/offline-identity.service.ts').includes(token)) {
     failures.push('No hay identidad local durable o falta control de seguridad: ' + token);

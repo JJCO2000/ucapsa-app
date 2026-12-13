@@ -26,8 +26,16 @@ grant=load();assert.equal((await grant.readVerifiedLocalUser()).user.id,id);
 const saved=[...secure.values()][0];const [key]=secure.keys();const [marker]=values.keys();
 values.delete(marker);assert.equal(await grant.readVerifiedLocalUser(),null,'reinstall cannot revive keychain record');
 values.set(marker,JSON.parse(saved).verified_at);
-for(const bad of [{...JSON.parse(saved),role:'admin'},{...JSON.parse(saved),user_id:'invalid'},{...JSON.parse(saved),verified_at:new Date(Date.now()-grant.OFFLINE_GRANT_MAX_AGE_MS-1000).toISOString()},{...JSON.parse(saved),verified_at:new Date(Date.now()+1000).toISOString()}]){
+for(const bad of [{...JSON.parse(saved),role:'admin'},{...JSON.parse(saved),user_id:'invalid'},{...JSON.parse(saved),verified_at:'invalid'}]){
   secure.set(key,JSON.stringify(bad));values.set(marker,bad.verified_at);assert.equal(await grant.readVerifiedLocalUser(),null);
+}
+// A weekly visit, months offline, or a changed device clock never expires the grant.
+for(const offsetDays of [3,7,31,365,-1]) {
+  const old={...JSON.parse(saved),verified_at:new Date(Date.now()-offsetDays*86400000).toISOString()};
+  secure.set(key,JSON.stringify(old));values.set(marker,old.verified_at);
+  grant=load();
+  assert.equal((await grant.readVerifiedLocalUser()).user.id,id,`retained at ${offsetDays} days`);
+  assert.equal((await grant.readVerifiedLocalUser()).role,'member');
 }
 await grant.rememberVerifiedLocalUser(user,'admin');assert.equal(await grant.readVerifiedLocalUser(),null);
 let release;delayWrite=new Promise(resolve=>{release=resolve});
@@ -35,4 +43,4 @@ const writing=grant.rememberVerifiedLocalUser(user,'client');await Promise.resol
 const clearing=grant.clearVerifiedLocalUser();release();await Promise.all([writing,clearing]);
 assert.equal(await grant.readVerifiedLocalUser(),null,'concurrent logout wins over pending write');
 delayWrite=null;await grant.rememberVerifiedLocalUser(user,'client');await grant.clearVerifiedLocalUser();assert.equal(await grant.readVerifiedLocalUser(),null);
-console.log('PASS: secure grant, no legacy trust, expiry, reinstall, no staff access, no email or tokens, logout race');
+console.log('PASS: secure grant, no legacy trust, weekly/year-old grant retained, reinstall, no staff access, no email or tokens, logout race');

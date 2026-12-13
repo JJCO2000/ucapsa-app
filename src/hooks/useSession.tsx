@@ -17,9 +17,7 @@ import { claimMyFirstPreregisteredDogs, claimMyPreregisteredDogs, previewMyPrere
 import { requestMyPreregistrationLinkReview } from '../services/preregistration-link-requests.service';
 import {
   clearVerifiedLocalUser,
-  isBackendUnreachable,
   isCustomerRole,
-  OFFLINE_GRANT_MAX_AGE_MS,
   readVerifiedLocalUser,
   rememberVerifiedLocalUser,
 } from '../services/offline-identity.service';
@@ -283,7 +281,9 @@ export function SessionProvider({ children }: SessionProviderProps) {
         setSession(nextSession);
 
         if (!nextSession?.user) {
-          if (openedLocally && await isBackendUnreachable()) return;
+          // An empty local session is not itself evidence of an explicit logout
+          // or remote revocation. Keep the verified read-only copy.
+          if (openedLocally) return;
           if (!current()) return;
           await clearVerifiedLocalUser();
           if (!current()) return;
@@ -353,7 +353,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         // stored session requires a refresh. Do not pretend we can safely recover an
         // authenticated identity here when no valid session snapshot was returned.
         devWarn('UCAPSA could not recover the local session.', error);
-        if (openedLocally && (isLikelyNetworkError(error) || (error instanceof Error && error.name === 'AuthRetryableFetchError')) && await isBackendUnreachable()) return;
+        if (openedLocally && (isLikelyNetworkError(error) || (error instanceof Error && error.name === 'AuthRetryableFetchError'))) return;
         if (!current()) return;
         await clearVerifiedLocalUser().catch(cause => devWarn('Could not invalidate offline grant.', cause));
         if (!current()) return;
@@ -603,18 +603,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
     }
     return result.status;
   }
-
-  useEffect(() => {
-    if (!offlineUser) return;
-    const remaining = Date.parse(offlineUser.created_at) + OFFLINE_GRANT_MAX_AGE_MS - Date.now();
-    const timer = setTimeout(() => {
-      setOfflineUser(null);
-      setProfile(null);
-      setUsingCachedProfile(true);
-      retryStartup();
-    }, Math.max(0, remaining));
-    return () => clearTimeout(timer);
-  }, [offlineUser]);
 
   // Retry through the single startup path; no second identity restoration path.
   useEffect(() => {

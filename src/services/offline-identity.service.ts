@@ -7,7 +7,6 @@ import { offlineIdentityStorage } from './offline-identity-storage';
 const KEY = 'ucapsa.offline.customer.v2';
 const INSTALL_MARKER = 'ucapsa:offline-customer-install:v2';
 const LEGACY_KEY = 'ucapsa:offline-last-verified-user:v1';
-export const OFFLINE_GRANT_MAX_AGE_MS = 72 * 60 * 60 * 1000;
 type CustomerRole = Extract<AppRole, 'client' | 'member'>;
 type LocalIdentity = { version: 2; user_id: string; role: CustomerRole; verified_at: string };
 export type VerifiedLocalCustomer = { user: User; role: CustomerRole };
@@ -44,12 +43,13 @@ export async function readVerifiedLocalUser(): Promise<VerifiedLocalCustomer | n
       const marker = await AsyncStorage.getItem(INSTALL_MARKER);
       if (!raw || !marker || epoch !== generation) return null;
       const record = JSON.parse(raw) as Partial<LocalIdentity>;
+      // Timestamp is provenance, not a local-access deadline. Clock changes
+      // and old snapshots must never revoke a verified customer grant.
       const verified = Date.parse(record.verified_at ?? '');
-      const age = Date.now() - verified;
       if (record.version !== 2 || typeof record.user_id !== 'string'
         || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(record.user_id)
         || !isCustomerRole(record.role) || marker !== record.verified_at
-        || !Number.isFinite(age) || age < 0 || age >= OFFLINE_GRANT_MAX_AGE_MS) return null;
+        || !Number.isFinite(verified)) return null;
       return { user: { id: record.user_id, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: record.verified_at! }, role: record.role };
     });
   } catch (error) {
@@ -65,19 +65,4 @@ export async function clearVerifiedLocalUser(): Promise<void> {
     await AsyncStorage.multiRemove([INSTALL_MARKER, LEGACY_KEY]);
     await offlineIdentityStorage.remove(KEY);
   });
-}
-
-export async function isBackendUnreachable(): Promise<boolean> {
-  const host = process.env.EXPO_PUBLIC_SUPABASE_URL;
-  if (!host) return false;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 2200);
-  try {
-    await fetch(host, { method: 'HEAD', signal: controller.signal });
-    return false;
-  } catch {
-    return true;
-  } finally {
-    clearTimeout(timeout);
-  }
 }

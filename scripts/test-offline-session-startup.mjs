@@ -33,7 +33,7 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android'}=
     '../services/profiles.service':{getProfileByUserId:id=>{fetches++;return profiles[id]?.remote?.promise??Promise.resolve(profiles[id]??null)}},
     '../services/dog-preregistration.service':{claimMyFirstPreregisteredDogs:noop,claimMyPreregisteredDogs:noop,previewMyPreregisteredDogs:noop},
     '../services/preregistration-link-requests.service':{requestMyPreregistrationLinkReview:noop},
-    '../services/offline-identity.service':{clearVerifiedLocalUser:async()=>{clears++},isBackendUnreachable:async()=>true,isCustomerRole:r=>r==='client'||r==='member',OFFLINE_GRANT_MAX_AGE_MS:259200000,readVerifiedLocalUser:async()=>grant,rememberVerifiedLocalUser:async()=>{remembers++}},
+    '../services/offline-identity.service':{clearVerifiedLocalUser:async()=>{clears++},isCustomerRole:r=>r==='client'||r==='member',readVerifiedLocalUser:async()=>grant,rememberVerifiedLocalUser:async()=>{remembers++}},
     '../services/profile-cache.service':{readCachedProfile:async id=>cache(id),writeCachedProfile:async()=>new Date().toISOString(),removeCachedProfile:noop},
     '../utils/async.utils':{withOperationTimeout:p=>p,isLikelyNetworkError:e=>String(e).includes('network')},
   };
@@ -41,10 +41,18 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android'}=
   async function settle(){for(let n=0;n<25;n++){if(dirty){dirty=false;ix=0;state=exports.SessionProvider({children:null}).props.value;for(const e of effects){if(e?.pending){e.pending=false;e.cleanup?.();e.cleanup=e.fn();}}}await drain();if(!dirty)break;}return state}
   return {settle,initial,event:(...a)=>callback(...a),get clears(){return clears},get remembers(){return remembers},get fetches(){return fetches}};
 }
-const grant={user:{id:A,created_at:new Date().toISOString()},role:'member'};
+const grant={user:{id:A,created_at:new Date(Date.now()-7*86400000).toISOString()},role:'member'};
 let h=harness({grant,profiles:{[A]:customer(A)}});
 let s=await h.settle();assert.equal(s.localReadOnly,true);assert.equal(s.session,null);assert.equal(s.loading,false);assert.equal(s.role,'member');assert.equal(h.fetches,0,'local read does not wait for session');
 h.initial.resolve({data:{session:null},error:Error('revoked session')});s=await h.settle();assert.equal(s.user,null);assert.equal(s.localReadOnly,false);assert.ok(h.clears);
+// Empty local Auth session and transient network failures must not remove an
+// old verified local account or make the saved screen disappear.
+h=harness({grant,profiles:{[A]:customer(A)}});s=await h.settle();
+h.initial.resolve({data:{session:null},error:null});s=await h.settle();
+assert.equal(s.localReadOnly,true);assert.equal(s.user.id,A);assert.equal(h.clears,0);
+h=harness({grant,profiles:{[A]:customer(A)}});s=await h.settle();
+h.initial.resolve({data:{session:null},error:Error('network timeout')});s=await h.settle();
+assert.equal(s.localReadOnly,true);assert.equal(s.user.id,A);assert.equal(h.clears,0);
 const remote=deferred();h=harness({grant,profiles:{[A]:customer(A),[B]:{...customer(B,'admin'),remote}}});
 s=await h.settle();assert.equal(s.user.id,A);
 h.event('SIGNED_IN',{user:{id:B}});s=await h.settle();assert.equal(s.user.id,B);assert.equal(s.localReadOnly,false);assert.equal(s.isAdmin,false);assert.equal(s.role,null);
