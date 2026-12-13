@@ -14,6 +14,7 @@ import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { getVisibleAnnouncements } from '../../services/announcements.service';
+import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
 import { getVisibleEventOccurrenceCancellations } from '../../services/event-occurrence-cancellations.service';
 import { getVisibleEvents } from '../../services/events.service';
 import { clientReadKeys, readClientResource, writeClientResource, type CalendarClassesOfflineSnapshot } from '../../services/client-read-cache.service';
@@ -201,7 +202,7 @@ export default function CalendarScreen() {
     const [eventCache, eventCancellationCache, announcementCache, classCache, localPracticeActivity] = await Promise.all([
       readClientResource<UcapsaEvent[]>(cacheScope, clientReadKeys.calendarEvents),
       readClientResource<EventOccurrenceCancellation[]>(cacheScope, clientReadKeys.calendarEventCancellations),
-      readClientResource<Announcement[]>(cacheScope, clientReadKeys.announcements),
+      cacheScope === 'public' ? readPublicAnnouncements() : readClientResource<Announcement[]>(cacheScope, clientReadKeys.announcements),
       readClientResource<CalendarClassesOfflineSnapshot>(cacheScope, clientReadKeys.calendarClasses),
       user && !isAdmin ? getCachedMyPracticeActivity(user.id) : Promise.resolve(null),
     ]);
@@ -233,7 +234,7 @@ export default function CalendarScreen() {
         DEFAULT_READ_TIMEOUT_MS,
         'calendar-event-cancellations',
       ),
-      withOperationTimeout(getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'calendar-announcements'),
+      withOperationTimeout(cacheScope === 'public' ? refreshPublicAnnouncements().then(snapshot => snapshot.data) : getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'calendar-announcements'),
       withOperationTimeout(
         Promise.all([getPrograms(), getProgramScheduleTimeline(), getProgramClassCancellations()]),
         DEFAULT_READ_TIMEOUT_MS,
@@ -265,7 +266,7 @@ export default function CalendarScreen() {
     if (announcementResult.status === 'fulfilled') {
       setCalendarSources((current) => ({ ...current, announcements: true }));
       setAnnouncements(announcementResult.value);
-      await writeClientResource(cacheScope, clientReadKeys.announcements, announcementResult.value);
+      if (cacheScope !== 'public') await writeClientResource(cacheScope, clientReadKeys.announcements, announcementResult.value);
     }
     if (classResult.status === 'fulfilled') {
       setCalendarSources((current) => ({ ...current, classes: true }));

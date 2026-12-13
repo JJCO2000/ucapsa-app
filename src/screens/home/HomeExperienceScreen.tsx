@@ -15,6 +15,7 @@ import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { devWarn } from '../../lib/client-diagnostics';
 import { getMyDogs } from '../../services/dogs.service';
 import { getHomeAnnouncements, rankHomeAnnouncements } from '../../services/announcements.service';
+import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
 import { getMyClassRsvp, setMyClassRsvp, tomorrowDateKey, type ClassRsvpResponse } from '../../services/class-rsvp.service';
 import { readCustomerValueSnapshotCache, writeCustomerValueSnapshotCache } from '../../services/customer-value-cache.service';
 import { mergeCustomerValueSnapshotWithCache } from '../../services/customer-value-merge.service';
@@ -87,10 +88,11 @@ export default function HomeExperienceScreen() {
       setSelectedAnnouncement(null);
     }
 
-    const cachedHome = await readHomeCache(scope);
+    const cachedHome = user ? await readHomeCache(scope) : null;
+    const publicAnnouncements = user ? null : await readPublicAnnouncements('home');
     if (!isCurrentRun()) return;
 
-    const cachedAnnouncements = rankHomeAnnouncements(cachedHome?.announcements?.data ?? [], 1);
+    const cachedAnnouncements = user ? rankHomeAnnouncements(cachedHome?.announcements?.data ?? [], 1) : publicAnnouncements?.data ?? [];
     if (cachedAnnouncements.length > 0) setAnnouncements(cachedAnnouncements);
 
     let cachedSnapshot: Awaited<ReturnType<typeof readCustomerValueSnapshotCache>> = null;
@@ -112,12 +114,12 @@ export default function HomeExperienceScreen() {
       }
       if (savedPractice) setPractice(savedPractice);
       setTargetDays(savedTargetDays);
-    } else if (cachedAnnouncements.length > 0) {
+    } else {
       setLoading(false);
     }
 
     const [announcementResult, snapshotResult, practiceResult, targetDaysResult] = await Promise.allSettled([
-      withOperationTimeout(getHomeAnnouncements(1), DEFAULT_READ_TIMEOUT_MS, 'home-announcements'),
+      withOperationTimeout(user ? getHomeAnnouncements(1) : refreshPublicAnnouncements('home').then(snapshot => snapshot.data), DEFAULT_READ_TIMEOUT_MS, 'home-announcements'),
       user
         ? withOperationTimeout(getMyCustomerValueSnapshot(), DEFAULT_READ_TIMEOUT_MS, 'home-customer-value')
         : Promise.resolve(null),
@@ -130,7 +132,7 @@ export default function HomeExperienceScreen() {
 
     if (announcementResult.status === 'fulfilled') {
       setAnnouncements(announcementResult.value);
-      void mergeHomeCache(scope, { announcements: createHomeCacheSource(announcementResult.value) });
+      if (user) void mergeHomeCache(scope, { announcements: createHomeCacheSource(announcementResult.value) });
     }
 
     if (targetDaysResult.status === 'fulfilled') setTargetDays(targetDaysResult.value);

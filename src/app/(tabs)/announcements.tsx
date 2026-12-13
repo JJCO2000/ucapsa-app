@@ -14,6 +14,7 @@ import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { getVisibleAnnouncements } from '../../services/announcements.service';
 import { clientReadKeys, readClientResource, writeClientResource } from '../../services/client-read-cache.service';
 import { readHomeCache } from '../../services/home-cache.service';
+import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
 import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
 import type { Announcement } from '../../types/app.types';
 
@@ -66,8 +67,8 @@ export default function AnnouncementsScreen() {
     setOfflineEmpty(false);
 
     const [cachedResult, homeCacheResult] = await Promise.allSettled([
-      readClientResource<Announcement[]>(cacheScope, clientReadKeys.announcements),
-      readHomeCache(cacheScope),
+      cacheScope === 'public' ? readPublicAnnouncements() : readClientResource<Announcement[]>(cacheScope, clientReadKeys.announcements),
+      cacheScope === 'public' ? Promise.resolve(null) : readHomeCache(cacheScope),
     ]);
     if (!isCurrentRun()) return;
     const cached = cachedResult.status === 'fulfilled' ? cachedResult.value : null;
@@ -83,13 +84,18 @@ export default function AnnouncementsScreen() {
     setReadyForScope(cacheScope);
 
     try {
-      const rows = await withOperationTimeout(getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'announcements');
+      const publicSnapshot = cacheScope === 'public'
+        ? await withOperationTimeout(refreshPublicAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'public-announcements')
+        : null;
+      const rows = cacheScope === 'public'
+        ? publicSnapshot!.data // refresh rejects if the public snapshot cannot be persisted.
+        : await withOperationTimeout(getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'announcements');
       if (!isCurrentRun()) return;
       setAnnouncements(rows);
       setLoadedForScope(cacheScope);
       setUsingSavedData(false);
       setOfflineEmpty(false);
-      const stored = await writeClientResource(cacheScope, clientReadKeys.announcements, rows);
+      const stored = cacheScope === 'public' ? publicSnapshot! : await writeClientResource(cacheScope, clientReadKeys.announcements, rows);
       if (!isCurrentRun()) return;
       setSavedAt(stored.saved_at);
     } catch {
