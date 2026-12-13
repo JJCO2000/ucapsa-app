@@ -57,3 +57,12 @@
 - Protección contra contraseñas filtradas: Supabase avisa que está deshabilitada; configuración pendiente en Auth. Avisos de funciones privilegiadas requieren seguimiento caso a caso, no revocación masiva que rompa flujos.
 
 **Criterio para declarar “listo”:** controles automatizados verdes **y** operación verificada por rol/canal **y** sin bloqueos pendientes relevantes para la función anunciada. No llamar terminado a un módulo solo porque su SQL exista.
+
+## 7. Offline-first por diseño (regla aprobada 13-dic-2026)
+
+- La interfaz consulta primero la fuente local persistente del repositorio de dominio. La navegación pública y los datos locales autorizados disponibles no esperan la red ni su fallo. Nuevas funcionalidades deben definir su política offline antes de comenzar.
+- Supabase es la fuente oficial de registros compartidos y permisos; la base local es la fuente inmediata de lectura del dispositivo, no una segunda verdad editable. Actualizarla mediante sincronización y reflejar los cambios desde ella.
+- Diferenciar lecturas locales, escrituras diferibles durables e idempotentes y operaciones que precisan verificación online. Nunca confirmar un hecho remoto por existir en caché. La identidad offline no concede privilegios.
+- Separar información pública, privada y secretos; aislar las cuentas, proteger datos, gestionar antigüedad y retención, y respetar cierre de sesión y revocación. No ampliar permisos por conveniencia offline.
+- Migrar por dominio, conservando cachés y colas pendientes hasta probar paridad. Las pruebas deben cubrir arranque frío, reconexión, reinicio, datos ausentes, aislamiento, conflictos y no duplicación; CI no sustituye pruebas reales.
+- Plan y referencia oficial de Google: [OFFLINE_FIRST.md](architecture/OFFLINE_FIRST.md). Estado: norma aprobada; migración y cobertura total pendientes de validación.
