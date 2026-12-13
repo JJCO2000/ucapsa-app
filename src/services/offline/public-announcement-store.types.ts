@@ -1,0 +1,9 @@
+export type StoredPublicSnapshot = { payload: string; saved_at: string };
+export type PublicSnapshotStore = {
+  read(): Promise<StoredPublicSnapshot | null>;
+  replace(snapshot: StoredPublicSnapshot): Promise<void>;
+};
+// Local-only table: no public snapshot generates a server CRUD operation.
+export const PUBLIC_SNAPSHOT_ID = 'public-announcements-v1';
+export const PUBLIC_SNAPSHOT_READ = 'SELECT payload, saved_at FROM public_snapshots WHERE id = ?';
+export const PUBLIC_SNAPSHOT_REPLACE = 'INSERT OR REPLACE INTO public_snapshots (id, payload, saved_at) VALUES (?, ?, ?)';
