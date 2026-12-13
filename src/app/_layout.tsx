@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { PreregistrationLinkPrompt } from '../components/domain/PreregistrationLinkPrompt';
+import { LocalCustomerReadShell } from '../components/layout/LocalCustomerReadShell';
 import { PublicStartupShell } from '../components/layout/PublicStartupShell';
 import { WebAppShell } from '../components/layout/WebAppShell';
 import { LoadingScreen } from '../components/ui/LoadingScreen';
@@ -17,22 +18,22 @@ import { flushPendingPracticeSessions } from '../services/practice.service';
 import { flushPendingValueExposures } from '../services/value-exposure-outbox.service';
 
 function RootNavigator() {
-  const { loading, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback } = useSession();
+  const { loading, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback, localReadOnly, usingCachedProfile, signOut } = useSession();
   const warmedUserRef = useRef<string | null>(null);
   const appStateRef = useRef(AppState.currentState);
-  useNotificationNavigation(!loading && !startupError && !isOfflineFallback && Boolean(user) && (!isStaff || isTrainer));
+  useNotificationNavigation(!loading && !startupError && !isOfflineFallback && Boolean(user) && !usingCachedProfile && !localReadOnly && (!isStaff || isTrainer));
 
   useEffect(() => {
-    if (loading || startupError || isOfflineFallback || !user || isStaff || warmedUserRef.current === user.id) return;
+    if (loading || startupError || isOfflineFallback || !user || isStaff || usingCachedProfile || localReadOnly || warmedUserRef.current === user.id) return;
     warmedUserRef.current = user.id;
 
     void warmClientOfflineData(user.id).catch((error) => {
       devWarn('Could not warm UCAPSA offline data.', error);
     });
-  }, [isOfflineFallback, isStaff, loading, startupError, user]);
+  }, [isOfflineFallback, isStaff, loading, startupError, user, usingCachedProfile, localReadOnly]);
 
   useEffect(() => {
-    if (loading || startupError || isOfflineFallback || !user || isStaff) return;
+    if (loading || startupError || isOfflineFallback || !user || isStaff || usingCachedProfile || localReadOnly) return;
 
     const subscription = AppState.addEventListener('change', (nextState) => {
       const previousState = appStateRef.current;
@@ -51,7 +52,16 @@ function RootNavigator() {
     });
 
     return () => subscription.remove();
-  }, [isOfflineFallback, isStaff, loading, startupError, user]);
+  }, [isOfflineFallback, isStaff, loading, startupError, user, usingCachedProfile, localReadOnly]);
+
+  // During local customer-only access or unverified profile, never mount
+  // private routes, preregistration, payments or privileged UI.
+  if (Platform.OS !== 'web' && localReadOnly && user) {
+    return <LocalCustomerReadShell key={user.id} userId={user.id} onRetry={retryStartup} onSignOut={signOut} />;
+  }
+  if (Platform.OS !== 'web' && user && (usingCachedProfile || isOfflineFallback)) {
+    return <PublicStartupShell startupError="Confirma tu cuenta para continuar." onRetry={retryStartup} onSignOut={() => void signOut().catch(error => devWarn('Could not sign out.', error))} />;
+  }
 
   // Native public content opens immediately; keep the actual router gated until
   // the identity is resolved. Browser staff authentication keeps its existing gate.

@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+const code=ts.transpileModule(fs.readFileSync('src/services/offline-identity.service.ts','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;
+const values=new Map(),secure=new Map();
+let delayWrite=null;
+const asyncStorage={getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v)},removeItem:async k=>{values.delete(k)},multiRemove:async ks=>{for(const k of ks)values.delete(k)}};
+const secureStorage={read:async k=>secure.get(k)??null,write:async(k,v)=>{if(delayWrite)await delayWrite;secure.set(k,v)},remove:async k=>{secure.delete(k)}};
+const id='10000000-0000-0000-0000-000000000001';
+const user={id,email:'not-persisted@example.invalid',app_metadata:{role:'admin'}};
+function load(){const exports={};vm.runInNewContext(code,{exports,Date,JSON,Number,Error,Promise,setTimeout,clearTimeout,AbortController,process:{env:{}},require:name=>{
+if(name==='@react-native-async-storage/async-storage')return asyncStorage;
+if(name==='../lib/client-diagnostics')return {devWarn:()=>{}};
+if(name==='./offline-identity-storage')return {offlineIdentityStorage:secureStorage};
+throw Error(name);
+}});return exports}
+let grant=load();
+values.set('ucapsa:offline-last-verified-user:v1',JSON.stringify({version:1,user_id:id,verified_at:new Date().toISOString()}));
+assert.equal(await grant.readVerifiedLocalUser(),null,'legacy storage cannot grant identity');
+await grant.rememberVerifiedLocalUser(user,'member');assert.equal((await grant.readVerifiedLocalUser()).role,'member');
+assert.equal((await grant.readVerifiedLocalUser()).user.id,id);
+assert.ok(!JSON.stringify([...secure.values()]).includes('not-persisted'));
+assert.ok(!JSON.stringify([...secure.values()]).includes('admin'));
+grant=load();assert.equal((await grant.readVerifiedLocalUser()).user.id,id);
+const saved=[...secure.values()][0];const [key]=secure.keys();const [marker]=values.keys();
+values.delete(marker);assert.equal(await grant.readVerifiedLocalUser(),null,'reinstall cannot revive keychain record');
+values.set(marker,JSON.parse(saved).verified_at);
+for(const bad of [{...JSON.parse(saved),role:'admin'},{...JSON.parse(saved),user_id:'invalid'},{...JSON.parse(saved),verified_at:new Date(Date.now()-grant.OFFLINE_GRANT_MAX_AGE_MS-1000).toISOString()},{...JSON.parse(saved),verified_at:new Date(Date.now()+1000).toISOString()}]){
+  secure.set(key,JSON.stringify(bad));values.set(marker,bad.verified_at);assert.equal(await grant.readVerifiedLocalUser(),null);
+}
+await grant.rememberVerifiedLocalUser(user,'admin');assert.equal(await grant.readVerifiedLocalUser(),null);
+let release;delayWrite=new Promise(resolve=>{release=resolve});
+const writing=grant.rememberVerifiedLocalUser(user,'client');await Promise.resolve();
+const clearing=grant.clearVerifiedLocalUser();release();await Promise.all([writing,clearing]);
+assert.equal(await grant.readVerifiedLocalUser(),null,'concurrent logout wins over pending write');
+delayWrite=null;await grant.rememberVerifiedLocalUser(user,'client');await grant.clearVerifiedLocalUser();assert.equal(await grant.readVerifiedLocalUser(),null);
+console.log('PASS: secure grant, no legacy trust, expiry, reinstall, no staff access, no email or tokens, logout race');

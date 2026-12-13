@@ -64,6 +64,7 @@ const root = load('src/app/_layout.tsx', {
   'react': {useEffect:noop,useRef:value=>({current:value})}, 'react-native':native,
   '../components/domain/PreregistrationLinkPrompt':{PreregistrationLinkPrompt:'PreregistrationLinkPrompt'},
   '../components/layout/PublicStartupShell':{PublicStartupShell},
+  '../components/layout/LocalCustomerReadShell':{LocalCustomerReadShell:'LocalCustomerReadShell'},
   '../components/layout/WebAppShell':{WebAppShell:'WebAppShell'},
   '../components/ui/LoadingScreen':{LoadingScreen:'LoadingScreen'},
   '../lib/client-diagnostics':{devWarn:noop},
@@ -89,4 +90,10 @@ for (platform of ['android','ios','web']) {
     }
   }
 }
+platform='android';
+state={loading:false,startupError:null,retryStartup:onRetry,user:{id:'customer'},isStaff:false,isTrainer:false,isOfflineFallback:true,localReadOnly:true,usingCachedProfile:true};
+assert.equal(root().type,'LocalCustomerReadShell');
+state={...state,user:{id:'staff'},isStaff:true,localReadOnly:false};
+assert.equal(root().type,PublicStartupShell);
+assert.ok(!flatten(root()).some(n=>n.type==='Stack'));
 console.log('PASS: native public startup catalog, expand/collapse, retry, no private router while identity unresolved, web unchanged.');
