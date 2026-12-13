@@ -1,9 +1,10 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { PreregistrationLinkPrompt } from '../components/domain/PreregistrationLinkPrompt';
+import { PublicStartupShell } from '../components/layout/PublicStartupShell';
 import { WebAppShell } from '../components/layout/WebAppShell';
 import { LoadingScreen } from '../components/ui/LoadingScreen';
 import { devWarn } from '../lib/client-diagnostics';
@@ -51,6 +52,12 @@ function RootNavigator() {
 
     return () => subscription.remove();
   }, [isOfflineFallback, isStaff, loading, startupError, user]);
+
+  // Native public content opens immediately; keep the actual router gated until
+  // the identity is resolved. Browser staff authentication keeps its existing gate.
+  if (Platform.OS !== 'web' && (loading || startupError)) {
+    return <PublicStartupShell startupError={startupError} onRetry={retryStartup} />;
+  }
 
   if (loading) {
     return <LoadingScreen message="Preparando UCAPSA..." />;
