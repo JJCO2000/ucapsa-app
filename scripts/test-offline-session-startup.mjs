@@ -37,7 +37,7 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android'}=
     '../services/profile-cache.service':{readCachedProfile:async id=>cache(id),writeCachedProfile:async()=>new Date().toISOString(),removeCachedProfile:noop},
     '../utils/async.utils':{withOperationTimeout:p=>p,isLikelyNetworkError:e=>String(e).includes('network')},
   };
-  const exports={};vm.runInNewContext(code,{exports,require:n=>{assert.ok(n in module,n);return module[n]},Date,Promise,Error,setTimeout:()=>0,clearTimeout:()=>{}});
+  const exports={};vm.runInNewContext(code,{exports,require:n=>{assert.ok(n in module,n);return module[n]},Date,Promise,Error,setTimeout:()=>0,clearTimeout:()=>{},setInterval:()=>0,clearInterval:()=>{}});
   async function settle(){for(let n=0;n<25;n++){if(dirty){dirty=false;ix=0;state=exports.SessionProvider({children:null}).props.value;for(const e of effects){if(e?.pending){e.pending=false;e.cleanup?.();e.cleanup=e.fn();}}}await drain();if(!dirty)break;}return state}
   return {settle,initial,event:(...a)=>callback(...a),get clears(){return clears},get remembers(){return remembers},get fetches(){return fetches}};
 }

@@ -610,8 +610,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active' && !signingOutRef.current) retryStartup();
     });
-    return () => subscription.remove();
-  }, [isOfflineFallback, usingCachedProfile]);
+    // A device can regain connectivity without leaving the app. Retry only
+    // while foregrounded and not already recovering the session.
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active' && !loading && !signingOutRef.current) retryStartup();
+    }, 60_000);
+    return () => { subscription.remove(); clearInterval(timer); };
+  }, [isOfflineFallback, usingCachedProfile, loading]);
 
   const value = useMemo<SessionContextValue>(
     () => ({

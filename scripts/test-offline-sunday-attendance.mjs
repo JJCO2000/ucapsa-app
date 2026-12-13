@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+const A='customer-a', B='customer-b';
+const disk = new Map();
+let failingDisk=false, account=null, online=false, dropAnswer=false, rejectOld=false, sends=0;
+const accepted = new Map();
+const storage = {
+  getItem:async key=>disk.get(key)??null,
+  setItem:async (key,value)=>{ if(failingDisk) throw Error('disk full'); disk.set(key,value); },
+  removeItem:async key=>disk.delete(key),
+};
+function load(file, modules={}) {
+  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+  const exports={};
+  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules, name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,setInterval:()=>0,clearInterval:()=>{}});
+  return exports;
+}
+const keyed=load('src/utils/keyed-async.utils.ts');
+const asyncUtils=load('src/utils/async.utils.ts');
+const ids=load('src/utils/offline-id.utils.ts',{'expo-constants':{default:{sessionId:'synthetic-device'}}});
+const diag={devWarn(){}};
+function reopen() {
+  return load('src/services/attendance-outbox.service.ts',{
+    '@react-native-async-storage/async-storage':{default:storage},
+    '../lib/client-diagnostics':diag,'../utils/async.utils':asyncUtils,
+    '../utils/keyed-async.utils':keyed,'../utils/offline-id.utils':ids,
+  });
+}
+const backend={
+  auth:{getSession:async()=>({data:{session:account?{user:{id:account},access_token:account}:null},error:null})},
+  rpc(name,args) {
+    return {setHeader(header,value){
+      assert.equal(header,'Authorization'); assert.equal(value,'Bearer '+A);
+      return Promise.resolve().then(()=>{
+        sends++;
+        assert.ok(disk.get('ucapsa:attendance-outbox:v1:'+A)?.includes(args.p_client_event_id),'persist before send');
+        if(!online) throw Error('network error');
+        if(rejectOld) return {data:[{result:'offline_capture_too_old',message:'Revisión UCAPSA'}]};
+        const id=args.p_client_event_id;
+        const duplicate=accepted.has(id);
+        if(!duplicate) accepted.set(id,{name,args});
+        if(dropAnswer) {dropAnswer=false;throw Error('network error');}
+        return {data:[{result:duplicate?'already_registered':'registered',message:'Confirmada'}]};
+      });
+    }};
+  },
+};
+const visits=load('src/services/member-visits.service.ts',{'../lib/supabase':{supabase:backend}});
+function syncFor(outbox) {
+  return load('src/services/attendance-sync.service.ts',{
+    '../lib/client-diagnostics':diag,'../lib/supabase':{supabase:backend},
+    '../utils/async.utils':asyncUtils,'../utils/keyed-async.utils':keyed,
+    './attendance-outbox.service':outbox,'./member-visits.service':visits,
+  });
+}
+let outbox=reopen(), sync=syncFor(outbox);
+// Exercise the actual shared camera component, not a separate capture function.
+let index=0, dirty=true, tree, stateSlots=[], refs=[], effects=[];
+const equal=(x,y)=>x&&y&&x.length===y.length&&x.every((a,i)=>Object.is(a,y[i]));
+const jsx=(type,props)=>({type,props});
+const react={
+  useState(value){const i=index++;if(!(i in stateSlots))stateSlots[i]=typeof value==='function'?value():value;return [stateSlots[i],next=>{const v=typeof next==='function'?next(stateSlots[i]):next;if(!Object.is(v,stateSlots[i])){stateSlots[i]=v;dirty=true}}]},
+  useRef(v){const i=index++;return refs[i]??(refs[i]={current:v})},
+  useMemo(fn){index++;return fn()},
+  useCallback(fn,deps){const i=index++;const prev=stateSlots[i];if(!prev||!equal(prev.deps,deps))stateSlots[i]={fn,deps};return stateSlots[i].fn},
+  useEffect(fn,deps){const i=index++;const prev=effects[i];if(!prev||!equal(prev.deps,deps))effects[i]={fn,deps,cleanup:prev?.cleanup,pending:true}},
+};
+const user={id:A};
+const row={enrollment:{id:'dog-card',user_id:A,status:'active',access_mode:'card',program_level:'principiante'},program:{code:'comandos',required_attendances:6},attendances:[]};
+const qrDomain=load('src/services/programs.domain.ts');
+const camera='CameraView', format={key:'client'};
+const failNetwork=()=>{throw Error('restricted scanner made a remote call')};
+const scanner=load('src/components/attendance/AttendanceScanner.tsx',{
+  'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},
+  'react-native':{ActivityIndicator:'ActivityIndicator',Animated:{Value:class {setValue(){}}},Pressable:'Pressable',Text:'Text',View:'View',StyleSheet:{create:x=>x,absoluteFill:{}}},
+  '@expo/vector-icons/MaterialCommunityIcons':{default:'MC'},'@expo/vector-icons/MaterialIcons':{default:'MI'},
+  'expo-camera':{CameraView:camera,useCameraPermissions:()=>[{granted:true},()=>{}]},
+  '../ui/KeyboardAwareScreen':{KeyboardAwareScreen:'Screen'},
+  '../../constants/brand':{ucapsaBrand:{colors:{}},withAlpha:()=>''},
+  '../../constants/ucapsaFormats':{resolveUcapsaFormat:()=>format},
+  '../../lib/client-diagnostics':diag,
+  '../../hooks/useSession':{useSession:()=>({user,role:'member',isAdmin:false,loading:true,localReadOnly:true,isOfflineFallback:true,usingCachedProfile:true})},
+  '../../services/attendance-outbox.service':outbox,
+  '../../services/attendance-sync.service':{flushPendingAttendanceOperations:failNetwork,syncAttendanceOperation:failNetwork,confirmPendingClassAttendance:failNetwork},
+  '../../services/client-read-cache.service':{clientReadKeys:{programs:'programs',membership:'membership'},readClientResource:async (_,key)=>({data:key==='programs'?[row]:{status:'active'}})},
+  '../../services/memberships.service':{getMyMembership:failNetwork},
+  '../../services/programs.service':{...qrDomain,getMyProgramEnrollments:failNetwork,getProgramEnrollmentDogName:()=> 'Perro',getProgramLevelLabel:()=> 'Básico'},
+  '../../utils/async.utils':asyncUtils,
+}).AttendanceScanner;
+const drain=async()=>{for(let n=0;n<30;n++)await Promise.resolve()};
+async function render(){for(let n=0;n<25;n++){if(dirty){dirty=false;index=0;tree=scanner({screenFocused:true,onBack(){}});for(const effect of effects){if(effect?.pending){effect.pending=false;effect.cleanup?.();effect.cleanup=effect.fn()}}}await drain();if(!dirty)break;}return tree;}
+const flatten=node=>node==null?[]:Array.isArray(node)?node.flatMap(flatten):typeof node==='object'?[node,...flatten(node.props?.children)]:[node];
+await render();
+const barcode=flatten(tree).find(n=>n.type===camera);
+assert.ok(barcode,'camera mounts before Auth and without remote reads');
+barcode.props.onBarcodeScanned({data:'ucapsa-attendance:comandos:official-qr'});
+await drain();await render();
+assert.ok(flatten(tree).includes('Registro guardado sin conexión'));
+let queued=await outbox.readAttendanceOutboxStrict(A);
+assert.equal(queued.length,2,'class plus member visit');
+assert.equal(sends,0);
+const capture=queued[0];
+assert.equal((await outbox.queueClassAttendance({userId:A,token:'official-qr',enrollmentId:row.enrollment.id})).id,capture.id,'double scan coalesced');
+outbox=reopen();sync=syncFor(outbox);
+assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,2,'restart preserves captures');
+assert.equal((await outbox.readAttendanceOutboxStrict(B)).length,0);
+account=B;online=true;
+await sync.flushPendingAttendanceOperations(A);
+assert.equal(sends,0,'wrong account cannot submit either operation');
+account=A;online=false;
+await sync.flushPendingAttendanceOperations(A);
+assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,2);
+online=true;dropAnswer=true;
+await sync.flushPendingAttendanceOperations(A);
+assert.equal(accepted.size,1,'server accepted first despite lost reply');
+assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,2);
+await Promise.all([sync.flushPendingAttendanceOperations(A),sync.flushPendingAttendanceOperations(A)]);
+assert.equal(accepted.size,2,'exactly one server record per class/visit');
+assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,0);
+assert.equal(accepted.get(capture.id).args.p_captured_at,capture.capturedAt);
+const old=await outbox.queueClassAttendance({userId:A,token:'qr',enrollmentId:'old-card'});
+rejectOld=true;await sync.flushPendingAttendanceOperations(A);
+assert.equal((await outbox.readAttendanceOutboxStrict(A))[0].state,'rejected');
+assert.equal((await outbox.readAttendanceOutboxStrict(A))[0].id,old.id);
+failingDisk=true;
+await assert.rejects(outbox.queueClassAttendance({userId:A,token:'qr',enrollmentId:'other-card'}),/no se pudo guardar/i);
+assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,1);
+console.log('PASS: restricted native camera, class + visit, immediate local feedback, disk/restart, double scan, account isolation, lost ack/replay, preserved rejection and failed disk');

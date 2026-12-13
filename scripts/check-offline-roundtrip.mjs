@@ -69,7 +69,7 @@ must('src/services/client-offline-sync.service.ts', /cacheCalendar\(userId\)/, '
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarEvents/, 'El warm offline dejó de guardar eventos del Calendario.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarClasses/, 'El warm offline dejó de guardar clases del Calendario.');
 must('src/services/client-offline-sync.service.ts', /getMyMemberVisits\(userId, 500\)/, 'El warm offline dejó de preparar visitas de socio.');
-must('src/services/client-offline-sync.service.ts', /flushPendingClientWrites\(userId\)[\s\S]*await cachePracticeActivity\(userId\)/, 'El warm offline dejó de refrescar actividad después de vaciar las colas.');
+must('src/services/client-offline-sync.service.ts', /flushPendingClientWrites\(userId\)[\s\S]*await Promise\.allSettled\(\[[\s\S]*cachePrograms\(userId\)[\s\S]*cachePracticeActivity\(userId\)/, 'El warm offline dejó de refrescar actividad después de vaciar las colas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingAttendanceOperations/, 'El warm offline dejó de reintentar asistencias y visitas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingPracticeSessions/, 'El warm offline dejó de reintentar prácticas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingValueExposures/, 'El warm offline dejó de reintentar exposiciones de valor.');
@@ -111,8 +111,8 @@ must('src/services/attendance-sync.service.ts', /createKeyedInFlightCoalescer/, 
 must('src/services/attendance-sync.service.ts', /networkFailure = isLikelyNetworkError\(error\)/, 'La sincronización QR dejó de distinguir caída de red de error específico de una operación.');
 must('src/services/attendance-sync.service.ts', /result\.status === 'pending' && result\.networkFailure[\s\S]{0,80}break/, 'La sincronización QR volvió a bloquear el lote ante cualquier error pendiente.');
 must('src/services/attendance-sync.service.ts', /try \{[\s\S]{0,160}await replaceAttendanceOperation\(operation\.userId, next\)[\s\S]{0,160}catch(?:\s*\([^)]*\))?\s*\{[\s\S]{0,320}no conviertas ese fallo[\s\S]{0,320}return \{/, 'Un fallo al actualizar metadatos locales volvió a poder abortar el sync QR.');
-must('src/app/attendance.tsx', /queueClassAttendance/, 'El escáner de clases dejó de encolar offline.');
-must('src/app/attendance.tsx', /queueMemberVisit/, 'El escáner de socio dejó de encolar offline.');
+must('src/components/attendance/AttendanceScanner.tsx', /queueClassAttendance/, 'El escáner de clases dejó de encolar offline.');
+must('src/components/attendance/AttendanceScanner.tsx', /queueMemberVisit/, 'El escáner de socio dejó de encolar offline.');
 must('supabase/sql/ucapsa-offline-attendance-outbox.sql', /program_attendances_enrollment_client_event_unique_idx/, 'Backend perdió idempotencia de asistencia por client_event_id.');
 must('supabase/sql/ucapsa-offline-attendance-outbox.sql', /member_visits_user_client_event_unique_idx/, 'Backend perdió idempotencia de visita por client_event_id.');
 

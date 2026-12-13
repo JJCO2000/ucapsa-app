@@ -59,11 +59,14 @@ assert.ok(textOf(tree).includes('sin conexión'));
 let state, platform;
 const noop = () => {};
 const native = { AppState: { currentState: 'active' }, Platform: {get OS(){return platform;}} };
+let scannerAccount=null;
 const root = load('src/app/_layout.tsx', {
   'expo-router': {Stack:'Stack'}, 'expo-status-bar':{StatusBar:'StatusBar'},
-  'react': {useEffect:noop,useRef:value=>({current:value})}, 'react-native':native,
+  'react': {useEffect:noop,useState:()=>[scannerAccount,v=>{scannerAccount=v}],useRef:value=>({current:value})}, 'react-native':native,
   '../components/domain/PreregistrationLinkPrompt':{PreregistrationLinkPrompt:'PreregistrationLinkPrompt'},
   '../components/layout/PublicStartupShell':{PublicStartupShell},
+  '../components/attendance/AttendanceScanner':{AttendanceScanner:'AttendanceScanner'},
+  '../services/attendance-outbox.service':{readAttendanceOutboxStrict:noop},
   '../components/layout/LocalCustomerReadShell':{LocalCustomerReadShell:'LocalCustomerReadShell'},
   '../components/layout/WebAppShell':{WebAppShell:'WebAppShell'},
   '../components/ui/LoadingScreen':{LoadingScreen:'LoadingScreen'},
@@ -93,7 +96,13 @@ for (platform of ['android','ios','web']) {
 platform='android';
 state={loading:false,startupError:null,retryStartup:onRetry,user:{id:'customer'},isStaff:false,isTrainer:false,isOfflineFallback:true,localReadOnly:true,usingCachedProfile:true};
 assert.equal(root().type,'LocalCustomerReadShell');
-state={...state,user:{id:'staff'},isStaff:true,localReadOnly:false};
+root().props.onAttendance();
+assert.equal(root().type,'AttendanceScanner');
+state={...state,localReadOnly:false,usingCachedProfile:false,isOfflineFallback:false};
+assert.equal(root().type,'AttendanceScanner','do not close camera on reconnect');
+root().props.onBack();
+assert.equal(root().type,'WebAppShell');
+state={...state,user:{id:'staff'},isStaff:true,localReadOnly:false,isOfflineFallback:true,usingCachedProfile:true};
 assert.equal(root().type,PublicStartupShell);
 assert.ok(!flatten(root()).some(n=>n.type==='Stack'));
 console.log('PASS: native public startup catalog, expand/collapse, retry, no private router while identity unresolved, web unchanged.');

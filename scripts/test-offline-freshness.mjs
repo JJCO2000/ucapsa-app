@@ -27,6 +27,7 @@ vm.runInNewContext(transpile('src/components/layout/LocalCustomerReadShell.tsx',
     if(name==='react')return {useEffect:()=>{},useState:()=>[[cache,false,false,now][idx++],()=>{}]};
     if(name==='react-native')return {AppState:{addEventListener:()=>({remove(){}})},Pressable:'Pressable',Text:'Text',View:'View',StyleSheet:{create:x=>x}};
     if(name==='../../constants/brand')return {ucapsaBrand:{colors:{}}};
+    if(name==='../../services/attendance-outbox.service')return {readAttendanceOutboxStrict:async()=>[]};
     if(name==='../../services/home-cache.service')return {readHomeCache:async()=>cache};
     if(name==='../ui/Screen')return {Screen:'Screen'};
     if(name==='../../utils/offline-freshness')return util;

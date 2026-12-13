@@ -2,20 +2,24 @@ import { useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ucapsaBrand } from '../../constants/brand';
 import { readHomeCache, type HomeReadCache } from '../../services/home-cache.service';
+import { readAttendanceOutboxStrict, type PendingAttendanceOperation } from '../../services/attendance-outbox.service';
 import { Screen } from '../ui/Screen';
 import { isOfflineDataStale, OFFLINE_STALE_AFTER_MS } from '../../utils/offline-freshness';
 
-// No remote services, privileged routes, payments, QR codes or mutations mount here.
-export function LocalCustomerReadShell({ userId, onRetry, onSignOut }: {
-  userId: string; onRetry: () => void; onSignOut: () => Promise<void>;
+// Restricted account shell; only the dedicated deferred attendance capture may open.
+export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendance }: {
+  userId: string; onRetry: () => void; onSignOut: () => Promise<void>; onAttendance?: () => void;
 }) {
   const [cache, setCache] = useState<HomeReadCache | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const [outbox, setOutbox] = useState<PendingAttendanceOperation[] | null>(null);
+  const [outboxError, setOutboxError] = useState(false);
   useEffect(() => {
     let active = true;
     void readHomeCache(userId).then(record => { if (active) setCache(record?.scope === userId ? record : null); });
+    void readAttendanceOutboxStrict(userId).then(items => { if (active) setOutbox(items); }).catch(() => { if (active) setOutboxError(true); });
     return () => { active = false; };
   }, [userId]);
   const programs = cache?.scope === userId && Array.isArray(cache.programs?.data) ? cache.programs.data.filter(program => program && (program.program_code === 'puppy' || program.program_code === 'comandos')) : null;
@@ -36,10 +40,14 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut }: {
   }, [savedAt]);
   return <Screen contentContainerStyle={styles.content}>
     <Text style={styles.title}>Mi cuenta UCAPSA</Text>
-    <Text style={styles.notice}>Consulta guardada · Solo lectura.</Text>
+    <Text style={styles.notice}>Información guardada en este dispositivo.</Text>
     {stale ? <View style={styles.warning} accessibilityLiveRegion="polite">
       <Text style={styles.warningText}>Tus clases no se han actualizado en 72 horas. Conéctate a Internet para actualizarlas.</Text>
     </View> : null}
+    {onAttendance ? <Pressable style={styles.button} accessibilityRole="button" onPress={onAttendance}><Text style={styles.buttonText}>Registrar asistencia</Text></Pressable> : null}
+    {outboxError ? <Text style={styles.notice}>No se pudieron consultar los registros pendientes. No se borraron.</Text> : null}
+    {outbox?.some(item => item.state === 'pending') ? <Text style={styles.notice} accessibilityLiveRegion="polite">{outbox.filter(item => item.state === 'pending').length} registro(s) guardado(s), pendiente(s) de confirmación.</Text> : null}
+    {outbox?.some(item => item.state !== 'pending') ? <Text style={styles.notice}>Hay registros que necesitan revisión. Abre Registrar asistencia para consultarlos.</Text> : null}
     <Text style={styles.heading}>Mis clases</Text>
     {programs === null ? <Text style={styles.notice}>Todavía no hay información de clases guardada en este dispositivo.</Text> :
       programs.length === 0 ? <Text style={styles.notice}>Sin clases en la última copia guardada.</Text> :

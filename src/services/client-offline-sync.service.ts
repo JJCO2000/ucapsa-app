@@ -21,7 +21,7 @@ import { getMyPaymentOverview } from './payments.service';
 import { flushPendingPracticeSessions, getMyPracticeActivity } from './practice.service';
 import { flushPendingValueExposures } from './value-exposure-outbox.service';
 import {
-  getMyProgramEnrollments,
+  getProgramEnrollmentsForUser,
   getProgramClassCancellations,
   getProgramScheduleTimeline,
   getPrograms,
@@ -150,13 +150,17 @@ async function cacheCompetition(userId: string, dogs: BasicDog[]): Promise<void>
 }
 
 async function cachePrograms(userId: string): Promise<ProgramEnrollmentWithDetails[]> {
-  const rows = await getMyProgramEnrollments();
+  const rows = await getProgramEnrollmentsForUser(userId);
   const sanitized = sanitizeProgramRowsForCache(rows);
   await Promise.all([
     writeClientResource(userId, clientReadKeys.programs, sanitized),
     mergeHomeCache(userId, { programs: createHomeCacheSource(toHomeProgramSummary(sanitized)) }),
   ]);
   return sanitized;
+}
+
+export async function refreshAttendanceReads(userId: string): Promise<void> {
+  await Promise.allSettled([cachePrograms(userId), getMyMemberVisits(userId, 500)]);
 }
 
 async function cacheMembership(userId: string): Promise<Membership | null> {
@@ -241,15 +245,17 @@ export async function warmClientOfflineData(userId: string): Promise<OfflineWarm
     dogsTask
       .then((dogs) => cacheCompetition(userId, dogs))
       .then(() => { result.competition = true; }),
-    cachePrograms(userId).then(() => { result.programs = true; }),
     cacheMembership(userId).then(() => { result.membership = true; }),
     cachePayments(userId).then(() => { result.payments = true; }),
-    getMyMemberVisits(userId, 500).then(() => { result.memberVisits = true; }),
     flushPendingClientWrites(userId).then(async (flushResult) => {
       result.attendanceOutbox = flushResult.attendanceOutbox;
       result.practiceOutbox = flushResult.practiceOutbox;
       result.valueExposureOutbox = flushResult.valueExposureOutbox;
-      await cachePracticeActivity(userId);
+      await Promise.allSettled([
+        cachePrograms(userId).then(() => { result.programs = true; }),
+        getMyMemberVisits(userId, 500).then(() => { result.memberVisits = true; }),
+        cachePracticeActivity(userId),
+      ]);
       result.practiceActivity = true;
     }),
   ];
