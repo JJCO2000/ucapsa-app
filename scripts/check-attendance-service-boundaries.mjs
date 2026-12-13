@@ -56,7 +56,7 @@ if (!/from ['"]\.\.\/\.\.\/services\/attendance-outbox\.service['"]/.test(attend
     || !/from ['"]\.\.\/\.\.\/services\/attendance-sync\.service['"]/.test(attendanceUi)) {
   throw new Error('Attendance UI must consume persistence and sync through their focused boundaries.');
 }
-if (!/from ['"]\.\.\/services\/attendance-sync\.service['"]/.test(rootLayout)) {
+if (!/from ['"]\.\.\/services\/client-offline-sync\.service['"]/.test(rootLayout)) {
   throw new Error('Foreground retry must consume the canonical attendance sync service.');
 }
 if (!/from ['"]\.\/attendance-sync\.service['"]/.test(offlineSync)) {

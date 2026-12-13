@@ -163,6 +163,38 @@ export async function discardAttendanceOperation(
   });
 }
 
+// Acknowledgement and local read repair are separate durable steps. A crash
+// between them must not lose the obligation to refresh the local projections.
+const refreshKey = (userId: string) => `ucapsa:attendance-refresh:v1:${userId}`;
+
+export async function readAttendanceRefreshIds(userId: string): Promise<string[]> {
+  const raw = await AsyncStorage.getItem(refreshKey(userId));
+  if (raw === null) return [];
+  const ids: unknown = JSON.parse(raw);
+  if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) {
+    throw new Error('Invalid attendance refresh marker.');
+  }
+  return ids;
+}
+
+export async function acknowledgeAttendanceOperation(userId: string, operationId: string): Promise<void> {
+  await serializeOutboxMutation(userId, async () => {
+    const current = await readAttendanceOutboxStrict(userId);
+    const ids = await readAttendanceRefreshIds(userId);
+    await AsyncStorage.setItem(refreshKey(userId), JSON.stringify([...new Set([...ids, operationId])]));
+    // Never remove the original durable capture until the repair intent exists.
+    await writeOutbox(userId, current.filter(item => item.id !== operationId));
+  });
+}
+
+export async function clearAttendanceRefreshIds(userId: string, completed: string[]): Promise<void> {
+  await serializeOutboxMutation(userId, async () => {
+    const remaining = (await readAttendanceRefreshIds(userId)).filter(id => !completed.includes(id));
+    if (remaining.length) await AsyncStorage.setItem(refreshKey(userId), JSON.stringify(remaining));
+    else await AsyncStorage.removeItem(refreshKey(userId));
+  });
+}
+
 export async function clearAttendanceOutbox(userId: string): Promise<void> {
   await serializeOutboxMutation(userId, async () => {
     try {

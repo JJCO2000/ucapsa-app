@@ -1,4 +1,8 @@
 import { devWarn } from '../lib/client-diagnostics';
+import { supabase } from '../lib/supabase';
+import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
+import { clearAttendanceRefreshIds, readAttendanceRefreshIds } from './attendance-outbox.service';
+import { readPendingPracticeSessionsStrict } from './practice-outbox.service';
 import type { Announcement, Membership, MyPaymentOverview, ProgramEnrollmentWithDetails } from '../types/app.types';
 import { getVisibleAnnouncements } from './announcements.service';
 import { flushPendingAttendanceOperations } from './attendance-sync.service';
@@ -149,18 +153,37 @@ async function cacheCompetition(userId: string, dogs: BasicDog[]): Promise<void>
   if (failedLeaderboard?.status === 'rejected') throw failedLeaderboard.reason;
 }
 
-async function cachePrograms(userId: string): Promise<ProgramEnrollmentWithDetails[]> {
-  const rows = await getProgramEnrollmentsForUser(userId);
+async function cachePrograms(userId: string, strict = false, accessToken?: string): Promise<ProgramEnrollmentWithDetails[]> {
+  const rows = await getProgramEnrollmentsForUser(userId, accessToken);
+  if (accessToken && (await supabase.auth.getSession()).data.session?.user.id !== userId) throw new Error('Attendance account changed.');
   const sanitized = sanitizeProgramRowsForCache(rows);
   await Promise.all([
-    writeClientResource(userId, clientReadKeys.programs, sanitized),
-    mergeHomeCache(userId, { programs: createHomeCacheSource(toHomeProgramSummary(sanitized)) }),
+    writeClientResource(userId, clientReadKeys.programs, sanitized, strict),
+    mergeHomeCache(userId, { programs: createHomeCacheSource(toHomeProgramSummary(sanitized)) }, strict),
   ]);
   return sanitized;
 }
 
-export async function refreshAttendanceReads(userId: string): Promise<void> {
-  await Promise.allSettled([cachePrograms(userId), getMyMemberVisits(userId, 500)]);
+const coalesceAttendanceRefresh = createKeyedInFlightCoalescer<boolean>();
+export function refreshAttendanceReads(userId: string): Promise<boolean> {
+  return coalesceAttendanceRefresh(userId, async () => {
+    const ids = await readAttendanceRefreshIds(userId);
+    if (!ids.length) return true;
+    const sameAccount = async () => {
+      const auth = await supabase.auth.getSession();
+      return !auth.error && auth.data.session?.user.id === userId;
+    };
+    const auth = await supabase.auth.getSession();
+    if (auth.error || auth.data.session?.user.id !== userId) return false;
+    const token = auth.data.session.access_token;
+    const reads = await Promise.allSettled([cachePrograms(userId, true, token), getMyMemberVisits(userId, 500, true, token)]);
+    const failure = reads.find(read => read.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+    if (!await sameAccount()) return false;
+    await clearAttendanceRefreshIds(userId, ids);
+    // A new acknowledgement may have arrived while the reads were running.
+    return (await readAttendanceRefreshIds(userId)).length === 0;
+  });
 }
 
 async function cacheMembership(userId: string): Promise<Membership | null> {
@@ -197,7 +220,12 @@ async function cachePracticeActivity(userId: string): Promise<void> {
  * Reintenta todas las escrituras locales durables. Cada cola es independiente:
  * un fallo de red o servidor en una no impide intentar la otra.
  */
-export async function flushPendingClientWrites(userId: string): Promise<OfflineWriteFlushResult> {
+const coalesceClientWrites = createKeyedInFlightCoalescer<OfflineWriteFlushResult>();
+export function flushPendingClientWrites(userId: string): Promise<OfflineWriteFlushResult> {
+  return coalesceClientWrites(userId, () => flushClientWritesOnce(userId));
+}
+
+async function flushClientWritesOnce(userId: string): Promise<OfflineWriteFlushResult> {
   const result: OfflineWriteFlushResult = {
     attendanceOutbox: false,
     practiceOutbox: false,
@@ -205,9 +233,14 @@ export async function flushPendingClientWrites(userId: string): Promise<OfflineW
   };
 
   await Promise.allSettled([
-    flushPendingAttendanceOperations(userId).then(() => { result.attendanceOutbox = true; }),
-    flushPendingPracticeSessions(userId).then(() => { result.practiceOutbox = true; }),
-    flushPendingValueExposures(userId).then(() => { result.valueExposureOutbox = true; }),
+    flushPendingAttendanceOperations(userId).then(async batch => {
+      const repaired = await refreshAttendanceReads(userId);
+      result.attendanceOutbox = batch.pending === 0 && repaired;
+    }),
+    flushPendingPracticeSessions(userId).then(async () => {
+      result.practiceOutbox = !(await readPendingPracticeSessionsStrict(userId)).some(item => item.state !== 'rejected');
+    }),
+    flushPendingValueExposures(userId).then(batch => { result.valueExposureOutbox = batch.pending === 0; }),
   ]);
 
   return result;
@@ -254,9 +287,8 @@ export async function warmClientOfflineData(userId: string): Promise<OfflineWarm
       await Promise.allSettled([
         cachePrograms(userId).then(() => { result.programs = true; }),
         getMyMemberVisits(userId, 500).then(() => { result.memberVisits = true; }),
-        cachePracticeActivity(userId),
+        cachePracticeActivity(userId).then(() => { result.practiceActivity = true; }),
       ]);
-      result.practiceActivity = true;
     }),
   ];
 

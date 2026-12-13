@@ -78,7 +78,7 @@ must('src/services/client-offline-sync.service.ts', /valueExposureOutbox/, 'El r
 
 // Regreso a primer plano: ambas colas vuelven a intentarse, cada una de forma independiente.
 must('src/app/_layout.tsx', /AppState\.addEventListener\('change'/, 'La app dejó de detectar el regreso a primer plano.');
-must('src/app/_layout.tsx', /Promise\.allSettled\(\[[\s\S]*flushPendingAttendanceOperations\(user\.id\)[\s\S]*flushPendingPracticeSessions\(user\.id\)[\s\S]*flushPendingValueExposures\(user\.id\)/, 'Foreground dejó de reintentar asistencias/visitas, prácticas y exposiciones juntas.');
+must('src/app/_layout.tsx', /flushPendingClientWrites\(user\.id\)/, 'Foreground dejó de reintentar asistencias/visitas, prácticas y exposiciones juntas.');
 
 // Exposición de valor offline: local-first, hora real y retry durable.
 must('src/services/value-exposure-outbox.service.ts', /AsyncStorage/, 'Exposición de valor dejó de usar outbox durable.');
@@ -186,7 +186,7 @@ must('src/app/client/payment-transfer.tsx', /isValidClabe\(settings\.clabe\)/, '
 
 // 6.4: el warm y las pantallas secundarias también siguen cache-first -> refresh -> fallback.
 must('src/services/client-activity.service.ts', /\.select\('id,visit_date,visited_at,source'\)/, 'Visitas volvió a cachear campos que no necesita para el uso offline.');
-must('src/services/client-activity.service.ts', /writeClientResource\(userId, clientReadKeys\.memberVisits, visits\)/, 'Visitas dejó de actualizar su caché canónica tras una lectura remota correcta.');
+must('src/services/client-activity.service.ts', /writeClientResource\(userId, clientReadKeys\.memberVisits, visits, strict\)/, 'Visitas dejó de actualizar su caché canónica tras una lectura remota correcta.');
 must('src/services/client-activity.service.ts', /Promise\.all\(\[[\s\S]*clientReadKeys\.programs[\s\S]*getCachedMyMemberVisits\(userId\)[\s\S]*getCachedMyPracticeActivity\(userId\)/, 'Insignias offline dejó de derivarse de programas, visitas y prácticas canónicas.');
 must('src/services/client-activity.service.ts', /if \(!programCache \|\| !visitCache \|\| !practice \|\| !practice\.savedAt\) return null;/, 'Insignias offline volvió a inventar ceros cuando falta una fuente canónica.');
 

@@ -103,7 +103,7 @@ export async function readClientResource<T>(scope: string, resource: string): Pr
   }
 }
 
-export async function writeClientResource<T>(scope: string, resource: string, data: T): Promise<CachedResource<T>> {
+export async function writeClientResource<T>(scope: string, resource: string, data: T, strict = false): Promise<CachedResource<T>> {
   const payload: CachedResource<T> = {
     version: 1,
     scope,
@@ -117,6 +117,7 @@ export async function writeClientResource<T>(scope: string, resource: string, da
   } catch (error) {
     // La cache offline nunca debe convertir una lectura remota correcta en error.
     devWarn('Could not persist client resource cache.', error);
+    if (strict) throw error;
   }
   return payload;
 }

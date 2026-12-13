@@ -1,0 +1,44 @@
+// A foreground-only adaptation of WorkManager's unique one-shot retry.
+// Durable intent is owned by each outbox, never by this timer.
+export function createForegroundSyncScheduler(options: {
+  isActive: () => boolean;
+  isConnected: () => Promise<boolean>;
+  flush: () => Promise<{ attendanceOutbox: boolean }>;
+  onError: (error: unknown) => void;
+}) {
+  let stopped = false;
+  let running = false;
+  let rerun = false;
+  let failures = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancelRetry = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+
+  async function request(external = true) {
+    if (stopped || !options.isActive()) return;
+    if (external) { cancelRetry(); failures = 0; }
+    if (running) { rerun = true; return; }
+    running = true;
+    try {
+      if (!await options.isConnected() || stopped || !options.isActive()) return;
+      const result = await options.flush();
+      if (!result.attendanceOutbox && !stopped && options.isActive() && failures < 3) {
+        const delay = 30_000 * 2 ** failures++;
+        timer = setTimeout(() => { timer = undefined; void request(false); }, delay);
+      }
+    } catch (error) {
+      options.onError(error);
+    } finally {
+      running = false;
+      if (rerun) { rerun = false; void request(); }
+    }
+  }
+
+  return {
+    request: () => request(),
+    pause: cancelRetry,
+    stop: () => { stopped = true; cancelRetry(); },
+  };
+}

@@ -13,11 +13,11 @@ import { devWarn } from '../lib/client-diagnostics';
 import { useNotificationNavigation } from '../hooks/useNotificationNavigation';
 import { SessionProvider, useSession } from '../hooks/useSession';
 import { MemberAppearanceProvider } from '../hooks/useMemberAppearance';
-import { flushPendingAttendanceOperations } from '../services/attendance-sync.service';
+import { subscribeAttendanceOutbox } from '../services/attendance-outbox.service';
+import * as Network from 'expo-network';
+import { createForegroundSyncScheduler } from '../services/foreground-sync.service';
 import { subscribeToNetworkRecovery } from '../services/network-recovery.service';
-import { refreshAttendanceReads, warmClientOfflineData } from '../services/client-offline-sync.service';
-import { flushPendingPracticeSessions } from '../services/practice.service';
-import { flushPendingValueExposures } from '../services/value-exposure-outbox.service';
+import { flushPendingClientWrites, warmClientOfflineData } from '../services/client-offline-sync.service';
 
 function RootNavigator() {
   const { loading, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback, localReadOnly, usingCachedProfile, signOut } = useSession();
@@ -43,34 +43,34 @@ function RootNavigator() {
   useEffect(() => {
     if (loading || startupError || isOfflineFallback || !user || isStaff || usingCachedProfile || localReadOnly) return;
 
-    let active = true;
-    let running = false;
-    let rerun = false;
+    let lastPendingIds = '';
     appStateRef.current = AppState.currentState;
-    const retryPending = () => {
-      if (!active || AppState.currentState !== 'active') return;
-      if (running) { rerun = true; return; }
-      running = true;
-      void Promise.allSettled([
-        flushPendingAttendanceOperations(user.id).then(async result => { if (active && result.synced > 0) await refreshAttendanceReads(user.id); }),
-        flushPendingPracticeSessions(user.id),
-        flushPendingValueExposures(user.id),
-      ]).then((results) => {
-        if (results.some((result) => result.status === 'rejected')) {
-          devWarn('Could not retry one or more UCAPSA offline queues.');
-        }
-      }).finally(() => {
-        running = false;
-        if (rerun) { rerun = false; retryPending(); }
-      });
-    };
+    const scheduler = createForegroundSyncScheduler({
+      isActive: () => AppState.currentState === 'active',
+      isConnected: async () => {
+        const network = await Network.getNetworkStateAsync();
+        return network.isConnected === true && network.isInternetReachable !== false;
+      },
+      flush: () => flushPendingClientWrites(user.id),
+      onError: error => devWarn('Could not retry UCAPSA offline queues.', error),
+    });
+    const retryPending = () => void scheduler.request();
     const subscription = AppState.addEventListener('change', (nextState) => {
       const previousState = appStateRef.current;
       appStateRef.current = nextState;
-      if (nextState === 'active' && previousState !== 'active') retryPending();
+      if (nextState !== 'active') scheduler.pause();
+      if (nextState === 'active' && previousState !== 'active') void retryPending();
     });
-    const unsubscribeNetwork = subscribeToNetworkRecovery(retryPending);
-    return () => { active = false; subscription.remove(); unsubscribeNetwork(); };
+    const unsubscribeNetwork = subscribeToNetworkRecovery(() => void retryPending());
+    const unsubscribeOutbox = subscribeAttendanceOutbox(user.id, items => {
+      const ids = items.filter(item => item.state === 'pending').map(item => item.id).sort().join(',');
+      // Metadata updates from failed attempts are not new work.
+      if (ids === lastPendingIds) return;
+      lastPendingIds = ids;
+      void retryPending();
+    });
+    void retryPending();
+    return () => { scheduler.stop(); subscription.remove(); unsubscribeNetwork(); unsubscribeOutbox(); };
   }, [isOfflineFallback, isStaff, loading, startupError, user, usingCachedProfile, localReadOnly]);
 
   // During local customer-only access or unverified profile, never mount

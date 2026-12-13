@@ -65,17 +65,19 @@ export async function getCachedMyClientActivityFacts(userId: string): Promise<Ca
   };
 }
 
-export async function getMyMemberVisits(userId: string, limit = 200): Promise<MemberVisitOfflineSummary[]> {
-  const { data, error } = await supabase
+export async function getMyMemberVisits(userId: string, limit = 200, strict = false, accessToken?: string): Promise<MemberVisitOfflineSummary[]> {
+  const query = supabase
     .from('member_visits')
     .select('id,visit_date,visited_at,source')
     .eq('user_id', userId)
     .order('visited_at', { ascending: false })
     .limit(Math.max(1, Math.min(500, Math.round(limit))));
+  const { data, error } = await (accessToken ? query.setHeader('Authorization', `Bearer ${accessToken}`) : query);
   if (error) throw error;
+  if (accessToken && (await supabase.auth.getSession()).data.session?.user.id !== userId) throw new Error('Attendance account changed.');
 
   const visits = (data ?? []) as MemberVisitOfflineSummary[];
-  await writeClientResource(userId, clientReadKeys.memberVisits, visits);
+  await writeClientResource(userId, clientReadKeys.memberVisits, visits, strict);
   return visits;
 }
 

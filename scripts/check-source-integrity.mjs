@@ -100,7 +100,7 @@ must('src/services/attendance-sync.service.ts', /createKeyedInFlightCoalescer/, 
 must('src/services/value-exposure-outbox.service.ts', /createKeyedMutationSerializer/, 'La cola de exposición de valor perdió la serialización canónica.');
 must('src/services/value-exposure-outbox.service.ts', /createKeyedInFlightCoalescer/, 'La cola de exposición de valor perdió la deduplicación canónica.');
 must('src/app/_layout.tsx', /AppState\.addEventListener\('change'/, 'La app dejó de escuchar el regreso a primer plano para reintentar la cola offline.');
-must('src/app/_layout.tsx', /flushPendingAttendanceOperations\(user\.id\)/, 'La app dejó de reintentar la cola offline al volver a primer plano.');
+must('src/app/_layout.tsx', /flushPendingClientWrites\(user\.id\)/, 'La app dejó de reintentar la cola offline al volver a primer plano.');
 must('src/components/attendance/AttendanceScanner.tsx', /queueClassAttendance/, 'El escáner de clases volvió a escribir solo en red.');
 must('src/components/attendance/AttendanceScanner.tsx', /queueMemberVisit/, 'El escáner de socios volvió a escribir solo en red.');
 must('supabase/sql/ucapsa-offline-attendance-outbox.sql', /program_attendances_enrollment_client_event_unique_idx/, 'Backend perdió idempotencia de asistencias offline.');

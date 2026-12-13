@@ -38,6 +38,7 @@ export type UpdateProgramEnrollmentInput = {
 
 async function hydrateEnrollments(
   enrollments: ProgramEnrollment[],
+  accessToken?: string,
 ): Promise<ProgramEnrollmentWithDetails[]> {
   if (enrollments.length === 0) return [];
 
@@ -51,17 +52,19 @@ async function hydrateEnrollments(
       .filter((value): value is string => Boolean(value)),
   )];
 
+  const pin = <T extends { setHeader(name: string, value: string): T }>(query: T): T =>
+    accessToken ? query.setHeader('Authorization', `Bearer ${accessToken}`) : query;
   const [programsResult, scheduleRows, profilesResult, attendancesResult, dogsResult] = await Promise.all([
-    supabase.from('programs').select('*').in('id', programIds),
-    getProgramSchedules(localTodayKey(), scheduleIds),
-    supabase.from('profiles').select('*').in('user_id', userIds),
-    supabase
+    pin(supabase.from('programs').select('*').in('id', programIds)),
+    getProgramSchedules(localTodayKey(), scheduleIds, accessToken),
+    pin(supabase.from('profiles').select('*').in('user_id', userIds)),
+    pin(supabase
       .from('program_attendances')
       .select('*')
       .in('enrollment_id', enrollmentIds)
-      .order('attendance_date', { ascending: false }),
+      .order('attendance_date', { ascending: false })),
     dogIds.length > 0
-      ? supabase.from('dogs').select('id,name,is_active,created_at,updated_at').in('id', dogIds)
+      ? pin(supabase.from('dogs').select('id,name,is_active,created_at,updated_at').in('id', dogIds))
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -119,18 +122,20 @@ async function hydrateEnrollments(
 
 export async function getProgramEnrollmentsForUser(
   userId: string,
+  accessToken?: string,
 ): Promise<ProgramEnrollmentWithDetails[]> {
   const cleanUserId = userId.trim();
   if (!cleanUserId) return [];
 
-  const { data, error } = await supabase
+  const query = supabase
     .from('program_enrollments')
     .select('*')
     .eq('user_id', cleanUserId)
     .order('created_at', { ascending: false });
+  const { data, error } = await (accessToken ? query.setHeader('Authorization', `Bearer ${accessToken}`) : query);
 
   if (error) throw error;
-  return hydrateEnrollments((data ?? []).map(normalizeEnrollment));
+  return hydrateEnrollments((data ?? []).map(normalizeEnrollment), accessToken);
 }
 
 export async function getMyProgramEnrollments(): Promise<ProgramEnrollmentWithDetails[]> {

@@ -124,6 +124,8 @@ await Promise.all([sync.flushPendingAttendanceOperations(A),sync.flushPendingAtt
 assert.equal(accepted.size,2,'exactly one server record per class/visit');
 assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,0);
 assert.equal(lastOutbox.length,0, 'observer receives queue removal after durable sync');
+assert.equal((await reopen().readAttendanceRefreshIds(A)).length,2,'restart preserves read repair intent after server ack');
+assert.equal((await outbox.readAttendanceRefreshIds(B)).length,0);
 assert.equal(observedB,0, 'other accounts do not receive changes');
 assert.equal(accepted.get(capture.id).args.p_captured_at,capture.capturedAt);
 const old=await outbox.queueClassAttendance({userId:A,token:'qr',enrollmentId:'old-card'});
@@ -147,3 +149,50 @@ failingDisk=true;await cache.writeClientResource(A,cache.clientReadKeys.programs
 assert.equal(updated[0].confirmed,1,'no speculative update when disk fails');
 stopCache();stopOther();
 console.log('PASS: restricted native camera, class + visit, immediate local feedback, disk/restart, double scan, account isolation, lost ack/replay, preserved rejection and failed disk');
+
+// Exercise the actual coordinator with real persistence and simulated remote reads.
+let failRead = true, repairReads = 0, failPractice = true, exposePending = 1;
+let addDuringRepair = false, lateId = 'later-ack';
+const dummy = {};
+const coordinator = load('src/services/client-offline-sync.service.ts', {
+  '../lib/client-diagnostics': diag, '../lib/supabase':{supabase:backend},
+  '../utils/keyed-async.utils':keyed, './attendance-outbox.service':outbox,
+  './attendance-sync.service':sync, './practice-outbox.service':{readPendingPracticeSessionsStrict:async()=>failPractice?[{state:'pending'}]:[]},
+  './announcements.service':dummy, './client-activity.service':{getMyMemberVisits:async (id,limit,strict,token)=>{
+    assert.equal(id,A);assert.equal(strict,true);assert.equal(token,A);
+    if(failRead)throw Error('remote read failed');
+    repairReads++;
+    if(addDuringRepair) {addDuringRepair=false;await outbox.acknowledgeAttendanceOperation(A,lateId);}
+  }},
+  './client-competition.service':dummy, './client-read-cache.service':{...cache,sanitizeProgramRowsForCache:rows=>rows},
+  './dogs.service':dummy, './event-occurrence-cancellations.service':dummy, './events.service':dummy,
+  './home-cache.service':{createHomeCacheSource:data=>({data}),mergeHomeCache:async()=>{if(failingDisk)throw Error('disk full')}},
+  './memberships.service':dummy,'./payments.service':dummy,
+  './practice.service':{flushPendingPracticeSessions:async()=>0},
+  './value-exposure-outbox.service':{flushPendingValueExposures:async()=>({pending:exposePending})},
+  './programs.service':{getProgramEnrollmentsForUser:async (id,token)=>{assert.equal(id,A);assert.equal(token,A);return []}},
+});
+account=A;failingDisk=false;
+let result=await coordinator.flushPendingClientWrites(A);
+assert.equal(result.attendanceOutbox,false,'failed projection must not report success');
+assert.equal(result.practiceOutbox,false,'pending practice must not report success');
+assert.equal(result.valueExposureOutbox,false,'pending exposure must not report success');
+assert.equal((await outbox.readAttendanceRefreshIds(A)).length,2);
+failRead=false;failingDisk=true;
+result=await coordinator.flushPendingClientWrites(A);
+assert.equal(result.attendanceOutbox,false,'failed disk must not clear repair marker');
+assert.equal((await outbox.readAttendanceRefreshIds(A)).length,2);
+failingDisk=false;failPractice=false;exposePending=0;
+account=B;
+assert.equal(await coordinator.refreshAttendanceReads(A),false,'wrong account cannot repair');
+account=A;addDuringRepair=true;
+const readsBefore=repairReads;
+const [first,second]=await Promise.all([coordinator.flushPendingClientWrites(A),coordinator.flushPendingClientWrites(A)]);
+assert.equal(first,second,'concurrent startup and foreground share one flight');
+assert.equal(repairReads,readsBefore+1);
+assert.equal(first.attendanceOutbox,false,'new acknowledgement during repair remains pending');
+assert.equal((await outbox.readAttendanceRefreshIds(A))[0],lateId);
+assert.equal((await coordinator.flushPendingClientWrites(A)).attendanceOutbox,true);
+assert.equal((await outbox.readAttendanceRefreshIds(A)).length,0);
+assert.equal((await outbox.readAttendanceOutboxStrict(A))[0].state,'rejected','repair must not remove business review');
+console.log('PASS: durable read repair, failed reads/disk, account guard, single flight, concurrent ack and precise queue status');

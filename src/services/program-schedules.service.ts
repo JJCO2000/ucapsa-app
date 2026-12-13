@@ -23,6 +23,7 @@ export type UpdateProgramScheduleInput = {
 
 async function loadScheduleBasesAndVersions(
   scheduleIds?: string[],
+  accessToken?: string,
 ): Promise<{ schedules: ProgramSchedule[]; versions: ProgramScheduleVersion[] }> {
   let scheduleQuery = supabase.from('program_schedules').select('*');
   let versionQuery = supabase.from('program_schedule_versions').select('*').is('retired_at', null);
@@ -32,6 +33,10 @@ async function loadScheduleBasesAndVersions(
     versionQuery = versionQuery.in('schedule_id', scheduleIds);
   }
 
+  if (accessToken) {
+    scheduleQuery = scheduleQuery.setHeader('Authorization', `Bearer ${accessToken}`);
+    versionQuery = versionQuery.setHeader('Authorization', `Bearer ${accessToken}`);
+  }
   const [scheduleResult, versionResult] = await Promise.all([scheduleQuery, versionQuery]);
   if (scheduleResult.error) throw scheduleResult.error;
   if (versionResult.error) throw versionResult.error;
@@ -57,8 +62,9 @@ export async function getPrograms(): Promise<UcapsaProgram[]> {
 export async function getProgramSchedules(
   dateKey = localTodayKey(),
   scheduleIds?: string[],
+  accessToken?: string,
 ): Promise<ProgramSchedule[]> {
-  const bundle = await loadScheduleBasesAndVersions(scheduleIds);
+  const bundle = await loadScheduleBasesAndVersions(scheduleIds, accessToken);
   return sortProgramSchedules(
     bundle.schedules.map((schedule) =>
       overlayScheduleVersion(schedule, effectiveVersionForDate(bundle.versions, schedule.id, dateKey)),

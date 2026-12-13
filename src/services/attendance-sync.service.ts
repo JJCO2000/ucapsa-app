@@ -8,7 +8,7 @@ import {
 } from '../utils/async.utils';
 import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import {
-  discardAttendanceOperation,
+  acknowledgeAttendanceOperation,
   readAttendanceOutboxStrict,
   replaceAttendanceOperation,
   type AttendanceOutboxState,
@@ -69,7 +69,7 @@ async function syncOperationOnce(
       const result = await registerQueuedClass(operation, session.access_token);
 
       if (result.result === 'registered' || result.result === 'already_registered') {
-        await discardAttendanceOperation(operation.userId, operation.id);
+        await acknowledgeAttendanceOperation(operation.userId, operation.id);
         return {
           operationId: operation.id,
           status: 'synced',
@@ -118,7 +118,7 @@ async function syncOperationOnce(
     );
 
     if (result.result === 'registered' || result.result === 'already_registered') {
-      await discardAttendanceOperation(operation.userId, operation.id);
+      await acknowledgeAttendanceOperation(operation.userId, operation.id);
       return {
         operationId: operation.id,
         status: 'synced',
@@ -206,12 +206,19 @@ export async function confirmPendingClassAttendance(
   return syncOperation(confirmed);
 }
 
-export async function flushPendingAttendanceOperations(userId: string): Promise<{
+type AttendanceFlushResult = {
   synced: number;
   pending: number;
   needsConfirmation: number;
   rejected: number;
-}> {
+};
+const coalesceAttendanceBatch = createKeyedInFlightCoalescer<AttendanceFlushResult>();
+
+export function flushPendingAttendanceOperations(userId: string): Promise<AttendanceFlushResult> {
+  return coalesceAttendanceBatch(userId, () => flushAttendanceBatch(userId));
+}
+
+async function flushAttendanceBatch(userId: string): Promise<AttendanceFlushResult> {
   const current = await readAttendanceOutboxStrict(userId);
   let synced = 0;
 
