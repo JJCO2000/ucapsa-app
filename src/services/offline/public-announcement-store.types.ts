@@ -5,5 +5,7 @@ export type PublicSnapshotStore = {
 };
 // Local-only table: no public snapshot generates a server CRUD operation.
 export const PUBLIC_SNAPSHOT_ID = 'public-announcements-v1';
+export const PUBLIC_CALENDAR_SNAPSHOT_ID = 'public-calendar-events-v1';
+export type PublicSnapshotId = typeof PUBLIC_SNAPSHOT_ID | typeof PUBLIC_CALENDAR_SNAPSHOT_ID;
 export const PUBLIC_SNAPSHOT_READ = 'SELECT payload, saved_at FROM public_snapshots WHERE id = ?';
 export const PUBLIC_SNAPSHOT_REPLACE = 'INSERT OR REPLACE INTO public_snapshots (id, payload, saved_at) VALUES (?, ?, ?)';
