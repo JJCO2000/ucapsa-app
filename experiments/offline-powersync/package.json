@@ -1,0 +1,12 @@
+{
+  "name": "ucapsa-offline-powersync-pilot",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node pilot.mjs"
+  },
+  "dependencies": {
+    "@powersync/common": "2.5.1",
+    "@powersync/node": "1.4.1"
+  },
+  "private": true
+}
