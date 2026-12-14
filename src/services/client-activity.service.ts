@@ -41,7 +41,7 @@ function buildClientActivityFacts(
   return {
     attendanceTotal: programs.reduce((sum, item) => sum + item.attendances.length, 0),
     memberVisitsTotal: visits.length,
-    practiceTotal: practice.entries.length,
+    practiceTotal: practice.entries.filter(item => item.syncStatus !== 'rejected').length,
     currentPracticeStreak: practice.stats.currentStreak,
     longestPracticeStreak: practice.stats.longestStreak,
   };
@@ -137,7 +137,7 @@ export function buildDogActivityFacts(
   return {
     attendanceTotal: dogPrograms.reduce((sum, item) => sum + item.attendances.length, 0),
     memberVisitsTotal: 0, // Las visitas se atribuyen al socio, no a un perro específico.
-    practiceTotal: dogPractices.length,
+    practiceTotal: dogPractices.filter(item => item.syncStatus !== 'rejected').length,
     currentPracticeStreak: stats.currentStreak,
     longestPracticeStreak: stats.longestStreak,
   };

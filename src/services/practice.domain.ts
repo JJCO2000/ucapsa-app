@@ -29,6 +29,8 @@ export type PracticeActivitySnapshot = {
   stats: PracticeEngagementStats;
   source: 'remote' | 'cached' | 'local';
   savedAt: string | null;
+  complete?: boolean;
+  queueUnavailable?: boolean;
 };
 
 export function localDateKey(date: Date) {
@@ -66,6 +68,7 @@ export function buildPracticeEngagementStats(
   entries: PracticeActivityEntry[],
   reference = new Date(),
 ): PracticeEngagementStats {
+  entries = entries.filter(item => item.syncStatus !== 'rejected');
   const practicedDays = new Set(
     entries
       .map((item) => dateKeyFromIso(item.completedAt))

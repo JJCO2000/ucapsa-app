@@ -40,6 +40,7 @@ const m={
 m['../../services/client-account-summary.repository']={...repo('ClientMembershipSummary','membership'),...repo('ClientPaymentSummary','payments')};
 m['../../services/memberships.domain']=load('src/services/memberships.domain.ts');
 m['../../utils/paymentPresentation']=load('src/utils/paymentPresentation.ts');
+m['../../services/practice-activity.service']=repo('ClientPractice','practice');
 const component=load('src/components/layout/LocalCustomerReadSections.tsx',m).LocalCustomerReadSections;
 const text=node=>typeof node==='string'||typeof node==='number'?String(node):Array.isArray(node)?node.map(text).join(' '):typeof node?.type==='function'?text(node.type(node.props)):node?.props?text(node.props.children):'';
 const render=section=>text(component({userId:'A',section}));
@@ -60,6 +61,10 @@ data.payments=null;
 assert.ok(render('payments').includes('información sin descargar')&&!render('payments').includes('$0.00'));
 data.membership=snapshot({status:'active',member_number:'FOREIGN'},{scope:'B'});
 assert.ok(!render('membership').includes('FOREIGN'));
+data.practice=snapshot({savedAt:saved_at,complete:true,entries:[{id:'p',dogName:'Bongo',difficulty:'good',completedAt:date,syncStatus:'pending',note:'Local'},{id:'r',dogName:'Bongo',difficulty:'hard',completedAt:date,syncStatus:'rejected'}]});
+assert.ok(render('practice').includes('por sincronizar')&&render('practice').includes('Requiere revisión')&&render('practice').includes('72 horas'));
+data.practice=snapshot({savedAt:null,complete:false,entries:[],queueUnavailable:true});
+assert.ok(render('practice').includes('no se borraron')&&!render('practice').includes('Sin prácticas'));
 const src=fs.readFileSync('src/components/layout/LocalCustomerReadSections.tsx','utf8');
 assert.ok(!/syncClient|refreshClient|saveClient|useClientClassRsvp|from ['"]expo-router/.test(src),'restricted views cannot synchronize, write or navigate into private router');
 console.log('PASS: real offline section projections, class cancellation, RSVP+intro, notices, dogs, stale advisory, missing/legacy/empty distinction and no network or write path');

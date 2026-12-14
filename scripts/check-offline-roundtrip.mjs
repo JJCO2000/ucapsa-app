@@ -149,9 +149,9 @@ must('src/services/practice-sync.service.ts', /await enqueuePending\(pending\)[\
 must('src/services/practice-sync.service.ts', /p_client_event_id: item\.clientEventId/, 'Prácticas perdió client_event_id al sincronizar.');
 must('src/services/practice-sync.service.ts', /p_completed_at: item\.completedAt/, 'Prácticas dejó de conservar la hora real de finalización.');
 must('src/services/practice-sync.service.ts', /if \(isLikelyNetworkError\(error\)\)[\s\S]*syncStatus: 'pending'/, 'Una caída de red dejó de devolver práctica pendiente.');
-must('src/services/practice-sync.service.ts', /await removePending\(input\.userId, clientEventId\)[\s\S]*syncStatus: 'synced'/, 'Una práctica sincronizada dejó de retirarse de la cola tras confirmación.');
+must('src/services/practice-sync.service.ts', /await replacePending\(item\.userId, \{ \.\.\.item, serverId: data \}\)/, 'Una práctica confirmada debe conservar su recibo durable.');
 must('src/services/practice-activity.service.ts', /mergeActivityEntries\(cached\?\.entries \?\? \[\], pending/, 'La actividad offline dejó de incluir prácticas pendientes.');
-must('src/services/practice-sync.service.ts', /if \(item\.state === 'rejected'\) continue;/, 'Prácticas volvió a reintentar rechazos permanentes.');
+must('src/services/practice-sync.service.ts', /if \(item\.state === 'rejected' \|\| item\.serverId\) continue;/, 'Prácticas volvió a reintentar rechazos permanentes.');
 must('src/services/practice-sync.service.ts', /if \(isPermanentPracticeRejection\(error\)\)[\s\S]{0,420}replacePending\(userId,[\s\S]{0,320}state: 'rejected'[\s\S]{0,220}message: getErrorMessage\(error\)/, 'Prácticas dejó de conservar el rechazo permanente con diagnóstico.');
 
 

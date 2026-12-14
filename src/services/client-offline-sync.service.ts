@@ -229,7 +229,7 @@ async function flushClientWritesOnce(userId: string): Promise<OfflineWriteFlushR
       result.attendanceOutbox = status === 'success';
     }),
     flushPendingPracticeSessions(userId).then(async () => {
-      result.practiceOutbox = !(await readPendingPracticeSessionsStrict(userId)).some(item => item.state !== 'rejected');
+      result.practiceOutbox = !(await readPendingPracticeSessionsStrict(userId)).some(item => item.state !== 'rejected' && !item.serverId);
     }),
     flushPendingValueExposures(userId).then(batch => { result.valueExposureOutbox = batch.pending === 0; }),
   ]);

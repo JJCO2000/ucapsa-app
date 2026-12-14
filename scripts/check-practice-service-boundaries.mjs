@@ -114,7 +114,7 @@ if (!outbox.includes("state?: 'pending' | 'rejected'")) {
   throw new Error('Practice outbox lost rejected state persistence.');
 }
 for (const token of [
-  "if (item.state === 'rejected') continue;",
+  "if (item.state === 'rejected' || item.serverId) continue;",
   "state: 'rejected'",
   "message: getErrorMessage(error)",
 ]) {
@@ -137,7 +137,7 @@ for (const token of [
 
 for (const token of [
   "Practice activity cache could not be read; continuing without cached activity.",
-  "Practice activity cache could not be written; continuing without persistence.",
+  "Practice activity cache could not be written; retaining the previous snapshot.",
   "Practice activity cache could not be cleared during logout.",
   "Best-effort practice flush failed before activity read; continuing with local/remote merge.",
   "Best-effort practice flush failed before weekly summary read; continuing with the current remote/local view.",
@@ -147,15 +147,13 @@ for (const token of [
   }
 }
 
-const saveStart = sync.indexOf('export async function saveMyPracticeSession');
-const saveContract = saveStart >= 0 ? sync.slice(saveStart) : '';
-const saveRemovals = saveContract.match(/await removePending\(input\.userId, clientEventId\);/g) ?? [];
-if (saveRemovals.length !== 2) {
-  throw new Error('Practice save must remove local evidence only after confirmed sync or explicit permanent rejection.');
+if (!sync.includes('await replacePending(item.userId, { ...item, serverId: data })') ||
+    !activity.includes('await reconcilePracticeReceipts(userId,') ||
+    /await removePending\(/.test(sync)) {
+  throw new Error('Practice receipt must survive until confirmed history is persisted.');
 }
-
-if (!/if \(isPermanentPracticeRejection\(error\)\)[\s\S]{0,260}removePending\(input\.userId, clientEventId\)[\s\S]{0,120}throw error/.test(sync)) {
-  throw new Error('Practice save lost the explicit permanent-rejection removal path.');
+if (!sync.includes("await replacePending(input.userId, { ...pending, state: 'rejected', message: getErrorMessage(error) })")) {
+  throw new Error('Practice permanent rejection must preserve evidence.');
 }
 
 if (/flushPendingPracticeSessions\([^)]*\)\.catch\(\(\) => undefined\)/.test(activity)) {

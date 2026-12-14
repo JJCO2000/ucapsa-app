@@ -63,7 +63,7 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendanc
   return <Screen contentContainerStyle={styles.content}>
     <Text style={styles.title}>Mi cuenta UCAPSA</Text>
     <Text style={styles.notice}>Información guardada en este dispositivo.</Text>
-    <View style={styles.tabs}>{([ ['account','Mi cuenta'],['calendar','Calendario'],['announcements','Avisos'],['dogs','Mis perros'],['membership','Membresía'],['payments','Pagos'] ] as const).map(([key,label])=><Pressable key={key} accessibilityRole="tab" accessibilityState={{selected:section===key}} onPress={()=>setSection(key)} style={[styles.tab,section===key&&styles.activeTab]}><Text style={[styles.tabText,section===key&&styles.activeTabText]}>{label}</Text></Pressable>)}</View>
+    <View style={styles.tabs}>{([ ['account','Mi cuenta'],['calendar','Calendario'],['announcements','Avisos'],['dogs','Mis perros'],['membership','Membresía'],['payments','Pagos'],['practice','Prácticas'] ] as const).map(([key,label])=><Pressable key={key} accessibilityRole="tab" accessibilityState={{selected:section===key}} onPress={()=>setSection(key)} style={[styles.tab,section===key&&styles.activeTab]}><Text style={[styles.tabText,section===key&&styles.activeTabText]}>{label}</Text></Pressable>)}</View>
     {onAttendance ? <Pressable style={styles.button} accessibilityRole="button" onPress={onAttendance}><Text style={styles.buttonText}>Registrar asistencia</Text></Pressable> : null}
     {section==='account' ? <>
     {stale ? <View style={styles.warning} accessibilityLiveRegion="polite">

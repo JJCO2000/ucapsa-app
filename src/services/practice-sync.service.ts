@@ -14,7 +14,6 @@ import {
   enqueuePendingPractice as enqueuePending,
   readPendingPracticeSessions as readPending,
   readPendingPracticeSessionsStrict as readPendingStrict,
-  removePendingPractice as removePending,
   replacePendingPractice as replacePending,
   type PendingPracticeSession,
 } from './practice-outbox.service';
@@ -38,6 +37,11 @@ function createClientEventId() {
 }
 
 async function syncOneOnce(item: PendingPracticeSession) {
+  const auth = await supabase.auth.getSession();
+  if (auth.error || auth.data.session?.user.id !== item.userId) throw new Error('Practice account changed.');
+  const current = (await readPendingStrict(item.userId)).find(row => row.clientEventId === item.clientEventId);
+  if (current?.serverId) return;
+  if (!current || current.state === 'rejected') throw new Error('Practice operation unavailable.');
   const { data, error } = await supabase.rpc('register_my_practice_session', {
     p_client_event_id: item.clientEventId,
     p_enrollment_id: item.enrollmentId,
@@ -46,10 +50,11 @@ async function syncOneOnce(item: PendingPracticeSession) {
     p_difficulty: item.difficulty,
     p_note: item.note ?? undefined,
     p_duration_seconds: item.durationSeconds ?? undefined,
-  });
+  }).setHeader('Authorization', 'Bearer ' + auth.data.session.access_token);
 
   if (error) throw error;
-  if (!data) throw new Error('El servidor no confirmó la práctica.');
+  if (typeof data !== 'string' || !data) throw new Error('El servidor no confirmó la práctica.');
+  await replacePending(item.userId, { ...item, serverId: data });
 }
 
 function syncOne(item: PendingPracticeSession): Promise<void> {
@@ -76,10 +81,9 @@ export async function flushPendingPracticeSessions(userId: string): Promise<numb
   let synced = 0;
 
   for (const item of pending) {
-    if (item.state === 'rejected') continue;
+    if (item.state === 'rejected' || item.serverId) continue;
     try {
       await withOperationTimeout(syncOne(item), DEFAULT_WRITE_TIMEOUT_MS, 'practice-sync');
-      await removePending(userId, item.clientEventId);
       synced += 1;
     } catch (error) {
       if (isLikelyNetworkError(error)) break;
@@ -105,7 +109,7 @@ export async function getPendingPracticeCounts(userId: string): Promise<PendingP
   const weekStart = startOfLocalWeek().getTime();
   const pending = (await readPending(userId)).filter((item) => {
     const completedAt = new Date(item.completedAt).getTime();
-    return item.state !== 'rejected' && Number.isFinite(completedAt) && completedAt >= weekStart;
+    return item.state !== 'rejected' && !item.serverId && Number.isFinite(completedAt) && completedAt >= weekStart;
   });
 
   const counts = new Map<string, PendingPracticeCount>();
@@ -160,7 +164,6 @@ export async function saveMyPracticeSession(input: {
 
   try {
     await withOperationTimeout(syncOne(pending), DEFAULT_WRITE_TIMEOUT_MS, 'practice-save');
-    await removePending(input.userId, clientEventId);
     return { syncStatus: 'synced', clientEventId, completedAt: pending.completedAt };
   } catch (error) {
     if (isLikelyNetworkError(error)) {
@@ -168,7 +171,7 @@ export async function saveMyPracticeSession(input: {
     }
 
     if (isPermanentPracticeRejection(error)) {
-      await removePending(input.userId, clientEventId);
+      await replacePending(input.userId, { ...pending, state: 'rejected', message: getErrorMessage(error) });
       throw error;
     }
 

@@ -19,7 +19,9 @@ import { readClientMembershipSummary, subscribeClientMembershipSummary, readClie
 import { getMembershipStatusLabel, formatDate } from '../../services/memberships.domain';
 import { money } from '../../utils/paymentPresentation';
 
-export type RestrictedSection = 'account'|'calendar'|'announcements'|'dogs'|'membership'|'payments';
+import { readClientPractice, subscribeClientPractice } from '../../services/practice-activity.service';
+
+export type RestrictedSection = 'account'|'calendar'|'announcements'|'dogs'|'membership'|'payments'|'practice';
 type SnapshotInfo = {saved_at:string;legacy?:boolean}|null;
 function SourceStatus({snapshot,label}: {snapshot:SnapshotInfo;label:string}) {
   const [now,setNow]=useState(Date.now);
@@ -95,6 +97,23 @@ function LocalPayments({userId}:{userId:string}) {
     <Text style={styles.muted}>El saldo guardado no verifica pagos actuales. El detalle de movimientos y los datos bancarios requieren conexión.</Text>
   </>;
 }
+function LocalPractice({userId}:{userId:string}) {
+  const snapshot=useRestrictedSnapshot(userId,readClientPractice,subscribeClientPractice);
+  const activity=snapshot?.data;
+  return <>
+    <Text style={styles.heading}>Prácticas</Text>
+    <SourceStatus snapshot={activity?.savedAt?{saved_at:activity.savedAt,legacy:!activity.complete}:null} label="Historial de prácticas" />
+    {activity?.queueUnavailable?<Text style={styles.muted}>No se pudo consultar la cola local. Tus registros no se borraron.</Text>:null}
+    {activity?.entries.length===0&&activity.complete&&!activity.queueUnavailable?<Text style={styles.muted}>Sin prácticas en la última copia guardada.</Text>:null}
+    {activity?.entries.map(entry=><View key={entry.clientEventId??entry.id} style={styles.card}>
+      <Text style={styles.title}>{entry.dogName||'Práctica'}</Text>
+      <Text style={styles.body}>{formatDate(entry.completedAt)} · {entry.difficulty==='easy'?'Fácil':entry.difficulty==='good'?'Bien':'Difícil'}</Text>
+      <Text style={styles.muted}>{entry.syncStatus==='synced'?'Confirmada':entry.syncStatus==='pending'?'Guardada · por sincronizar':'Requiere revisión'}</Text>
+      {entry.syncStatus==='rejected'&&entry.syncMessage?<Text style={styles.muted}>{entry.syncMessage}</Text>:null}
+      {entry.note?<Text style={styles.body}>{entry.note}</Text>:null}
+    </View>)}
+  </>;
+}
 // Read the exact occurrence snapshot only. The normal RSVP hook is deliberately
 // NOT used here because it also refreshes and exposes a server write.
 function LocalRsvp({userId,enrollmentId,date}:{userId:string;enrollmentId:string;date:string}) {
@@ -153,6 +172,7 @@ export function LocalCustomerReadSections({userId,section}:{userId:string;sectio
   if(section==='announcements')return <LocalAnnouncements key={userId} userId={userId}/>;
   if(section==='membership')return <LocalMembership key={userId} userId={userId}/>;
   if(section==='payments')return <LocalPayments key={userId} userId={userId}/>;
+  if(section==='practice')return <LocalPractice key={userId} userId={userId}/>;
   return <LocalDogs key={userId} userId={userId}/>;
 }
 const styles=StyleSheet.create({

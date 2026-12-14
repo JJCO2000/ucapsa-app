@@ -19,10 +19,24 @@ export type PendingPracticeSession = {
   durationSeconds: number | null;
   state?: 'pending' | 'rejected';
   message?: string | null;
+  // Server acknowledgement retained until its record is durably downloaded.
+  serverId?: string;
 };
 
 const PENDING_PRACTICE_PREFIX = 'ucapsa:practice-pending:v1:';
 const serializePracticeMutation = createKeyedMutationSerializer();
+
+const listeners = new Map<string, Set<() => void>>();
+export function subscribePracticeOutbox(userId: string, listener: () => void) {
+  const group = listeners.get(userId) ?? new Set<() => void>();
+  group.add(listener); listeners.set(userId, group);
+  return () => { group.delete(listener); if (!group.size) listeners.delete(userId); };
+}
+function publish(userId: string) {
+  for (const listener of listeners.get(userId) ?? []) {
+    try { listener(); } catch (error) { devWarn('Practice observer failed.', error); }
+  }
+}
 
 function pendingPracticeKey(userId: string) {
   return `${PENDING_PRACTICE_PREFIX}${userId}`;
@@ -41,7 +55,8 @@ function isValidPendingPracticeSession(item: unknown, userId: string): item is P
     typeof value.completedAt === 'string' &&
     (value.difficulty === 'easy' || value.difficulty === 'good' || value.difficulty === 'hard') &&
     (value.state == null || value.state === 'pending' || value.state === 'rejected') &&
-    (value.message == null || typeof value.message === 'string')
+    (value.message == null || typeof value.message === 'string') &&
+    (value.serverId === undefined || (typeof value.serverId === 'string' && value.serverId.length > 0 && value.state !== 'rejected'))
   );
 }
 
@@ -72,9 +87,10 @@ async function writePendingPracticeSessions(userId: string, items: PendingPracti
   try {
     if (items.length === 0) {
       await AsyncStorage.removeItem(pendingPracticeKey(userId));
-      return;
+    } else {
+      await AsyncStorage.setItem(pendingPracticeKey(userId), JSON.stringify(items));
     }
-    await AsyncStorage.setItem(pendingPracticeKey(userId), JSON.stringify(items));
+    publish(userId);
   } catch (error) {
     throw new Error(`No se pudo guardar la práctica en este dispositivo: ${getErrorMessage(error)}`);
   }
@@ -100,7 +116,17 @@ export async function replacePendingPractice(userId: string, next: PendingPracti
     const current = await readPendingPracticeSessionsStrict(userId);
     await writePendingPracticeSessions(
       userId,
-      current.map((item) => item.clientEventId === next.clientEventId ? next : item),
+      current.map((item) => item.clientEventId === next.clientEventId && !item.serverId ? next : item),
     );
+  });
+}
+
+// Only reconcile receipts whose exact server ID and event ID were persisted.
+// Run under the outbox serializer so an in-flight enqueue cannot be lost.
+export async function reconcilePracticeReceipts(userId: string, confirmed: Map<string, string>) {
+  return serializePracticeMutation(userId, async () => {
+    const current = await readPendingPracticeSessionsStrict(userId);
+    const remaining = current.filter(item => !item.serverId || confirmed.get(item.clientEventId) !== item.serverId);
+    if (remaining.length !== current.length) await writePendingPracticeSessions(userId, remaining);
   });
 }
