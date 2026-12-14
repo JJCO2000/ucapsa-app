@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase';
 import { normalizeContactPhone } from '../utils/phone-contact';
 
 export const AUTH_PASSWORD_MIN_LENGTH = 6;
-export const PASSWORD_RECOVERY_REDIRECT_URL = 'ucapsaapp://auth/update-password';
+export const PASSWORD_RECOVERY_REDIRECT_URL = 'ucapsatest://auth/update-password';
 
 // Web reset links return to the SAME current origin (preview/local/prod).
 // Register each approved origin in Supabase Auth Redirect URLs before testing.

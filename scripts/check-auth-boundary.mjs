@@ -94,7 +94,8 @@ for (const token of [
   }
 }
 
-if (!/"scheme"\s*:\s*"ucapsaapp"/.test(appJson)) {
+const appScheme = JSON.parse(appJson).expo.scheme;
+if (appScheme !== 'ucapsatest' || !service.includes("PASSWORD_RECOVERY_REDIRECT_URL = 'ucapsatest://auth/update-password'")) {
   throw new Error('App scheme no longer matches the password recovery redirect.');
 }
 
