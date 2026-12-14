@@ -74,8 +74,8 @@ for (const token of [
 }
 
 for (const token of [
-  'calendarEventCancellations',
-  'getVisibleEventOccurrenceCancellations',
+  'subscribeClientCalendar',
+  'syncClientCalendar',
   'expandEventOccurrences(events, eventCancellations)',
   'dayAgendaItems',
 ]) {
@@ -99,7 +99,7 @@ for (const token of [
 }
 
 for (const token of [
-  'getVisibleEventOccurrenceCancellations',
+  'syncClientCalendar',
   'event_cancellations',
   'getUpcomingOccurrences(events, 1, eventCancellations)',
 ]) {
@@ -111,7 +111,7 @@ for (const token of [
 if (!cache.includes("calendarEventCancellations: 'calendar-event-cancellations'")) {
   throw new Error('Offline cache key for event cancellations is missing.');
 }
-if (!offlineSync.includes('calendarEventCancellations')) {
+if (!offlineSync.includes('syncClientCalendar(userId)') || !fs.readFileSync('src/services/client-calendar.repository.ts', 'utf8').includes('writeClientResource(userId, clientReadKeys.calendarAgenda')) {
   throw new Error('Offline warmup does not preserve event cancellation exceptions.');
 }
 

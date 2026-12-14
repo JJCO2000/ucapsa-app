@@ -19,8 +19,7 @@ import {
   type CalendarClassesOfflineSnapshot,
 } from './client-read-cache.service';
 import { type BasicDog } from './dogs.service';
-import { getVisibleEventOccurrenceCancellations } from './event-occurrence-cancellations.service';
-import { getVisibleEvents } from './events.service';
+import { syncClientCalendar } from './client-calendar.repository';
 import { createHomeCacheSource, mergeHomeCache } from './home-cache.service';
 import { getMyMembership } from './memberships.service';
 import { getMyPaymentOverview } from './payments.service';
@@ -66,41 +65,17 @@ async function cacheAnnouncements(userId: string): Promise<Announcement[]> {
 
 async function cacheCalendar(userId: string): Promise<void> {
   const generation = getClientCacheGeneration(userId);
-  const [events, programs, schedules, cancellations] = await Promise.all([
-    getVisibleEvents(),
-    getPrograms(),
-    getProgramScheduleTimeline(),
-    getProgramClassCancellations(),
+  const results = await Promise.allSettled([
+    syncClientCalendar(userId),
+    Promise.all([getPrograms(), getProgramScheduleTimeline(), getProgramClassCancellations()])
+      .then(async ([programs, schedules, cancellations]) => {
+        const classes: CalendarClassesOfflineSnapshot = { programs, schedules, cancellations };
+        assertClientCacheGeneration(userId, generation);
+        await writeClientResource(userId, clientReadKeys.calendarClasses, classes, true, generation);
+      }),
   ]);
-  const classes: CalendarClassesOfflineSnapshot = { programs, schedules, cancellations };
-  const eventCancellationResult = await Promise.allSettled([
-    getVisibleEventOccurrenceCancellations(),
-  ]);
-
-  assertClientCacheGeneration(userId, generation);
-  const writes: Promise<unknown>[] = [
-    writeClientResource(userId, clientReadKeys.calendarEvents, events, true, generation),
-    writeClientResource(userId, clientReadKeys.calendarClasses, classes, true, generation),
-  ];
-
-  const eventCancellation = eventCancellationResult[0];
-  if (eventCancellation.status === 'fulfilled') {
-    writes.push(
-      writeClientResource(
-        userId,
-        clientReadKeys.calendarEventCancellations,
-        eventCancellation.value,
-        true,
-        generation,
-      ),
-    );
-  } else {
-    devWarn('Could not warm event occurrence cancellations for offline calendar.', eventCancellation.reason);
-    await Promise.all(writes);
-    throw eventCancellation.reason;
-  }
-
-  await Promise.all(writes);
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure?.status === 'rejected') throw failure.reason;
 }
 
 async function cacheDogs(userId: string): Promise<BasicDog[]> {

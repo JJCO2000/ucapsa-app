@@ -1,3 +1,4 @@
+import { readClientCalendar, subscribeClientCalendar, syncClientCalendar, type ClientCalendarAgenda } from '../../services/client-calendar.repository';
 import { readClientDogs, syncClientDogRows } from '../../services/client-dogs.repository';
 import { ucapsaBrand, ucapsaColorKeyPalette, withAlpha } from '../../constants/brand';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -35,7 +36,7 @@ import {
   getAdminCommandLevelCounts,
   type AdminRosterLevel,
 } from '../../services/admin-class-roster.service';
-import type { Announcement, EventOccurrence, EventOccurrenceCancellation, ProgramClassCancellation, ProgramEnrollmentWithDetails, ProgramSchedule, UcapsaEvent, UcapsaProgram } from '../../types/app.types';
+import type { Announcement, EventOccurrence, ProgramClassCancellation, ProgramEnrollmentWithDetails, ProgramSchedule, UcapsaEvent, UcapsaProgram } from '../../types/app.types';
 import { expandEventOccurrences, formatDateKey, toDateKey, todayKey } from '../../utils/events.utils';
 import { buildCalendarServiceKinds, selectCalendarAnnouncementColors } from '../../utils/calendar-service-rings.utils';
 import { calendarMonthDateKeys } from '../../utils/calendar-date-window.utils';
@@ -150,8 +151,9 @@ function CalendarContent() {
     const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
     return () => { active = false; subscription.remove(); };
   }, []);
-  const [events, setEvents] = useState<UcapsaEvent[]>([]);
-  const [eventCancellations, setEventCancellations] = useState<EventOccurrenceCancellation[]>([]);
+  const [eventAgenda, setEventAgenda] = useState<ClientCalendarAgenda>({ events: [], cancellations: [] });
+  const { events, cancellations: eventCancellations } = eventAgenda;
+  const [agendaSavedAt, setAgendaSavedAt] = useState<string | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [programs, setPrograms] = useState<UcapsaProgram[]>([]);
   const [programSchedules, setProgramSchedules] = useState<ProgramSchedule[]>([]);
@@ -207,6 +209,8 @@ function CalendarContent() {
 
   const cacheScope = user?.id ?? 'public';
   const calendarLoadRun = useRef(0);
+  const agendaPublication = useRef(0);
+  const clientAgenda = cacheScope !== 'public' && !isStaff;
 
   const loadCalendarData = useCallback(async () => {
     const runId = ++calendarLoadRun.current;
@@ -218,10 +222,10 @@ function CalendarContent() {
     setPracticeLoadWarning(null);
     setUsingSavedData(false);
 
-    const publicCalendar = cacheScope === 'public' ? readPublicCalendar() : null;
-    const [eventCache, eventCancellationCache, announcementCache, classCache, localPracticeActivity] = await Promise.all([
-      publicCalendar ? publicCalendar.then(snapshot => snapshot ? { data: snapshot.data.events, saved_at: snapshot.saved_at } : null) : readClientResource<UcapsaEvent[]>(cacheScope, clientReadKeys.calendarEvents),
-      publicCalendar ? publicCalendar.then(snapshot => snapshot ? { data: snapshot.data.cancellations, saved_at: snapshot.saved_at } : null) : readClientResource<EventOccurrenceCancellation[]>(cacheScope, clientReadKeys.calendarEventCancellations),
+    const revision = agendaPublication.current;
+    const [eventCache, announcementCache, classCache, localPracticeActivity] = await Promise.all([
+      cacheScope === 'public' ? readPublicCalendar()
+        : clientAgenda ? readClientCalendar(cacheScope) : Promise.resolve(null),
       cacheScope === 'public' ? readPublicAnnouncements() : readClientResource<Announcement[]>(cacheScope, clientReadKeys.announcements),
       cacheScope === 'public' ? readPublicClasses() : readClientResource<CalendarClassesOfflineSnapshot>(cacheScope, clientReadKeys.calendarClasses),
       user && !isAdmin ? getCachedMyPracticeActivity(user.id) : Promise.resolve(null),
@@ -229,13 +233,15 @@ function CalendarContent() {
 
     if (!isCurrent()) return;
     setCalendarSources({
-      events: Boolean(eventCache),
-      eventCancellations: Boolean(eventCancellationCache),
+      events: agendaPublication.current !== revision || Boolean(eventCache),
+      eventCancellations: agendaPublication.current !== revision || Boolean(eventCache && !('legacy' in eventCache && eventCache.legacy)),
       classes: Boolean(classCache),
       announcements: Boolean(announcementCache),
     });
-    if (eventCache) setEvents(eventCache.data);
-    if (eventCancellationCache) setEventCancellations(eventCancellationCache.data);
+    if (eventCache && agendaPublication.current === revision) {
+      setEventAgenda(eventCache.data);
+      setAgendaSavedAt(eventCache.saved_at);
+    }
     if (announcementCache) setAnnouncements(announcementCache.data);
     if (classCache) {
       setPrograms(classCache.data.programs);
@@ -243,22 +249,21 @@ function CalendarContent() {
       setClassCancellations(classCache.data.cancellations);
     }
     if (localPracticeActivity) setPracticeActivity(localPracticeActivity.entries);
-    if (eventCache || eventCancellationCache || announcementCache || classCache || localPracticeActivity) {
-      setSavedAt(eventCache?.saved_at ?? eventCancellationCache?.saved_at ?? announcementCache?.saved_at ?? classCache?.saved_at ?? localPracticeActivity?.savedAt ?? null);
+    if (eventCache || announcementCache || classCache || localPracticeActivity) {
+      setSavedAt(eventCache?.saved_at ?? announcementCache?.saved_at ?? classCache?.saved_at ?? localPracticeActivity?.savedAt ?? null);
       setLoading(false);
     }
 
-    // The visitor can navigate dates even before any snapshot has been downloaded.
-    if (cacheScope === 'public') setLoading(false);
+    // Visitors and clients can navigate dates before any snapshot is downloaded.
+    if (cacheScope === 'public' || clientAgenda) setLoading(false);
 
-    const publicRefresh = cacheScope === 'public' ? refreshPublicCalendar() : null;
-    const [eventResult, eventCancellationResult, announcementResult, classResult, practiceResult, adminRosterResult] = await Promise.allSettled([
-      withOperationTimeout(publicRefresh ? publicRefresh.then(snapshot => snapshot.data.events) : getVisibleEvents(), DEFAULT_READ_TIMEOUT_MS, 'calendar-events'),
-      withOperationTimeout(
-        publicRefresh ? publicRefresh.then(snapshot => snapshot.data.cancellations) : getVisibleEventOccurrenceCancellations(),
-        DEFAULT_READ_TIMEOUT_MS,
-        'calendar-event-cancellations',
-      ),
+    const [eventResult, announcementResult, classResult, practiceResult, adminRosterResult] = await Promise.allSettled([
+      cacheScope === 'public'
+        ? refreshPublicCalendar().then(snapshot => { if (isCurrent()) setAgendaSavedAt(snapshot.saved_at); return snapshot.data; })
+        : clientAgenda
+          ? syncClientCalendar(cacheScope).then(snapshot => snapshot.data)
+          : withOperationTimeout(Promise.all([getVisibleEvents(), getVisibleEventOccurrenceCancellations()])
+              .then(([events, cancellations]) => ({ events, cancellations })), DEFAULT_READ_TIMEOUT_MS, 'staff-calendar-events'),
       withOperationTimeout(cacheScope === 'public' ? refreshPublicAnnouncements().then(snapshot => snapshot.data) : getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'calendar-announcements'),
       withOperationTimeout(
         cacheScope === 'public'
@@ -276,22 +281,9 @@ function CalendarContent() {
     ]);
 
     if (!isCurrent()) return;
-    if (eventResult.status === 'fulfilled') {
-      setCalendarSources((current) => ({ ...current, events: true }));
-      setEvents(eventResult.value);
-      if (cacheScope !== 'public') {
-        const stored = await writeClientResource(cacheScope, clientReadKeys.calendarEvents, eventResult.value);
-        if (!isCurrent()) return;
-        setSavedAt(stored.saved_at);
-      }
-    }
-    if (eventCancellationResult.status === 'fulfilled') {
-      setCalendarSources((current) => ({ ...current, eventCancellations: true }));
-      setEventCancellations(eventCancellationResult.value);
-      if (cacheScope !== 'public') {
-        await writeClientResource(cacheScope, clientReadKeys.calendarEventCancellations, eventCancellationResult.value);
-        if (!isCurrent()) return;
-      }
+    if (eventResult.status === 'fulfilled' && !clientAgenda) {
+      setCalendarSources(current => ({ ...current, events: true, eventCancellations: true }));
+      setEventAgenda(eventResult.value);
     }
     if (announcementResult.status === 'fulfilled') {
       setCalendarSources((current) => ({ ...current, announcements: true }));
@@ -328,8 +320,7 @@ function CalendarContent() {
       setPracticeLoadWarning('Tu historial de prácticas no se pudo actualizar.');
     }
 
-    const eventFailed = eventResult.status === 'rejected';
-    const eventCancellationFailed = eventCancellationResult.status === 'rejected';
+    const eventFailed = eventResult.status === 'rejected' && agendaPublication.current === revision;
     const announcementFailed = announcementResult.status === 'rejected';
     const classFailed = classResult.status === 'rejected';
     const usablePracticeEntries = practiceResult.status === 'fulfilled'
@@ -341,20 +332,16 @@ function CalendarContent() {
       classFailed && !classCache &&
       usablePracticeEntries === 0;
 
-    if (noUsableData && cacheScope !== 'public') {
+    if (noUsableData && isStaff) {
       setError(friendlyReadError('No se pudo cargar el calendario.'));
     } else {
       if (classFailed) setClassLoadWarning('Las clases no se pudieron actualizar.');
-      if (eventFailed || eventCancellationFailed || announcementFailed) {
+      if ((eventFailed && !eventCache) || announcementFailed) {
         setPartialLoadWarning('Algunos eventos, cancelaciones o anuncios no se pudieron actualizar.');
       }
 
       const staleSource =
-        eventFailed && eventCache
-          ? eventCache
-          : eventCancellationFailed && eventCancellationCache
-            ? eventCancellationCache
-          : announcementFailed && announcementCache
+        announcementFailed && announcementCache
             ? announcementCache
             : classFailed && classCache
               ? classCache
@@ -366,7 +353,19 @@ function CalendarContent() {
     }
 
     setLoading(false);
-  }, [cacheScope, isAdmin, user?.id]);
+  }, [cacheScope, clientAgenda, isStaff, isAdmin, user?.id]);
+
+  useEffect(() => {
+    if (!clientAgenda) return;
+    return subscribeClientCalendar(cacheScope, snapshot => {
+      agendaPublication.current += 1;
+      setEventAgenda(snapshot.data);
+      setCalendarSources(current => ({ ...current, events: true, eventCancellations: true }));
+      setAgendaSavedAt(snapshot.saved_at);
+      setSavedAt(snapshot.saved_at);
+      setLoading(false);
+    });
+  }, [cacheScope, clientAgenda]);
 
   useFocusEffect(
     useCallback(() => {
@@ -722,6 +721,7 @@ function CalendarContent() {
           </View>
         ) : null}
 
+        {!isAdmin && isOfflineDataStale(agendaSavedAt) ? <OfflineDataNotice savedAt={agendaSavedAt} label="Actualiza tu agenda: lleva más de 72 horas sin sincronizar" onRetry={() => void onRefresh()} premium={isPremium} /> : null}
         {!isAdmin && hasClientSyncWarning ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void onRefresh()} premium={isPremium} /> : null}
 
         {loading && dayCount === 0 ? (

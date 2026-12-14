@@ -15,8 +15,7 @@ import type { MembershipPaymentStatus, MembershipStatus, ProgramAccessMode, Prog
 import { getAchievementsForUser } from './achievements.service';
 import { getCurrentSession } from './auth.service';
 import { getMemberVisitSummaryForUser } from './member-visits.service';
-import { getVisibleEventOccurrenceCancellations } from './event-occurrence-cancellations.service';
-import { getVisibleEvents } from './events.service';
+import { syncClientCalendar } from './client-calendar.repository';
 import { getMyMembership, isMembershipActiveToday } from './memberships.service';
 import { getMyPaymentOverview } from './payments.service';
 import { getCachedMyPracticeActivity } from './practice.service';
@@ -312,8 +311,7 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
     visitsSource,
     achievementsSource,
     practiceSource,
-    eventsSource,
-    eventCancellationsSource,
+    eventAgendaSource,
     timelineSource,
     cancellationsSource,
   ] = await Promise.all([
@@ -324,8 +322,7 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
     safeSource(() => getMemberVisitSummaryForUser(userId)),
     safeSource(() => getAchievementsForUser(userId)),
     safeSource(() => getCachedMyPracticeActivity(userId)),
-    safeSource(() => getVisibleEvents()),
-    safeSource(() => getVisibleEventOccurrenceCancellations()),
+    safeSource(() => syncClientCalendar(userId)),
     safeSource(() => getProgramScheduleTimeline()),
     safeSource(() => getProgramClassCancellations()),
   ]);
@@ -337,8 +334,8 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
   const visitSummary = visitsSource.value;
   const practice = practiceSource.value;
   const achievements = achievementsSource.value ?? [];
-  const events = eventsSource.value ?? [];
-  const eventCancellations = eventCancellationsSource.value ?? [];
+  const events = eventAgendaSource.value?.data.events ?? [];
+  const eventCancellations = eventAgendaSource.value?.data.cancellations ?? [];
   const nextOccurrence = getUpcomingOccurrences(events, 1, eventCancellations)[0] ?? null;
   const nextPayment = paymentOverview?.obligations[0] ?? null;
   const dogNameById = new Map<string, string>();
@@ -369,8 +366,8 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
     member_visits: visitsSource.status,
     achievements: achievementsSource.status,
     practice: practiceSource.status === 'ok' ? (practice ? 'ok' : 'missing') : 'error',
-    events: eventsSource.status,
-    event_cancellations: eventCancellationsSource.status,
+    events: eventAgendaSource.status,
+    event_cancellations: eventAgendaSource.status,
     schedules: timelineSource.status,
     cancellations: cancellationsSource.status,
   };
