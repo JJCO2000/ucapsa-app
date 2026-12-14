@@ -1,34 +1,23 @@
-// Fail before spending an EAS build slot if the test backend is not ready.
-// Only the known test project and its public anon key are ever contacted.
+// Read-only preflight (no credentials, login, test records or writes).
+// Run through eas env:exec preview before using an EAS build slot.
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-
-const env = JSON.parse(fs.readFileSync('eas.json', 'utf8')).build.preview.env;
-const guard = spawnSync(process.execPath, ['scripts/check-build-env.mjs'], {
-  env: { ...process.env, ...env }, stdio: 'inherit'
-});
+const profileEnv = JSON.parse(fs.readFileSync('eas.json', 'utf8')).build.preview.env;
+const env = { ...process.env, ...profileEnv };
+const guard = spawnSync(process.execPath, ['scripts/check-build-env.mjs'], { env, stdio: 'inherit' });
 if (guard.status !== 0) process.exit(1);
-const base = 'https://wolfqldljqpqouowebpb.supabase.co';
-async function read(path) {
-  const response = await fetch(base + '/rest/v1/' + path, {
-    headers: { apikey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY },
-    signal: AbortSignal.timeout(12000)
-  });
-  if (!response.ok) throw Error('HTTP ' + response.status);
-  return response.json();
-}
-
+const base = 'https://hrfecmviyiluubymsoeq.supabase.co';
 try {
-  const programs = await read('programs?select=code,name&is_active=eq.true&limit=20');
-  for (const code of ['puppy', 'comandos']) {
-    if (!programs.some(row => row.code === code && /DEMO/i.test(row.name))) {
-      throw Error('programa DEMO no encontrado: ' + code);
-    }
+  for (const path of ['programs?select=id&limit=1','announcements?select=id&limit=1']) {
+    const response = await fetch(base + '/rest/v1/' + path, {
+      method: 'GET', headers: { apikey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY },
+      redirect: 'error', signal: AbortSignal.timeout(12000)
+    });
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    if (!Array.isArray(await response.json())) throw Error('respuesta inesperada');
   }
-  const notices = await read('announcements?select=title&audience=eq.public&is_published=eq.true&limit=50');
-  if (!notices.some(row => /DEMO/i.test(row.title))) throw Error('aviso DEMO ausente');
-  console.log('PREVIEW BACKEND OK: catalogo sintetico publico disponible.');
-} catch (error) {
-  console.error('PREVIEW BACKEND FAIL: ucapsa-test aun no esta listo; no se inicia EAS. ' + error.message);
+  console.log('PREVIEW BACKEND OK: acceso publico al proyecto real, sin escrituras.');
+} catch {
+  console.error('PREVIEW BACKEND FAIL: revisa variables EAS preview y acceso publico; no se inicia EAS.');
   process.exit(1);
 }

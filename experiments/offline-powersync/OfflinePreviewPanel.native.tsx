@@ -55,6 +55,7 @@ export function OfflinePreviewPanel() {
   const [running,setRunning] = useState(false);
   const [results,setResults] = useState<string[]>([]);
   return <View style={{backgroundColor:'#fff'}}>
+    <Text style={{color:'#7A151E',textAlign:'center',fontWeight:'600',paddingTop:4}}>UCAPSA TEST · Los registros de la app son reales.</Text>
     <Button title="UCAPSA TEST · Prueba offline" onPress={()=>setOpen(true)}/>
     <Modal visible={open} animationType="slide" onRequestClose={()=>setOpen(false)}>
       <ScrollView contentContainerStyle={{padding:24,paddingTop:64,gap:16}}>

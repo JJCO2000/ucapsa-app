@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
@@ -67,18 +67,30 @@ for(const script of [provision,seed]){
     assert.notEqual(error.status,0);
   }
 }
-for(const [url,expectedSuccess] of [
-  ['https://hrfecmviyiluubymsoeq.supabase.co',false],
-  ['https://abcdefghijklmnopqrst.supabase.co',true]
-]){
-  const env={...sandbox,EXPO_PUBLIC_UCAPSA_REVIEW_BUILD:'true',EXPO_PUBLIC_UCAPSA_OFFLINE_TEST:'true',
-   EXPO_PUBLIC_SUPABASE_URL:url,EXPO_PUBLIC_SUPABASE_ANON_KEY:'fake-but-nonempty'};
-  try {
-    execFileSync(process.execPath,['scripts/check-build-env.mjs'],{env,stdio:'pipe'});
-    if(!expectedSuccess)throw Error('Build de revision contra producción permitido');
-  }catch(e){
-    if(expectedSuccess||String(e.message).includes('permitido'))throw e;
-    assert.notEqual(e.status,0);
-  }
+// No actual credentials: synthetic JWT claims test only the configuration guard.
+const fakeJwt = (ref, role) => 'e30.' + Buffer.from(JSON.stringify({ref,role})).toString('base64url') + '.mock';
+const prodRef = 'hrfecmviyiluubymsoeq';
+const prodUrl = 'https://' + prodRef + '.supabase.co';
+const previewEnv = eas.build.preview.env;
+assert.equal(previewEnv.EXPO_PUBLIC_UCAPSA_REVIEW_BUILD,'false');
+assert.equal(previewEnv.EXPO_PUBLIC_UCAPSA_LIVE_TEST,'true');
+assert.equal(previewEnv.EXPO_PUBLIC_UCAPSA_OFFLINE_TEST,'true');
+assert.equal(Object.hasOwn(previewEnv,'EXPO_PUBLIC_SUPABASE_ANON_KEY'),false);
+const live = {...sandbox,...previewEnv,EXPO_PUBLIC_SUPABASE_URL:prodUrl,EXPO_PUBLIC_SUPABASE_ANON_KEY:fakeJwt(prodRef,'anon'),EAS_BUILD_PROFILE:'preview',EAS_BUILD_PLATFORM:'android'};
+for(const [name,patch,expected] of [
+  ['authorized live preview',{},0],
+  ['publishable key',{EXPO_PUBLIC_SUPABASE_ANON_KEY:'sb_publishable_mock'},0],
+  ['review production forbidden',{EXPO_PUBLIC_UCAPSA_REVIEW_BUILD:'true'},1],
+  ['review other project forbidden on this branch',{EXPO_PUBLIC_UCAPSA_REVIEW_BUILD:'true',EXPO_PUBLIC_SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co'},1],
+  ['no live authorization',{EXPO_PUBLIC_UCAPSA_LIVE_TEST:'false'},1],
+  ['wrong backend',{EXPO_PUBLIC_SUPABASE_URL:'https://wolfqldljqpqouowebpb.supabase.co'},1],
+  ['lookalike backend',{EXPO_PUBLIC_SUPABASE_URL:prodUrl+'.example.org'},1],
+  ['service role forbidden',{EXPO_PUBLIC_SUPABASE_ANON_KEY:fakeJwt(prodRef,'service_role')},1],
+  ['wrong key project',{EXPO_PUBLIC_SUPABASE_ANON_KEY:fakeJwt('abcdefghijklmnopqrst','anon')},1],
+  ['production profile forbidden',{EAS_BUILD_PROFILE:'production'},1],
+  ['non-Android forbidden',{EAS_BUILD_PLATFORM:'ios'},1],
+]) {
+  const result=spawnSync(process.execPath,['scripts/check-build-env.mjs'],{env:{...live,...patch},encoding:'utf8'});
+  assert.equal(result.status,expected,name+' '+result.stderr);
 }
-console.log('UCAPSA review isolation dry-run / negative production tests: PASS');
+console.log('UCAPSA live APK guard and review isolation, synthetic credentials only: PASS');
