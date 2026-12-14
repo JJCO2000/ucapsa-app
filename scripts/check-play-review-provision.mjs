@@ -71,7 +71,7 @@ for(const [url,expectedSuccess] of [
   ['https://hrfecmviyiluubymsoeq.supabase.co',false],
   ['https://abcdefghijklmnopqrst.supabase.co',true]
 ]){
-  const env={...sandbox,EXPO_PUBLIC_UCAPSA_REVIEW_BUILD:'true',
+  const env={...sandbox,EXPO_PUBLIC_UCAPSA_REVIEW_BUILD:'true',EXPO_PUBLIC_UCAPSA_OFFLINE_TEST:'true',
    EXPO_PUBLIC_SUPABASE_URL:url,EXPO_PUBLIC_SUPABASE_ANON_KEY:'fake-but-nonempty'};
   try {
     execFileSync(process.execPath,['scripts/check-build-env.mjs'],{env,stdio:'pipe'});

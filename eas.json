@@ -15,6 +15,10 @@
       "channel": "preview",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_UCAPSA_REVIEW_BUILD": "true",
+        "EXPO_PUBLIC_UCAPSA_OFFLINE_TEST": "true"
       }
     },
     "production": {

@@ -62,6 +62,7 @@ const native = { AppState: { currentState: 'active' }, Platform: {get OS(){retur
 let scannerAccount=null;
 const root = load('src/app/_layout.tsx', {
   'expo-router': {Stack:'Stack'}, 'expo-status-bar':{StatusBar:'StatusBar'},
+  '../../experiments/offline-powersync/OfflinePreviewPanel':{OfflinePreviewPanel:'OfflinePreviewPanel'},
   'react': {useEffect:noop,useState:()=>[scannerAccount,v=>{scannerAccount=v}],useRef:value=>({current:value})}, 'react-native':native,
   '../components/domain/PreregistrationLinkPrompt':{PreregistrationLinkPrompt:'PreregistrationLinkPrompt'},
   '../components/layout/PublicStartupShell':{PublicStartupShell},

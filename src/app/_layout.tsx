@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
+import { OfflinePreviewPanel } from '../../experiments/offline-powersync/OfflinePreviewPanel';
 
 import { PreregistrationLinkPrompt } from '../components/domain/PreregistrationLinkPrompt';
 import { AttendanceScanner } from '../components/attendance/AttendanceScanner';
@@ -102,6 +103,7 @@ export default function RootLayout() {
   return (
     <SessionProvider>
       <MemberAppearanceProvider>
+        {Platform.OS === 'android' && process.env.EXPO_PUBLIC_UCAPSA_OFFLINE_TEST === 'true' && <OfflinePreviewPanel />}
         <RootNavigator />
         <StatusBar style="auto" />
       </MemberAppearanceProvider>

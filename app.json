@@ -1,17 +1,18 @@
 {
   "expo": {
-    "name": "UCAPSA",
+    "name": "UCAPSA TEST",
     "slug": "ucapsa-app",
     "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "ucapsaapp",
+    "scheme": "ucapsatest",
     "userInterfaceStyle": "automatic",
     "runtimeVersion": {
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/9c843f3d-169a-4e32-a437-a780878ec8e0"
+      "url": "https://u.expo.dev/9c843f3d-169a-4e32-a437-a780878ec8e0",
+      "enabled": false
     },
     "ios": {
       "icon": "./assets/images/icon.png",
@@ -30,8 +31,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
-      "package": "com.jjcc2000.ucapsaapp",
-      "googleServicesFile": "./google-services.json",
+      "package": "com.jjcc2000.ucapsaapp.test",
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.READ_EXTERNAL_STORAGE",

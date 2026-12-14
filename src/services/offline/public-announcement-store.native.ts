@@ -5,7 +5,7 @@ import { PUBLIC_SNAPSHOT_ID, PUBLIC_SNAPSHOT_READ, PUBLIC_SNAPSHOT_REPLACE, type
 let opening: Promise<PowerSyncDatabase> | undefined;
 function openLocalDatabase() {
   if (!opening) {
-    const db = new PowerSyncDatabase({ schema: publicAnnouncementSchema, database: { dbFilename: 'ucapsa-public-v1.sqlite' } });
+    const db = new PowerSyncDatabase({ schema: publicAnnouncementSchema, database: { dbFilename: 'ucapsa-test-public-v1.sqlite', sqliteOptions: { encryptionKey: 'ucapsa-test-public-content-not-secret-v1' } } });
     opening = db.init().then(() => db).catch(async (error) => {
       opening = undefined;
       await db.close().catch(() => undefined);

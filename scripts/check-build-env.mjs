@@ -30,3 +30,9 @@ if (process.env.EXPO_PUBLIC_UCAPSA_REVIEW_BUILD === 'true') {
   console.log('BUILD ENV OK: revision aislada, URL distinta de produccion.');
 }
 console.log('BUILD ENV OK: Supabase URL y anon key estan disponibles para el bundle.');
+
+// This branch is exclusively the isolated Android test binary.
+if (process.env.EXPO_PUBLIC_UCAPSA_OFFLINE_TEST !== 'true' || process.env.EXPO_PUBLIC_UCAPSA_REVIEW_BUILD !== 'true') {
+  console.error('BUILD ENV FAIL: UCAPSA TEST requiere el perfil preview aislado.');
+  process.exit(1);
+}

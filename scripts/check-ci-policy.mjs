@@ -412,7 +412,7 @@ function inspectWorkflow(rel) {
   if (/\beas(?:-cli)?\s+build\b/i.test(runText)) {
     if (rel === '.github/workflows/build-preview-android.yml') {
       for (const token of [
-        "github.ref == 'refs/heads/main'",
+        "github.ref == 'refs/heads/test/ucapsa-offline-preview'",
         "github.actor == 'JJCO2000'",
         '--platform android',
         '--profile preview',

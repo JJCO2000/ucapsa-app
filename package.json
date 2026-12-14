@@ -266,5 +266,8 @@
     "expo-updates": {
       "glob": "14.0.2"
     }
+  },
+  "op-sqlite": {
+    "sqlcipher": true
   }
 }
