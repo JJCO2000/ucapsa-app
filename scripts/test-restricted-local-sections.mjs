@@ -37,6 +37,9 @@ const m={
  '../../services/programs.domain':domain,'../../utils/calendar-occurrences.utils':occurrences,
  '../../utils/events.utils':{...events,todayKey:()=>date},'../../utils/offline-freshness':freshness,
 };
+m['../../services/client-account-summary.repository']={...repo('ClientMembershipSummary','membership'),...repo('ClientPaymentSummary','payments')};
+m['../../services/memberships.domain']=load('src/services/memberships.domain.ts');
+m['../../utils/paymentPresentation']=load('src/utils/paymentPresentation.ts');
 const component=load('src/components/layout/LocalCustomerReadSections.tsx',m).LocalCustomerReadSections;
 const text=node=>typeof node==='string'||typeof node==='number'?String(node):Array.isArray(node)?node.map(text).join(' '):typeof node?.type==='function'?text(node.type(node.props)):node?.props?text(node.props.children):'';
 const render=section=>text(component({userId:'A',section}));
@@ -48,6 +51,15 @@ data.classes=null;data.calendar=null;data.announcements=null;calendar=render('ca
 data.dogs=snapshot([{id:'foreign',name:'Perro ajeno',is_active:true}],{scope:'B'});assert.ok(!render('dogs').includes('Perro ajeno'));
 data={...data,classes:snapshot({programs:[],schedules:[],cancellations:[]}),calendar:snapshot({events:[],cancellations:[]}),announcements:snapshot([])};
 assert.ok(render('calendar').includes('Sin actividades en la última copia'));
+data.membership=snapshot({status:'active',member_number:'UC-123',start_date:'2025-01-01'});
+data.payments=snapshot({outstanding_total:0,attention_total:0,future_total:0,overdue_count:0,legacy_membership_pending:true});
+assert.ok(render('membership').includes('UC-123')&&render('membership').includes('72 horas'));
+assert.ok(render('payments').includes('$0.00')&&render('payments').includes('en revisión'));
+assert.ok(!render('payments').includes('CLABE'));
+data.payments=null;
+assert.ok(render('payments').includes('información sin descargar')&&!render('payments').includes('$0.00'));
+data.membership=snapshot({status:'active',member_number:'FOREIGN'},{scope:'B'});
+assert.ok(!render('membership').includes('FOREIGN'));
 const src=fs.readFileSync('src/components/layout/LocalCustomerReadSections.tsx','utf8');
 assert.ok(!/syncClient|refreshClient|saveClient|useClientClassRsvp|from ['"]expo-router/.test(src),'restricted views cannot synchronize, write or navigate into private router');
 console.log('PASS: real offline section projections, class cancellation, RSVP+intro, notices, dogs, stale advisory, missing/legacy/empty distinction and no network or write path');
@@ -73,3 +85,66 @@ generation++;assert.equal(observe('B'),null,'invalidation immediately hides old 
 subscribers[1].listener(snapshot(['late B'],{scope:'B'}));reads[2].resolve(snapshot(['new B'],{scope:'B'}));await tick();assert.equal(observe('B').data[0],'new B');
 assert.equal(observe('B','next-date'),null,'different occurrence cannot reuse previous response');
 console.log('PASS: real local observer publication ordering, account, resource and generation isolation');
+
+// Actual domain readers use the existing on-disk keys, validate completeness,
+// and keep generation/account checks separate from data age.
+let records={},listeners={};
+const summaries=load('src/services/client-account-summary.repository.ts',{
+ './client-read-cache.service':{
+  clientReadKeys:{membership:'membership',paymentSummary:'payment-summary'},
+  getClientCacheGeneration:()=>generation,
+  readClientResource:async(id,key)=>records[id+':'+key]??null,
+  subscribeClientResourceSnapshot:(id,key,listener)=>{listeners[id+':'+key]=listener;return()=>delete listeners[id+':'+key]},
+ },
+});
+const payment={outstanding_total:0,attention_total:0,future_total:0,overdue_count:0,legacy_membership_pending:false};
+const member={status:null,member_number:null,start_date:null,end_date:null,current_payment_status:null,last_payment_at:null,updated_at:null};
+records['A:payment-summary']=snapshot(payment,{resource:'payment-summary'});
+records['A:membership']=snapshot(member,{resource:'membership'});
+assert.equal((await summaries.readClientPaymentSummary('A')).data.outstanding_total,0);
+assert.equal((await summaries.readClientMembershipSummary('A')).data.status,null);
+assert.equal(await summaries.readClientPaymentSummary('B'),null);
+records['A:payment-summary']=snapshot({...payment,outstanding_total:null},{resource:'payment-summary'});
+assert.equal(await summaries.readClientPaymentSummary('A'),null,'corrupt amount must not become zero');
+records['A:payment-summary']=snapshot(payment,{resource:'payment-summary',scope:'B'});
+assert.equal(await summaries.readClientPaymentSummary('A'),null);
+let published=[];
+const unsubscribe=summaries.subscribeClientPaymentSummary('A',x=>published.push(x));
+listeners['A:payment-summary'](snapshot(payment,{resource:'payment-summary'}));
+listeners['A:payment-summary'](snapshot({...payment,future_total:-5},{resource:'payment-summary'}));
+assert.equal(published.length,1);
+generation++;
+listeners['A:payment-summary'](snapshot(payment,{resource:'payment-summary'}));
+assert.equal(published.length,1);
+unsubscribe();
+console.log('PASS: actual membership and payment local summaries, known zero vs absent/corrupt, age, account and generation');
+
+// Test the actual cache-producing transport with a session switch before
+// queries execute. Authorization must stay pinned; no anonymous zero result.
+let authAccount='A', verifiedAccount='A', requests=[], tokens=[];
+const backend={
+ auth:{
+  getSession:async()=>({data:{session:authAccount?{user:{id:authAccount},access_token:'token-'+authAccount}:null},error:null}),
+  getUser:async token=>{tokens.push(token);authAccount='B';return {data:{user:verifiedAccount?{id:verifiedAccount}:null},error:null}},
+ },
+ from(table){
+  const r={table,owner:null,header:null};
+  const builder={
+   select:()=>builder,eq:(key,value)=>{if(key==='user_id')r.owner=value;return builder;},is:()=>builder,order:()=>builder,limit:()=>builder,maybeSingle:()=>builder,
+   setHeader:(name,value)=>{assert.equal(name,'Authorization');r.header=value;return builder;},
+   then:(resolve)=>{requests.push(r);return Promise.resolve({error:null,data:table==='memberships'?null:[]}).then(resolve)},
+  };
+  return builder;
+ },
+};
+const memberships=load('src/services/memberships-client.service.ts',{'../lib/supabase':{supabase:backend},'./memberships-eligibility.service':{},'./memberships.domain':{}});
+const payments=load('src/services/payments-read.service.ts',{'../lib/supabase':{supabase:backend}});
+assert.equal(await memberships.getMyMembership('A'),null);
+assert.equal(requests[0].header,'Bearer token-A');assert.equal(requests[0].owner,'A');
+authAccount='A';assert.equal((await payments.getMyPaymentOverview('A')).outstanding_total,0);
+assert.equal(requests.length,4);assert.ok(requests.every(r=>r.header==='Bearer token-A'&&r.owner==='A'));
+assert.ok(tokens.every(t=>t==='token-A'));
+await assert.rejects(payments.getMyPaymentOverview('A'),/Account changed/);
+authAccount='A';verifiedAccount=null;await assert.rejects(memberships.getMyMembership('A'),/Account changed/);
+assert.equal(requests.length,4,'wrong or missing account cannot generate an empty saved snapshot');
+console.log('PASS: cache-producing account transport pinned across auth changes; missing identity fails closed');

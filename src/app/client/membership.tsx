@@ -115,7 +115,7 @@ export default function ClientMembershipScreen() {
     }
 
     const [membershipResult, programResult, eligibilityResult] = await Promise.allSettled([
-      withOperationTimeout(getMyMembership(), DEFAULT_READ_TIMEOUT_MS, 'membership'),
+      withOperationTimeout(getMyMembership(userId), DEFAULT_READ_TIMEOUT_MS, 'membership'),
       refreshClientProgramRows(userId),
       withOperationTimeout(getMyMembershipEligibility(), DEFAULT_READ_TIMEOUT_MS, 'membership-eligibility'),
     ]);

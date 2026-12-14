@@ -172,7 +172,7 @@ export function AttendanceScanner({ screenFocused, onBack, onLogin, onAdmin, onR
     if (!isCurrentRun()) return;
     const [programResult, membershipResult] = await Promise.allSettled([
       refreshClientProgramRows(user.id),
-      withOperationTimeout(getMyMembership(), DEFAULT_READ_TIMEOUT_MS, 'attendance-membership'),
+      withOperationTimeout(getMyMembership(user.id), DEFAULT_READ_TIMEOUT_MS, 'attendance-membership'),
     ]);
     if (!isCurrentRun()) return;
 

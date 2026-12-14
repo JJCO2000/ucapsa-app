@@ -15,7 +15,11 @@ import { announcementDateKey, expandClassOccurrences } from '../../utils/calenda
 import { expandEventOccurrences, formatDateKey, todayKey, toDateKey } from '../../utils/events.utils';
 import { isOfflineDataStale, OFFLINE_STALE_AFTER_MS } from '../../utils/offline-freshness';
 
-export type RestrictedSection = 'account'|'calendar'|'announcements'|'dogs';
+import { readClientMembershipSummary, subscribeClientMembershipSummary, readClientPaymentSummary, subscribeClientPaymentSummary } from '../../services/client-account-summary.repository';
+import { getMembershipStatusLabel, formatDate } from '../../services/memberships.domain';
+import { money } from '../../utils/paymentPresentation';
+
+export type RestrictedSection = 'account'|'calendar'|'announcements'|'dogs'|'membership'|'payments';
 type SnapshotInfo = {saved_at:string;legacy?:boolean}|null;
 function SourceStatus({snapshot,label}: {snapshot:SnapshotInfo;label:string}) {
   const [now,setNow]=useState(Date.now);
@@ -57,6 +61,38 @@ function LocalDogs({userId}:{userId:string}) {
       <Text style={styles.title}>{dog.name}</Text>
       {!dog.is_active?<Text style={styles.muted}>Inactivo</Text>:null}
     </View>)}
+  </>;
+}
+function LocalMembership({userId}:{userId:string}) {
+  const snapshot=useRestrictedSnapshot(userId,readClientMembershipSummary,subscribeClientMembershipSummary);
+  const data=snapshot?.data;
+  return <>
+    <Text style={styles.heading}>Membresía</Text>
+    <SourceStatus snapshot={snapshot} label="Membresía" />
+    {data?<View style={styles.card}>
+      <Text style={styles.muted}>Estado en la última consulta</Text>
+      <Text style={styles.title}>{data.status?getMembershipStatusLabel(data.status):'Sin membresía en la copia guardada'}</Text>
+      {data.status && data.status!=='none' && data.member_number?<Text style={styles.body}>Número de socio: {data.member_number}</Text>:null}
+      {data.status && data.status!=='none' && data.start_date?<Text style={styles.body}>Inicio: {formatDate(data.start_date)}</Text>:null}
+    </View>:null}
+    <Text style={styles.muted}>La credencial QR y las solicitudes de membresía requieren verificación en línea.</Text>
+  </>;
+}
+function LocalPayments({userId}:{userId:string}) {
+  const snapshot=useRestrictedSnapshot(userId,readClientPaymentSummary,subscribeClientPaymentSummary);
+  const data=snapshot?.data;
+  return <>
+    <Text style={styles.heading}>Pagos</Text>
+    <SourceStatus snapshot={snapshot} label="Saldo" />
+    {data?<View style={styles.card}>
+      <Text style={styles.muted}>Saldo en la última consulta</Text>
+      <Text style={styles.title}>{money(data.outstanding_total)}</Text>
+      <Text style={styles.body}>Cargos por atender: {money(data.attention_total)}</Text>
+      <Text style={styles.body}>Cargos futuros: {money(data.future_total)}</Text>
+      <Text style={styles.body}>Cargos vencidos en la última consulta: {data.overdue_count}</Text>
+      {data.legacy_membership_pending?<Text style={styles.muted}>Comprobante de membresía en revisión en la última consulta.</Text>:null}
+    </View>:null}
+    <Text style={styles.muted}>El saldo guardado no verifica pagos actuales. El detalle de movimientos y los datos bancarios requieren conexión.</Text>
   </>;
 }
 // Read the exact occurrence snapshot only. The normal RSVP hook is deliberately
@@ -115,6 +151,8 @@ function LocalCalendar({userId}:{userId:string}) {
 export function LocalCustomerReadSections({userId,section}:{userId:string;section:Exclude<RestrictedSection,'account'>}) {
   if(section==='calendar')return <LocalCalendar key={userId} userId={userId}/>;
   if(section==='announcements')return <LocalAnnouncements key={userId} userId={userId}/>;
+  if(section==='membership')return <LocalMembership key={userId} userId={userId}/>;
+  if(section==='payments')return <LocalPayments key={userId} userId={userId}/>;
   return <LocalDogs key={userId} userId={userId}/>;
 }
 const styles=StyleSheet.create({

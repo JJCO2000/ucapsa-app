@@ -21,7 +21,7 @@ import {
 } from './client-read-cache.service';
 import { type BasicDog } from './dogs.service';
 import { syncClientCalendar } from './client-calendar.repository';
-import { createHomeCacheSource, mergeHomeCache } from './home-cache.service';
+import { mergeHomeCache } from './home-cache.service';
 import { getMyMembership } from './memberships.service';
 import { getMyPaymentOverview } from './payments.service';
 import { flushPendingPracticeSessions, getMyPracticeActivity } from './practice.service';
@@ -139,28 +139,30 @@ export function refreshAttendanceReads(userId: string): Promise<boolean> {
 
 async function cacheMembership(userId: string): Promise<Membership | null> {
   const generation = getClientCacheGeneration(userId);
-  const membership = await getMyMembership();
+  const membership = await getMyMembership(userId);
+  const auth = await supabase.auth.getSession();
+  if (auth.error || auth.data.session?.user.id !== userId || (membership && membership.user_id !== userId)) throw new Error('Membership account changed.');
   assertClientCacheGeneration(userId, generation);
-  await Promise.all([
-    writeClientResource(userId, clientReadKeys.membership, createMembershipOfflineSummary(membership), true, generation),
-    mergeHomeCache(userId, { membership_status: createHomeCacheSource(membership?.status ?? null) }, true),
-  ]);
+  const snapshot = await writeClientResource(userId, clientReadKeys.membership, createMembershipOfflineSummary(membership), true, generation);
+  assertClientCacheGeneration(userId, generation);
+  await mergeHomeCache(userId, { membership_status: { saved_at: snapshot.saved_at, data: snapshot.data.status } }, true);
   return membership;
 }
 
 async function cachePayments(userId: string): Promise<MyPaymentOverview> {
   const generation = getClientCacheGeneration(userId);
-  const overview = await getMyPaymentOverview();
+  const overview = await getMyPaymentOverview(userId);
+  const auth = await supabase.auth.getSession();
+  if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Payment account changed.');
   assertClientCacheGeneration(userId, generation);
-  await Promise.all([
-    writeClientResource(userId, clientReadKeys.paymentSummary, createPaymentOfflineSummary(overview), true, generation),
-    mergeHomeCache(userId, {
-      payments: createHomeCacheSource({
-        attention_total: overview.attention_total,
-        legacy_membership_pending: overview.legacy_membership_pending,
-      }),
-    }, true),
-  ]);
+  const snapshot = await writeClientResource(userId, clientReadKeys.paymentSummary, createPaymentOfflineSummary(overview), true, generation);
+  assertClientCacheGeneration(userId, generation);
+  await mergeHomeCache(userId, {
+    payments: { saved_at: snapshot.saved_at, data: {
+      attention_total: snapshot.data.attention_total,
+      legacy_membership_pending: snapshot.data.legacy_membership_pending,
+    } },
+  }, true);
   return overview;
 }
 
