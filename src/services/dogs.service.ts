@@ -101,13 +101,30 @@ function normalizeDogProfile(data: unknown): DogProfile {
   };
 }
 
-export async function getMyDogs(): Promise<BasicDog[]> {
-  const [{ data, error }, photoPaths] = await Promise.all([
-    supabase.rpc('get_my_basic_dogs'),
-    getMyDogPhotoPaths(),
+// Both RPCs are scoped by auth.uid(). Pin the same credential for both
+// requests and require complete matching results before replacing local data.
+export async function fetchMyDogsSnapshot(accessToken: string, signal: AbortSignal): Promise<BasicDog[]> {
+  const [dogs, photos] = await Promise.all([
+    supabase.rpc('get_my_basic_dogs', undefined, { count: 'exact' })
+      .setHeader('Authorization', 'Bearer ' + accessToken).abortSignal(signal),
+    supabase.rpc('get_my_dog_photo_paths', undefined, { count: 'exact' })
+      .setHeader('Authorization', 'Bearer ' + accessToken).abortSignal(signal),
   ]);
-  if (error) throw error;
-  return normalizeRows(data).map((dog) => ({ ...dog, photo_path: photoPaths[dog.id] ?? null }));
+  if (dogs.error) throw dogs.error;
+  if (photos.error) throw photos.error;
+  if (!Array.isArray(dogs.data) || !Array.isArray(photos.data)
+    || dogs.count !== dogs.data.length || photos.count !== photos.data.length
+    || !dogs.data.every(row => row && typeof row.id === 'string' && typeof row.name === 'string' && row.name.trim() && row.is_active === true)
+    || !photos.data.every(row => row && typeof row.dog_id === 'string' && (row.photo_path === null || typeof row.photo_path === 'string'))) {
+    throw new Error('Incomplete dog snapshot.');
+  }
+  const paths = new Map(photos.data.map(row => [row.dog_id, row.photo_path]));
+  const rows = normalizeRows(dogs.data);
+  if (paths.size !== photos.data.length || paths.size !== rows.length
+    || new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row => !paths.has(row.id))) {
+    throw new Error('Inconsistent dog snapshot.');
+  }
+  return rows.map(row => ({ ...row, photo_path: paths.get(row.id) ?? null }));
 }
 
 export async function getMyDogProfile(dogId: string): Promise<DogProfile> {
@@ -124,11 +141,12 @@ export async function getMyDogProfile(dogId: string): Promise<DogProfile> {
   return { ...profile, photo_path: photoPaths[profile.id] ?? null };
 }
 
-export async function createMyDog(name: string): Promise<BasicDog> {
+export async function createMyDog(name: string, accessToken?: string): Promise<BasicDog> {
   const cleanName = name.trim();
   if (!cleanName) throw new Error('Escribe el nombre de tu perro.');
 
-  const { data, error } = await supabase.rpc('create_my_basic_dog', { p_name: cleanName });
+  const request = supabase.rpc('create_my_basic_dog', { p_name: cleanName });
+  const { data, error } = await (accessToken ? request.setHeader('Authorization', 'Bearer ' + accessToken) : request);
   if (error) throw error;
 
   const rows = normalizeRows(data);

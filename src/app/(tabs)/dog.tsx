@@ -1,3 +1,4 @@
+import { createClientDog, readClientDogs, subscribeClientDogs, syncClientDogs, refreshClientDogs } from '../../services/client-dogs.repository';
 import { refreshClientProgramRows } from '../../services/client-programs.repository';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -25,8 +26,8 @@ import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { devWarn } from '../../lib/client-diagnostics';
 import { getCachedAchievementsForDog, getMyDogAchievements, type AchievementWithState } from '../../services/achievements.service';
 import { getPrivateDogPhotoUrls } from '../../services/dog-photos.service';
-import { createMyDog, getMyDogs, type BasicDog } from '../../services/dogs.service';
-import { clientReadKeys, readClientResource, writeClientResource } from '../../services/client-read-cache.service';
+import { type BasicDog } from '../../services/dogs.service';
+import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
 import { buildPracticeEngagementStats } from '../../services/practice.domain';
 import { getCachedMyPracticeActivity, getMyPracticeActivity, type PracticeActivitySnapshot } from '../../services/practice.service';
 import { getProgramCodeLabel, getProgramLevelDisplayLabel } from '../../services/programs.service';
@@ -111,6 +112,7 @@ export default function DogTab() {
   const photoUrls = scopeReady ? storedPhotoUrls : {};
   const localReady = scopeReady && storedLocalReady;
   const loadRunRef = useRef(0);
+  const dogPublication = useRef(0);
   const lastRequestedDogIdRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
@@ -146,23 +148,24 @@ export default function DogTab() {
     setProgramWarning(false);
     setOfflineEmpty(false);
 
+    const initialDogRevision = dogPublication.current;
     const [dogCache, programCache, practiceCache] = await Promise.all([
-      readClientResource<BasicDog[]>(user.id, clientReadKeys.dogs),
+      readClientDogs(user.id),
       readClientResource<ProgramEnrollmentWithDetails[]>(user.id, clientReadKeys.programs),
       getCachedMyPracticeActivity(user.id),
     ]);
     if (!isCurrentRun()) return;
 
-    let nextDogs = dogCache?.data ?? [];
+    const nextDogs = dogCache?.data ?? [];
     let nextPrograms = programCache?.data ?? [];
     if (practiceCache) setPracticeSnapshot(practiceCache);
 
     if (dogCache || programCache) {
-      setDogs(nextDogs);
+      if (dogPublication.current === initialDogRevision) setDogs(nextDogs);
       setRows(nextPrograms);
       setSavedAt(dogCache?.saved_at ?? programCache?.saved_at ?? null);
     }
-    setSelectedDogId((current) => {
+    if (dogPublication.current === initialDogRevision) setSelectedDogId((current) => {
       if (current && nextDogs.some((dog) => dog.id === current)) return current;
       return nextDogs[0]?.id ?? null;
     });
@@ -170,18 +173,12 @@ export default function DogTab() {
     setLocalReady(true);
 
     const [dogResult, programResult, practiceResult] = await Promise.allSettled([
-      withOperationTimeout(getMyDogs(), DEFAULT_READ_TIMEOUT_MS, 'dogs'),
+      syncClientDogs(user.id),
       refreshClientProgramRows(user.id),
       withOperationTimeout(getMyPracticeActivity(user.id), DEFAULT_READ_TIMEOUT_MS, 'dog-practice'),
     ]);
     if (!isCurrentRun()) return;
 
-    if (dogResult.status === 'fulfilled') {
-      nextDogs = dogResult.value;
-      const stored = await writeClientResource(user.id, clientReadKeys.dogs, nextDogs);
-      if (!isCurrentRun()) return;
-      setSavedAt(stored.saved_at);
-    }
     if (programResult.status === 'fulfilled') {
       nextPrograms = programResult.value;
       if (!isCurrentRun()) return;
@@ -190,14 +187,9 @@ export default function DogTab() {
       setPracticeSnapshot(practiceResult.value);
     }
 
-    setDogs(nextDogs);
     setRows(nextPrograms);
-    setSelectedDogId((current) => {
-      if (current && nextDogs.some((dog) => dog.id === current)) return current;
-      return nextDogs[0]?.id ?? null;
-    });
 
-    const dogFailed = dogResult.status === 'rejected';
+    const dogFailed = dogResult.status === 'rejected' && dogPublication.current === initialDogRevision;
     const programFailed = programResult.status === 'rejected';
     if (dogFailed && !dogCache) setOfflineEmpty(true);
     if (dogFailed || programFailed) {
@@ -219,6 +211,20 @@ export default function DogTab() {
       loadRunRef.current += 1;
     };
   }, [load]));
+
+  useEffect(() => {
+    if (!user?.id || isAdmin) return;
+    const id = user.id;
+    return subscribeClientDogs(id, snapshot => {
+      if (activeUserIdRef.current !== id || cacheScopeRef.current !== id) return;
+      dogPublication.current += 1;
+      setDogs(snapshot.data);
+      setLoadedForUserId(id);
+      setSavedAt(snapshot.saved_at);
+      setOfflineEmpty(false);
+      setSelectedDogId(current => snapshot.data.some(dog => dog.id === current) ? current : snapshot.data[0]?.id ?? null);
+    });
+  }, [user?.id, isAdmin]);
 
   useEffect(() => {
     if (!requestedDogId) {
@@ -370,19 +376,13 @@ export default function DogTab() {
     setSaving(true);
     try {
       // Crear un perro no usa timeout artificial: una petición tardía podría completar después y duplicarse al reintentar.
-      const created = await createMyDog(name);
+      const { created, snapshot } = await createClientDog(userId, name);
       if (activeUserIdRef.current !== userId || cacheScopeRef.current !== userId) return;
-      const nextDogs = [...dogs.filter((dog) => dog.id !== created.id), created];
-
-      // La escritura ya fue confirmada. Actualiza primero la vista y la caché local;
-      // si la lectura posterior falla, el usuario no debe ver desaparecer el cambio.
-      setDogs(nextDogs);
-      await writeClientResource(userId, clientReadKeys.dogs, nextDogs);
-      if (activeUserIdRef.current !== userId || cacheScopeRef.current !== userId) return;
+      if (!snapshot) Alert.alert('Perro registrado', 'Se guardó en UCAPSA. Actualiza la lista cuando tengas conexión.');
       setEditorMode(null);
       setDraftName('');
       setSelectedDogId(created.id);
-      void load();
+      void refreshClientDogs(userId).catch(cause => devWarn('Dog list refresh after creation failed.', cause));
     } catch (cause) {
       if (activeUserIdRef.current !== userId || cacheScopeRef.current !== userId) return;
       Alert.alert('No se pudo guardar', friendlyWriteError(cause, 'Conéctate a internet y vuelve a intentar.'));

@@ -62,9 +62,12 @@ for (const sqlPath of [
 
 // Arranque online: prepara lecturas críticas y reintenta escrituras pendientes sin bloquearse entre sí.
 must('src/services/client-offline-sync.service.ts', /Promise\.allSettled/, 'El warm offline dejó de aislar fallos por recurso.');
-for (const key of ['announcements', 'dogs', 'membership', 'paymentSummary']) {
+for (const key of ['announcements', 'membership', 'paymentSummary']) {
   must('src/services/client-offline-sync.service.ts', new RegExp(`clientReadKeys\\.${key}`), `El warm offline dejó de preparar ${key}.`);
 }
+must('src/services/client-offline-sync.service.ts', /cacheDogs\(userId\)/, 'El warm offline debe preparar perros.');
+must('src/services/client-offline-sync.service.ts', /return syncClientDogRows\(userId\)/, 'El warm offline debe usar el repositorio de perros.');
+must('src/services/client-dogs.repository.ts', /writeClientResource\(userId, clientReadKeys\.dogs/, 'El repositorio de perros debe persistir el snapshot.');
 must('src/services/client-offline-sync.service.ts', /refreshClientProgramRows\(userId\)/, 'El warm offline debe preparar programas por repositorio.');
 must('src/services/client-offline-sync.service.ts', /cacheCalendar\(userId\)/, 'El warm offline dejó de preparar Calendario.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarEvents/, 'El warm offline dejó de guardar eventos del Calendario.');

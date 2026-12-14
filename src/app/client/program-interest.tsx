@@ -1,3 +1,4 @@
+import { readClientDogs, syncClientDogRows } from '../../services/client-dogs.repository';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,9 +9,8 @@ import { ucapsaBrand } from '../../constants/brand';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
 import { showPlatformDialog } from '../../utils/staff-dialog';
-import { getMyDogs, type BasicDog } from '../../services/dogs.service';
+import { type BasicDog } from '../../services/dogs.service';
 import { readClientPrograms, syncClientProgramRows } from '../../services/client-programs.repository';
-import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
 import {
   getMyProgramInterestRequests,
   requestProgramInterest,
@@ -68,7 +68,7 @@ export default function ProgramInterestScreen() {
     setActiveByProgram([]);
     try {
       const [cachedDogs, cachedPrograms] = await Promise.all([
-        readClientResource<BasicDog[]>(userId, clientReadKeys.dogs),
+        readClientDogs(userId),
         readClientPrograms(userId),
       ]);
       if (!isCurrentRun()) return;
@@ -83,7 +83,7 @@ export default function ProgramInterestScreen() {
         setLocalForUserId(userId);
       }
       const [dogResult, requestResult, enrollmentResult] = await Promise.allSettled([
-        getMyDogs(), getMyProgramInterestRequests(userId), syncClientProgramRows(userId),
+        syncClientDogRows(userId), getMyProgramInterestRequests(userId), syncClientProgramRows(userId),
       ]);
       if (!isCurrentRun()) return;
       if (dogResult.status === 'fulfilled'

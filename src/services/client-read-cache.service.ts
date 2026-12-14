@@ -119,14 +119,14 @@ export async function readClientResource<T>(scope: string, resource: string): Pr
   }
 }
 
-export async function writeClientResource<T>(scope: string, resource: string, data: T, strict = false, generation = getClientCacheGeneration(scope)): Promise<CachedResource<T>> {
+export async function writeClientResource<T>(scope: string, resource: string, data: T, strict = false, generation = getClientCacheGeneration(scope), savedAt?: string): Promise<CachedResource<T>> {
   return serializeCacheMutation(scope, async () => {
     assertClientCacheGeneration(scope, generation);
     const payload: CachedResource<T> = {
       version: 1,
       scope,
       resource,
-      saved_at: new Date().toISOString(),
+      saved_at: savedAt ?? new Date().toISOString(),
       data,
     };
     let persisted = false;

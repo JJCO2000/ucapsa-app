@@ -1,3 +1,4 @@
+import { readClientDogs, syncClientDogRows } from './client-dogs.repository';
 import { supabase } from '../lib/supabase';
 import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
@@ -12,7 +13,6 @@ import {
   type CachedResource,
 } from './client-read-cache.service';
 import { refreshClientProgramRows } from './client-programs.repository';
-import { getMyDogs, type BasicDog } from './dogs.service';
 import { buildPracticeEngagementStats } from './practice.domain';
 import {
   getCachedMyPracticeActivity,
@@ -146,7 +146,7 @@ export function buildDogActivityFacts(
 export async function getCachedDogActivityFacts(userId: string, dogId: string): Promise<CachedClientActivityFacts | null> {
   const [programCache, dogCache, practice] = await Promise.all([
     readClientResource<ProgramEnrollmentWithDetails[]>(userId, clientReadKeys.programs),
-    readClientResource<BasicDog[]>(userId, clientReadKeys.dogs),
+    readClientDogs(userId),
     getCachedMyPracticeActivity(userId),
   ]);
   const dog = dogCache?.data.find((item) => item.id === dogId);
@@ -161,7 +161,7 @@ export async function getMyDogActivityFacts(userId: string, dogId: string): Prom
   const [programs, practice, dogs] = await Promise.all([
     refreshClientProgramRows(userId),
     getMyPracticeActivity(userId, 3650),
-    getMyDogs(),
+    syncClientDogRows(userId),
   ]);
   const dog = dogs.find((item) => item.id === dogId);
   if (!dog) throw new Error('Este perro no está disponible en tu cuenta.');

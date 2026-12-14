@@ -30,7 +30,8 @@ for (const [rel, label] of Object.entries(criticalTabs)) {
 
 must('src/app/_layout.tsx', /warmClientOfflineData\(user\.id\)/, 'El arranque autenticado ya no prepara la instantánea offline completa.');
 must('src/services/client-offline-sync.service.ts', /Promise\.allSettled/, 'La sincronización offline dejó de aislar fallos por recurso.');
-must('src/services/client-offline-sync.service.ts', /clientReadKeys\.dogs/, 'La preparación offline ya no incluye perros.');
+must('src/services/client-offline-sync.service.ts', /return syncClientDogRows\(userId\)/, 'La preparación offline debe delegar al repositorio de perros.');
+must('src/services/client-dogs.repository.ts', /writeClientResource\(userId, clientReadKeys\.dogs/, 'El repositorio de perros debe guardar localmente.');
 must('src/services/client-offline-sync.service.ts', /refreshClientProgramRows\(userId\)/, 'La preparación offline ya no incluye clases/programas.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.paymentSummary/, 'La preparación offline ya no incluye el resumen de pagos.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.announcements/, 'La preparación offline ya no incluye anuncios.');

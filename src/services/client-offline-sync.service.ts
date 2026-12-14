@@ -1,3 +1,4 @@
+import { syncClientDogRows } from './client-dogs.repository';
 import { devWarn } from '../lib/client-diagnostics';
 import { supabase } from '../lib/supabase';
 import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
@@ -17,7 +18,7 @@ import {
   writeClientResource,
   type CalendarClassesOfflineSnapshot,
 } from './client-read-cache.service';
-import { getMyDogs, type BasicDog } from './dogs.service';
+import { type BasicDog } from './dogs.service';
 import { getVisibleEventOccurrenceCancellations } from './event-occurrence-cancellations.service';
 import { getVisibleEvents } from './events.service';
 import { createHomeCacheSource, mergeHomeCache } from './home-cache.service';
@@ -103,11 +104,7 @@ async function cacheCalendar(userId: string): Promise<void> {
 }
 
 async function cacheDogs(userId: string): Promise<BasicDog[]> {
-  const generation = getClientCacheGeneration(userId);
-  const rows = await getMyDogs();
-  assertClientCacheGeneration(userId, generation);
-  await writeClientResource(userId, clientReadKeys.dogs, rows, true, generation);
-  return rows;
+  return syncClientDogRows(userId);
 }
 
 async function cacheCompetition(userId: string, dogs: BasicDog[]): Promise<void> {

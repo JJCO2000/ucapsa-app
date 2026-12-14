@@ -1,3 +1,4 @@
+import { readClientDogs, syncClientDogRows } from '../../services/client-dogs.repository';
 import { ucapsaBrand, ucapsaColorKeyPalette, withAlpha } from '../../constants/brand';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -21,7 +22,7 @@ import { getVisibleEventOccurrenceCancellations } from '../../services/event-occ
 import { getVisibleEvents } from '../../services/events.service';
 import { clientReadKeys, readClientResource, writeClientResource, type CalendarClassesOfflineSnapshot } from '../../services/client-read-cache.service';
 import { formatProgramScheduleDetailLabel, formatProgramScheduleName, getAdminProgramRows, getProgramClassCancellations, getProgramScheduleTimeline, getPrograms, isProgramScheduleActiveOnDate } from '../../services/programs.service';
-import { getMyDogs, type BasicDog } from '../../services/dogs.service';
+import { type BasicDog } from '../../services/dogs.service';
 import { readClientPrograms, syncClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
 import { getMyClassRsvp, setMyClassRsvp, type ClassRsvpResponse } from '../../services/class-rsvp.service';
 import { getMyIntroAgendaPlans, isSaturdayIntroClass, saveMyIntroAgendaPlan, type IntroAgendaPlan, type IntroAgendaStatus } from '../../services/intro-class-agenda.service';
@@ -401,7 +402,7 @@ function CalendarContent() {
     const revision = clientProgramPublication.current;
     try {
       const [dogs, programs] = await Promise.all([
-        readClientResource<BasicDog[]>(userId, clientReadKeys.dogs),
+        readClientDogs(userId),
         readClientPrograms(userId),
       ]);
       if (!current()) return;
@@ -415,7 +416,7 @@ function CalendarContent() {
       // An RSVP/intro plan is still online-only. A saved enrollment never
       // authorizes it. Refresh programs through the one canonical writer.
       const [freshDogs, , plans] = await Promise.all([
-        getMyDogs(),
+        syncClientDogRows(userId),
         syncClientPrograms(userId),
         getMyIntroAgendaPlans(userId, todayKey(), toLocalDateKey(new Date(Date.now() + 120 * 86400000))),
       ]);

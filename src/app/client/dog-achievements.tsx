@@ -1,3 +1,4 @@
+import { readClientDogs } from '../../services/client-dogs.repository';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -16,8 +17,6 @@ import {
   getMyDogAchievements,
   type AchievementWithState,
 } from '../../services/achievements.service';
-import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
-import type { BasicDog } from '../../services/dogs.service';
 
 export default function DogAchievementsScreen() {
   const { dogId: dogIdParam } = useLocalSearchParams<{ dogId?: string | string[] }>();
@@ -64,7 +63,7 @@ export default function DogAchievementsScreen() {
     // Offline cache failure should never suppress a successful official refresh.
     const [achievementResult, dogResult] = await Promise.allSettled([
       getCachedAchievementsForDog(userId, dogId),
-      readClientResource<BasicDog[]>(userId, clientReadKeys.dogs),
+      readClientDogs(userId),
     ]);
     if (!isCurrentRun()) return;
     const cachedAchievements = achievementResult.status === 'fulfilled'

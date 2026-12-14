@@ -45,7 +45,7 @@ function harness(){
     getCachedMyCompetitionAccount:()=>{const d=deferred();cache.push({kind:'account',...d});return d.promise;},
     getCachedRequiredCompetitionExams:()=>{const d=deferred();cache.push({kind:'required',...d});return d.promise;},
     refreshCompetitionLeaderboard:()=>{const d=deferred();network.push({kind:'ranking',...d});return d.promise;},
-    getMyDogs:()=>{const d=deferred();network.push({kind:'dogs',...d});return d.promise;},
+    syncClientDogRows:()=>{const d=deferred();network.push({kind:'dogs',...d});return d.promise;},
     refreshMyCompetitionAccount:()=>{const d=deferred();network.push({kind:'account',...d});return d.promise;},
     refreshRequiredCompetitionExams:()=>{const d=deferred();network.push({kind:'required',...d});return d.promise;},
     getPrivateDogPhotoUrls:()=>{const d=deferred();photos.push(d);return d.promise;},

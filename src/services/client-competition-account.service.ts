@@ -1,5 +1,5 @@
+import { syncClientDogRows } from './client-dogs.repository';
 import { supabase } from '../lib/supabase';
-import { getMyDogs } from './dogs.service';
 import {
   getPublishedCompetitionSeasons,
   type ClientAccountCompetitionSeason,
@@ -57,7 +57,7 @@ async function fetchMyCompetitionAccount(
   const cleanUserId = userId.trim();
   if (!cleanUserId) throw new Error('Falta el usuario.');
 
-  const [dogs, seasons] = await Promise.all([getMyDogs(), getPublishedCompetitionSeasons()]);
+  const [dogs, seasons] = await Promise.all([syncClientDogRows(cleanUserId), getPublishedCompetitionSeasons()]);
   if (dogs.length === 0) return { dogs: [], seasons };
 
   const dogIds = dogs.map((dog) => dog.id);

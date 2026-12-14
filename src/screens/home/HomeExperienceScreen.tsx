@@ -13,7 +13,7 @@ import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { devWarn } from '../../lib/client-diagnostics';
-import { getMyDogs } from '../../services/dogs.service';
+import { readClientDogs, subscribeClientDogs, syncClientDogRows } from '../../services/client-dogs.repository';
 import { getHomeAnnouncements, rankHomeAnnouncements } from '../../services/announcements.service';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
 import { getMyClassRsvp, setMyClassRsvp, tomorrowDateKey, type ClassRsvpResponse } from '../../services/class-rsvp.service';
@@ -60,7 +60,8 @@ export default function HomeExperienceScreen() {
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
   const [classRsvp, setClassRsvp] = useState<ClassRsvpResponse | null>(null);
   const [classRsvpSaving, setClassRsvpSaving] = useState(false);
-  const [dogCount, setDogCount] = useState<number | null>(null);
+  const [dogCountSnapshot, setDogCountSnapshot] = useState<{ userId: string; count: number } | null>(null);
+  const dogCount = dogCountSnapshot?.userId === user?.id ? dogCountSnapshot?.count ?? null : null;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const cacheScopeRef = useRef<string | null>(null);
@@ -171,16 +172,23 @@ export default function HomeExperienceScreen() {
   useFocusEffect(useCallback(() => {
     let active = true;
     if (!user || isStaff) {
-      setDogCount(null);
+      setDogCountSnapshot(null);
       return () => { active = false; };
     }
-    void getMyDogs().then((dogs) => {
-      if (active) setDogCount(dogs.length);
-    }).catch((cause) => {
-      devWarn('home: cannot verify whether the account has registered dogs; hiding the onboarding prompt.', cause);
-      if (active) setDogCount(null);
+    const id = user.id;
+    let published = false;
+    const apply = (count: number) => { if (active) setDogCountSnapshot({ userId: id, count }); };
+    const unsubscribe = subscribeClientDogs(id, snapshot => {
+      published = true;
+      apply(snapshot.data.length);
     });
-    return () => { active = false; };
+    void readClientDogs(id).then(snapshot => {
+      if (!published && snapshot) apply(snapshot.data.length);
+    });
+    void syncClientDogRows(id).catch(cause => {
+      devWarn('home: dog list synchronization failed; keeping local information.', cause);
+    });
+    return () => { active = false; unsubscribe(); };
   }, [isStaff, user, preregistrationSyncVersion]));
 
   async function refresh() {

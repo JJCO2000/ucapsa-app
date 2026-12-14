@@ -50,7 +50,7 @@ if (!accountScreen.includes('next.seasons ?? getAccountCompetitionSeasons(next)'
 }
 
 for (const token of [
-  'getMyDogs',
+  'syncClientDogRows',
   ".from('ucapsa_competition_ranges')",
   ".eq('owner_user_id', cleanUserId)",
   ".in('dog_id', dogIds)",

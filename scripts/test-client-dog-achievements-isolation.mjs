@@ -49,7 +49,7 @@ function harness({ userId = 'A', dogId = 'dogA', isAdmin = false } = {}) {
     getCachedAchievementsForDog: () => {
       const entry = deferred(); achievementCache.push(entry); return entry.promise;
     },
-    readClientResource: () => {
+    readClientDogs: () => {
       const entry = deferred(); dogCache.push(entry); return entry.promise;
     },
     clientReadKeys: { dogs: 'dogs' },

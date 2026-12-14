@@ -1,3 +1,4 @@
+import { syncClientDogRows } from '../../services/client-dogs.repository';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -15,7 +16,6 @@ import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
 import { getPrivateDogPhotoUrls } from '../../services/dog-photos.service';
-import { getMyDogs } from '../../services/dogs.service';
 import {
   getCachedRequiredCompetitionExams,
   refreshRequiredCompetitionExams,
@@ -144,7 +144,7 @@ export default function ClientCompetitionRankingScreen() {
 
     const [rankingResult, dogsResult, accountResult, requiredResult] = await Promise.allSettled([
       refreshCompetitionLeaderboard(userId, seasonId),
-      getMyDogs(),
+      syncClientDogRows(userId),
       refreshMyCompetitionAccount(userId),
       refreshRequiredCompetitionExams(userId, seasonId),
     ]);

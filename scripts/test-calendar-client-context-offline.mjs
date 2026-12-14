@@ -26,8 +26,8 @@ function harness({cached=true}={}){
     setClientClassReady:v=>state.ready=v,setClientClassError:v=>state.error=v,setClientDogsKnown:v=>state.dogsKnown=v,setClientProgramsKnown:v=>state.programsKnown=v,setClientProgramsSavedAt:v=>state.savedAt=v,
     setClientDogs:v=>state.dogs=v,setClientEnrollments:v=>state.programs=v,setIntroPlans:v=>state.plans=v,
     setSelectedClientDogId:fn=>state.dogId=fn(state.dogId),
-    clientReadKeys:{dogs:'dogs'},readClientResource:async()=>cached?{data:[dog]}:null,readClientPrograms:async()=>saved,
-    getMyDogs:()=>remote.dogs.promise,syncClientPrograms:()=>remote.programs.promise,
+    clientReadKeys:{dogs:'dogs'},readClientDogs:async()=>cached?{data:[dog]}:null,readClientPrograms:async()=>saved,
+    syncClientDogRows:()=>remote.dogs.promise,syncClientPrograms:()=>remote.programs.promise,
     getMyIntroAgendaPlans:()=>remote.plans.promise,todayKey:()=> 'today',toLocalDateKey:()=> 'later',devWarn(){},
   });
   return{load:exports.load,state,remote,run,publication,setSaved:v=>saved=v};
