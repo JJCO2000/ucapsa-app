@@ -227,7 +227,7 @@ for (const token of ['public.is_ucapsa_staff()', 'get_staff_intro_class_agenda',
 }
 if (!introService.includes("supabase.rpc('get_staff_intro_class_agenda'") ||
     introService.includes("supabase.from('profiles')")) throw new Error('Staff no debe leer perfiles de forma general.');
-for (const token of ['isSaturdayIntroClass', 'getMyProgramEnrollments', 'saveMyIntroAgendaPlan',
+for (const token of ['isSaturdayIntroClass', 'syncClientPrograms', 'saveMyIntroAgendaPlan',
   'setMyClassRsvp', 'confirmEnrolledClass', 'Agendar visita', 'Quitar de mi agenda',
   'Sin inscripción: no disponible para agendar', 'Sí asistiré', 'No asistiré']) {
   if (!calendar.includes(token)) throw new Error('Calendario perdió las acciones diferenciadas: ' + token);

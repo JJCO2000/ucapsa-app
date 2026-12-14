@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import type { ProgramEnrollmentWithDetails } from '../types/app.types';
 import { withOperationTimeout } from '../utils/async.utils';
-import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import { createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import {
   clientReadKeys, readClientResource, sanitizeProgramRowsForCache,
   getClientCacheGeneration, assertClientCacheGeneration,
@@ -75,4 +75,16 @@ export function refreshClientPrograms(userId: string): Promise<ProgramSnapshot> 
 
 export async function refreshClientProgramRows(userId: string): Promise<ProgramEnrollmentWithDetails[]> {
   return (await refreshClientPrograms(userId)).data;
+}
+
+// Normal screen/lifecycle requests share one flight, like Google's unique
+// sync work. Attendance acknowledgement repairs deliberately use the serialized
+// refresh above instead: they must run after any earlier network snapshot.
+const coalesceSync = createKeyedInFlightCoalescer<ProgramSnapshot>();
+export function syncClientPrograms(userId: string): Promise<ProgramSnapshot> {
+  return coalesceSync(userId + ':' + getClientCacheGeneration(userId), () => refreshClientPrograms(userId));
+}
+
+export async function syncClientProgramRows(userId: string): Promise<ProgramEnrollmentWithDetails[]> {
+  return (await syncClientPrograms(userId)).data;
 }

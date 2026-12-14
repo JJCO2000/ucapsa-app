@@ -7,7 +7,7 @@ import type { Announcement, Membership, MyPaymentOverview } from '../types/app.t
 import { getVisibleAnnouncements } from './announcements.service';
 import { flushPendingAttendanceOperations } from './attendance-sync.service';
 import { getMyMemberVisits } from './client-activity.service';
-import { refreshClientProgramRows } from './client-programs.repository';
+import { refreshClientProgramRows, syncClientProgramRows } from './client-programs.repository';
 import { refreshCompetitionLeaderboard, refreshMyCompetitionAccount, refreshMyDogCompetition } from './client-competition.service';
 import {
   clientReadKeys,
@@ -334,7 +334,7 @@ async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmRes
       result.valueExposureOutbox = flushResult.valueExposureOutbox;
       assertClientCacheGeneration(userId, generation);
       await Promise.allSettled([
-        cachePrograms(userId).then(() => { result.programs = true; }),
+        syncClientProgramRows(userId).then(() => { result.programs = true; }),
         getMyMemberVisits(userId).then(() => { result.memberVisits = true; }),
         cachePracticeActivity(userId).then(() => { result.practiceActivity = true; }),
       ]);

@@ -1,6 +1,7 @@
 import { PROGRAM_COMPLETION_ACHIEVEMENT_CODES } from '../constants/programCompletion';
 import { supabase } from '../lib/supabase';
 import { getProgramEnrollmentsForUser } from './program-enrollments.service';
+import { syncClientProgramRows } from './client-programs.repository';
 import {
   getCachedAchievementsForDog,
   getCachedAchievementsForUser,
@@ -93,6 +94,7 @@ export async function getAchievementsForUser(
 export async function getAchievementsForDog(
   userId: string,
   dogId: string,
+  loadPrograms = () => getProgramEnrollmentsForUser(userId),
 ): Promise<AchievementWithState[]> {
   const [definitions, achievementResult, enrollmentResult] = await Promise.all([
     getAchievementDefinitions(),
@@ -102,7 +104,7 @@ export async function getAchievementsForDog(
       .eq('user_id', userId)
       .eq('dog_id', dogId)
       .order('awarded_at', { ascending: false }),
-    getProgramEnrollmentsForUser(userId).then(
+    loadPrograms().then(
       (value) => ({ status: 'fulfilled' as const, value }),
       () => ({ status: 'rejected' as const, value: [] }),
     ),
@@ -140,7 +142,7 @@ export async function refreshAchievementsForDog(
   userId: string,
   dogId: string,
 ): Promise<AchievementWithState[]> {
-  const rows = await withAchievementTimeout(getAchievementsForDog(userId, dogId));
+  const rows = await withAchievementTimeout(getAchievementsForDog(userId, dogId, () => syncClientProgramRows(userId)));
   await persistAchievementCache(userId, dogId, rows);
   return rows;
 }

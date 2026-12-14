@@ -67,6 +67,16 @@ assert.equal((await repository.readClientPrograms('A')).data[0].attendances.leng
 homeFails=false;nextReads.push(async()=>[]);
 await repository.refreshClientPrograms('A');
 assert.equal((await repository.readClientPrograms('A')).data.length,0,'authoritative empty snapshot replaces earlier history');
+// A shared normal sync does not prevent a later acknowledgement repair.
+let resolveNormal;
+nextReads.push(()=>new Promise(resolve=>resolveNormal=resolve),async()=>[row(4)]);
+const normal=repository.syncClientPrograms('A');
+const joined=repository.syncClientPrograms('A');
+assert.equal(normal,joined);await drain();
+const afterAck=repository.refreshClientPrograms('A');await drain();
+resolveNormal([row(2)]);
+await Promise.all([normal,joined,afterAck]);
+assert.equal((await repository.readClientPrograms('A')).data[0].attendances.length,4);
 // Logout while the actual disk mutation is in flight. The clear must wait for
 // the mutation, suppress its publication and leave no restored snapshot.
 let unblock, started;

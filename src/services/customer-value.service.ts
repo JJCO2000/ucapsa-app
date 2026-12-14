@@ -22,13 +22,13 @@ import { getMyPaymentOverview } from './payments.service';
 import { getCachedMyPracticeActivity } from './practice.service';
 import { getProfileByUserId } from './profiles.service';
 import {
-  getMyProgramEnrollments,
   getProgramClassCancellations,
   getProgramEnrollmentDogName,
   getProgramScheduleTimeline,
 } from './programs.service';
 import { resolveNextProgramSessionAcrossEnrollments } from './program-next-session.service';
 import { getUpcomingOccurrences } from '../utils/events.utils';
+import { syncClientProgramRows } from './client-programs.repository';
 
 export type CustomerValueSourceKey =
   | 'profile'
@@ -203,7 +203,7 @@ function dateKeyIsWithinRange(dateKey: string, startDate: string | null | undefi
   return true;
 }
 
-function toProgramValue(item: Awaited<ReturnType<typeof getMyProgramEnrollments>>[number]): CustomerValueProgram {
+function toProgramValue(item: Awaited<ReturnType<typeof syncClientProgramRows>>[number]): CustomerValueProgram {
   const attendanceCount = item.attendances.length;
   const requiredAttendances = Math.max(0, Number(item.program.required_attendances ?? 0));
   const cardStartedOn = item.enrollment.card_started_on ?? null;
@@ -319,7 +319,7 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
   ] = await Promise.all([
     safeSource(() => getProfileByUserId(userId)),
     safeSource(() => getMyMembership()),
-    safeSource(() => getMyProgramEnrollments()),
+    safeSource(() => syncClientProgramRows(userId)),
     safeSource(() => getMyPaymentOverview()),
     safeSource(() => getMemberVisitSummaryForUser(userId)),
     safeSource(() => getAchievementsForUser(userId)),

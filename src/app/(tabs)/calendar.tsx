@@ -22,7 +22,7 @@ import { getVisibleEvents } from '../../services/events.service';
 import { clientReadKeys, readClientResource, writeClientResource, type CalendarClassesOfflineSnapshot } from '../../services/client-read-cache.service';
 import { formatProgramScheduleDetailLabel, formatProgramScheduleName, getAdminProgramRows, getProgramClassCancellations, getProgramScheduleTimeline, getPrograms, isProgramScheduleActiveOnDate } from '../../services/programs.service';
 import { getMyDogs, type BasicDog } from '../../services/dogs.service';
-import { getMyProgramEnrollments } from '../../services/programs.service';
+import { readClientPrograms, syncClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
 import { getMyClassRsvp, setMyClassRsvp, type ClassRsvpResponse } from '../../services/class-rsvp.service';
 import { getMyIntroAgendaPlans, isSaturdayIntroClass, saveMyIntroAgendaPlan, type IntroAgendaPlan, type IntroAgendaStatus } from '../../services/intro-class-agenda.service';
 import { syncIntroAgendaLocalReminder } from '../../services/intro-class-reminder.service';
@@ -39,6 +39,7 @@ import { expandEventOccurrences, formatDateKey, toDateKey, todayKey } from '../.
 import { buildCalendarServiceKinds, selectCalendarAnnouncementColors } from '../../utils/calendar-service-rings.utils';
 import { calendarMonthDateKeys } from '../../utils/calendar-date-window.utils';
 import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 
 type ClassOccurrence = {
   id: string;
@@ -159,6 +160,12 @@ function CalendarContent() {
   const [clientEnrollments, setClientEnrollments] = useState<ProgramEnrollmentWithDetails[]>([]);
   const [introPlans, setIntroPlans] = useState<IntroAgendaPlan[]>([]);
   const [clientClassReady, setClientClassReady] = useState(false);
+  const [clientDogsKnown, setClientDogsKnown] = useState(false);
+  const [clientProgramsKnown, setClientProgramsKnown] = useState(false);
+  const clientClassLocalReady = clientDogsKnown;
+  const [clientProgramsSavedAt, setClientProgramsSavedAt] = useState<string | null>(null);
+  const clientClassLoadRun = useRef(0);
+  const clientProgramPublication = useRef(0);
   const [clientClassError, setClientClassError] = useState<string | null>(null);
   const [openClientClassId, setOpenClientClassId] = useState<string | null>(null);
   const [selectedClientDogId, setSelectedClientDogId] = useState<string | null>(null);
@@ -374,40 +381,79 @@ function CalendarContent() {
   );
 
   const loadClientClassContext = useCallback(async () => {
+    const run = ++clientClassLoadRun.current;
+    const current = () => clientClassLoadRun.current === run;
     if (!user || isAdmin) {
       setClientClassReady(false);
       return;
     }
+    const userId = user.id;
     setClientClassReady(false);
     setClientClassError(null);
+    const applyDogs = (dogs: BasicDog[]) => {
+      const activeDogs = dogs.filter(dog => dog.is_active);
+      setClientDogs(activeDogs);
+      setClientDogsKnown(true);
+      setSelectedClientDogId(selected => activeDogs.some(dog => dog.id === selected)
+        ? selected : activeDogs[0]?.id ?? null);
+    };
+    // Local reads are independent of connectivity and of the online RSVP gate.
+    const revision = clientProgramPublication.current;
     try {
-      const [dogs, enrollments, plans] = await Promise.all([
-        getMyDogs(),
-        getMyProgramEnrollments(),
-        getMyIntroAgendaPlans(user.id, todayKey(), toLocalDateKey(new Date(Date.now() + 120 * 86400000))),
+      const [dogs, programs] = await Promise.all([
+        readClientResource<BasicDog[]>(userId, clientReadKeys.dogs),
+        readClientPrograms(userId),
       ]);
-      setClientDogs(dogs.filter(dog => dog.is_active));
-      setClientEnrollments(enrollments);
+      if (!current()) return;
+      if (dogs) applyDogs(dogs.data);
+      if (programs && clientProgramPublication.current === revision) {
+        setClientEnrollments(programs.data);
+        setClientProgramsSavedAt(programs.saved_at);
+        setClientProgramsKnown(true);
+      }
+
+      // An RSVP/intro plan is still online-only. A saved enrollment never
+      // authorizes it. Refresh programs through the one canonical writer.
+      const [freshDogs, , plans] = await Promise.all([
+        getMyDogs(),
+        syncClientPrograms(userId),
+        getMyIntroAgendaPlans(userId, todayKey(), toLocalDateKey(new Date(Date.now() + 120 * 86400000))),
+      ]);
+      if (!current()) return;
+      const latestRevision = clientProgramPublication.current;
+      const stored = await readClientPrograms(userId);
+      if (!current()) return;
+      if (!stored) throw new Error('No committed program snapshot.');
+      if (plans.some(plan => plan.user_id !== userId)) throw new Error('Unexpected agenda owner.');
+      applyDogs(freshDogs);
+      if (clientProgramPublication.current === latestRevision) {
+        setClientEnrollments(stored.data);
+        setClientProgramsSavedAt(stored.saved_at);
+      }
       setIntroPlans(plans);
-      setSelectedClientDogId(current => dogs.some(dog => dog.id === current && dog.is_active)
-        ? current : dogs.find(dog => dog.is_active)?.id ?? null);
+      setClientProgramsKnown(true);
       setClientClassReady(true);
     } catch (cause) {
-      setClientDogs([]);
-      setClientEnrollments([]);
-      setIntroPlans([]);
-      setClientClassError('No pudimos comprobar las inscripciones. Reintenta antes de agendar.');
+      if (!current()) return;
+      // Never clear an available local copy on network failure.
+      setClientClassError('No pudimos verificar las inscripciones y respuestas. Conéctate para agendar.');
       devWarn('calendar: failed to load client class context', cause);
     }
   }, [isAdmin, user?.id]);
 
   useFocusEffect(useCallback(() => {
+    const unsubscribe = user && !isAdmin ? subscribeClientPrograms(user.id, snapshot => {
+      clientProgramPublication.current += 1;
+      setClientEnrollments(snapshot.data);
+      setClientProgramsSavedAt(snapshot.saved_at);
+      setClientProgramsKnown(true);
+    }) : null;
     void loadClientClassContext();
-    return undefined;
-  }, [loadClientClassContext]));
+    return () => { clientClassLoadRun.current += 1; unsubscribe?.(); };
+  }, [loadClientClassContext, user?.id, isAdmin]));
 
   async function saveIntroClassChoice(classDate: string, status: IntroAgendaStatus) {
-    if (!user || !selectedClientDogId || classActionBusy) return;
+    if (!user || !selectedClientDogId || classActionBusy || !clientClassReady) return;
     setClassActionBusy(true);
     try {
       const saved = await saveMyIntroAgendaPlan(selectedClientDogId, classDate, status);
@@ -434,7 +480,7 @@ function CalendarContent() {
   }
 
   async function confirmEnrolledClass(enrollmentId: string, classDate: string, response: ClassRsvpResponse) {
-    if (classActionBusy) return;
+    if (classActionBusy || !clientClassReady) return;
     setClassActionBusy(true);
     try {
       await setMyClassRsvp(enrollmentId, classDate, response);
@@ -450,17 +496,6 @@ function CalendarContent() {
   function toggleClientClass(occurrence: ClassOccurrence) {
     if (openClientClassId === occurrence.id) { setOpenClientClassId(null); return; }
     setOpenClientClassId(occurrence.id);
-    const enrollment = clientEnrollments.find(row =>
-      row.enrollment.schedule_id === occurrence.schedule.id
-      && row.enrollment.dog_id === selectedClientDogId
-      && row.enrollment.status === 'active');
-    if (enrollment) {
-      void getMyClassRsvp(enrollment.enrollment.id, occurrence.dateKey)
-        .then(response => setClassResponses(current => ({
-          ...current, [`${enrollment.enrollment.id}:${occurrence.dateKey}`]: response?.response ?? null,
-        })))
-        .catch(cause => devWarn('calendar: unable to read RSVP state', cause));
-    }
   }
 
   async function onRefresh() {
@@ -889,6 +924,8 @@ function CalendarContent() {
                         <View style={styles.clientClassActions}>
                           <Text style={styles.clientClassTitle}>Agenda de esta clase</Text>
                           <Text style={styles.clientClassHint}>Agendar y confirmar no registra asistencia real.</Text>
+                          {isOfflineDataStale(clientProgramsSavedAt) ? <OfflineDataNotice savedAt={clientProgramsSavedAt}
+                            label="Inscripciones sin actualizar durante 72 horas o más" onRetry={() => void loadClientClassContext()} premium={isPremium} /> : null}
                           {clientClassError ? <Text style={styles.clientClassWarning}>{clientClassError}</Text> : null}
                           {!clientClassReady && !clientClassError ? <Text style={styles.clientClassHint}>Comprobando inscripciones…</Text> : null}
                           {clientClassReady && clientDogs.length === 0 ? (
@@ -897,7 +934,7 @@ function CalendarContent() {
                               <Text style={styles.clientActionText}>Primero agrega tu perro</Text>
                             </Pressable>
                           ) : null}
-                          {clientClassReady && clientDogs.length > 0 ? (
+                          {clientClassLocalReady && clientDogs.length > 0 ? (
                             <>
                               <Text style={styles.clientClassHint}>¿Con qué perro?</Text>
                               <View style={styles.clientDogChoices}>
@@ -912,10 +949,10 @@ function CalendarContent() {
                               </View>
                               {enrolled ? (
                                 <>
-                                  <Text style={styles.clientClassHint}>Esta clase ya está en tu programa. El recordatorio oficial llega un día antes si activaste notificaciones.</Text>
-                                  <Text style={styles.clientClassHint}>Respuesta: {classResponses[`${enrolled.enrollment.id}:${occurrence.dateKey}`] === 'yes'
+                                  <Text style={styles.clientClassHint}>{clientClassReady ? 'Esta clase ya está en tu programa. El recordatorio oficial llega un día antes si activaste notificaciones.' : 'Esta clase aparece en tu inscripción guardada.'}</Text>
+                                  <Text style={styles.clientClassHint}>Respuesta: {!clientClassReady ? 'Sin verificar' : classResponses[`${enrolled.enrollment.id}:${occurrence.dateKey}`] === 'yes'
                                     ? 'Sí asistiré' : classResponses[`${enrolled.enrollment.id}:${occurrence.dateKey}`] === 'no'
-                                      ? 'No asistiré' : 'Sin respuesta'}</Text>
+                                      ? 'No asistiré' : Object.prototype.hasOwnProperty.call(classResponses, `${enrolled.enrollment.id}:${occurrence.dateKey}`) && clientClassReady ? 'Sin respuesta' : 'Sin verificar'}</Text>
                                   <View style={styles.clientChoiceRow}>
                                     <Pressable accessibilityRole="button" disabled={!available} style={[styles.clientActionButton, !available && styles.clientDisabled]}
                                       onPress={() => void confirmEnrolledClass(enrolled.enrollment.id, occurrence.dateKey, 'yes')}>
@@ -930,7 +967,7 @@ function CalendarContent() {
                               ) : introClass ? (
                                 <>
                                   <Text style={styles.clientClassHint}>Puppy inicial · sábado 10:00. Disponible sin inscripción; no otorga pase ni asistencia.</Text>
-                                  <Text style={styles.clientClassHint}>Estado: {plan?.status === 'planned' ? 'Agendada, sin confirmar'
+                                  <Text style={styles.clientClassHint}>Estado: {!clientClassReady ? 'Sin verificar' : plan?.status === 'planned' ? 'Agendada, sin confirmar'
                                     : plan?.status === 'yes' ? 'Sí asistiré' : plan?.status === 'no' ? 'No asistiré' : 'No agendada'}</Text>
                                   <Pressable accessibilityRole="button" disabled={!available} style={[styles.clientActionButton, !available && styles.clientDisabled]}
                                     onPress={() => void saveIntroClassChoice(occurrence.dateKey, plan && plan.status !== 'cancelled' ? 'cancelled' : 'planned')}>
@@ -951,7 +988,7 @@ function CalendarContent() {
                                 </>
                               ) : (
                                 <View style={[styles.clientActionButton, styles.clientDisabled]}>
-                                  <Text style={styles.clientActionText}>Sin inscripción: no disponible para agendar</Text>
+                                  <Text style={styles.clientActionText}>{clientClassReady ? 'Sin inscripción: no disponible para agendar' : clientProgramsKnown ? 'Inscripción sin verificar' : 'Inscripción sin descargar'}</Text>
                                 </View>
                               )}
                             </>

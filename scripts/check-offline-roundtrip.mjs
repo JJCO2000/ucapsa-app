@@ -70,7 +70,7 @@ must('src/services/client-offline-sync.service.ts', /cacheCalendar\(userId\)/, '
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarEvents/, 'El warm offline dejó de guardar eventos del Calendario.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarClasses/, 'El warm offline dejó de guardar clases del Calendario.');
 must('src/services/client-offline-sync.service.ts', /getMyMemberVisits\(userId\)/, 'El warm offline dejó de preparar visitas de socio.');
-must('src/services/client-offline-sync.service.ts', /flushPendingClientWrites\(userId\)[\s\S]*await Promise\.allSettled\(\[[\s\S]*cachePrograms\(userId\)[\s\S]*cachePracticeActivity\(userId\)/, 'El warm offline dejó de refrescar actividad después de vaciar las colas.');
+must('src/services/client-offline-sync.service.ts', /flushPendingClientWrites\(userId\)[\s\S]*await Promise\.allSettled\(\[[\s\S]*syncClientProgramRows\(userId\)[\s\S]*cachePracticeActivity\(userId\)/, 'El warm offline dejó de refrescar actividad después de vaciar las colas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingAttendanceOperations/, 'El warm offline dejó de reintentar asistencias y visitas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingPracticeSessions/, 'El warm offline dejó de reintentar prácticas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingValueExposures/, 'El warm offline dejó de reintentar exposiciones de valor.');
