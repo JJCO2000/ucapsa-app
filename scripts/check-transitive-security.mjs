@@ -6,9 +6,13 @@ const floors = {
   'baseline-browser-mapping': '2.11.0',
   'browserslist': '4.28.7',
   'js-yaml': '4.3.2',
-  'node-forge': '1.4.2',
-  glob: '14.0.2',
-  minimatch: '11.0.1',
+  'node-forge': '1.4.5',
+  glob: '14.0.9',
+  minimatch: '11.0.13',
+  'cross-spawn': '7.1.2',
+  'image-size': '2.3.0',
+  'css-what': '8.1.0',
+  terser: '5.51.4',
 };
 
 function parts(version) {
@@ -27,27 +31,21 @@ function gte(actual, minimum) {
   return true;
 }
 
-for (const [name, minimum] of Object.entries(floors)) {
-  const file = `node_modules/${name}/package.json`;
-  if (!fs.existsSync(file)) {
-    throw new Error(`Security floor package missing: ${name}`);
-  }
-  const installed = JSON.parse(fs.readFileSync(file, 'utf8')).version;
-  if (!gte(installed, minimum)) {
-    throw new Error(`${name} is below security floor: installed ${installed}, required >= ${minimum}`);
-  }
-  console.log(`${name}: ${installed} (>= ${minimum})`);
-}
-
 const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
-for (const name of ['node-forge', 'glob', 'minimatch']) {
-  const floor = floors[name];
+for (const [name, minimum] of Object.entries(floors)) {
   const matches = Object.entries(lock.packages ?? {}).filter(([path]) => path.endsWith('/' + name));
-  if (matches.length === 0) throw new Error('No locked package found for security floor: ' + name);
+  if (!matches.length) throw new Error('No locked package found for security floor: ' + name);
   for (const [path, metadata] of matches) {
-    if (!gte(metadata.version ?? '0.0.0', floor)) {
-      throw new Error('Vulnerable locked transitive dependency: ' + path + '@' + metadata.version + ', requires >= ' + floor);
+    const installed = JSON.parse(fs.readFileSync(path + '/package.json', 'utf8')).version;
+    if (installed !== metadata.version || !gte(installed, minimum)) {
+      throw new Error('Vulnerable or inconsistent transitive dependency: ' + path + '@' + installed + ', requires >= ' + minimum);
     }
+    console.log(path + ': ' + installed + ' (>= ' + minimum + ')');
   }
+}
+for (const [path, metadata] of Object.entries(lock.packages ?? {}).filter(([p]) => p.endsWith('/ws'))) {
+  const minimum = metadata.version.startsWith('7.') ? '7.5.15' : metadata.version.startsWith('8.') ? '8.23.2' : null;
+  const installed = JSON.parse(fs.readFileSync(path + '/package.json', 'utf8')).version;
+  if (!minimum || installed !== metadata.version || !gte(installed, minimum)) throw new Error('Unreviewed ws version: ' + path + '@' + installed);
 }
 console.log('UCAPSA compatible transitive security floors: PASS');

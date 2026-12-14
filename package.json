@@ -246,25 +246,39 @@
     "xcode": {
       "uuid": "11.1.1"
     },
-    "node-forge": "1.4.2",
+    "node-forge": "1.4.5",
     "@expo/cli": {
-      "glob": "14.0.2"
+      "glob": "14.0.9"
     },
     "@expo/config": {
-      "glob": "14.0.2"
+      "glob": "14.0.9"
     },
     "@expo/config-plugins": {
-      "glob": "14.0.2"
+      "glob": "14.0.9"
     },
     "@expo/fingerprint": {
-      "glob": "14.0.2",
-      "minimatch": "11.0.1"
+      "glob": "14.0.9",
+      "minimatch": "11.0.13"
     },
     "@expo/metro-config": {
-      "glob": "14.0.2"
+      "glob": "14.0.9"
     },
     "expo-updates": {
-      "glob": "14.0.2"
+      "glob": "14.0.9"
+    },
+    "cross-spawn": "7.1.2",
+    "terser": "5.51.4",
+    "ws@>=7 <8": "7.5.15",
+    "ws@>=8 <9": "8.23.2",
+    "image-size": "2.3.0",
+    "css-select": {
+      "css-what": "8.1.0"
+    },
+    "expo": {
+      "@expo/cli": "57.0.35"
+    },
+    "glob": {
+      "minimatch": "11.0.13"
     }
   },
   "op-sqlite": {

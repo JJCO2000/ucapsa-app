@@ -53,8 +53,13 @@ jobs:
       - name: Release gates
         run: npm run verify:release
 
+      # Same reproducible SDK gate used by quality.yml. All other Doctor
+      # checks run; security audit remains mandatory and now requires zero findings.
+      - name: Verify pinned SDK 57 versions
+        run: node scripts/check-expo-validated-deps.mjs
+
       - name: Expo Doctor
-        run: npx expo-doctor
+        run: EXPO_DOCTOR_SKIP_DEPENDENCY_VERSION_CHECK=1 npx --yes expo-doctor@1.20.4
 
       - name: Critical vulnerability gate
         run: npm run audit:critical
