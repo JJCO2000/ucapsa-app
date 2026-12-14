@@ -19,6 +19,8 @@ export function NextActionCard({
   onAttendance,
   rsvpResponse,
   rsvpSaving = false,
+  rsvpKnown = false,
+  rsvpEnabled = false,
   onRsvp,
 }: {
   snapshot: CustomerValueSnapshot;
@@ -28,6 +30,8 @@ export function NextActionCard({
   onAttendance?: () => void;
   rsvpResponse?: 'yes' | 'no' | null;
   rsvpSaving?: boolean;
+  rsvpKnown?: boolean;
+  rsvpEnabled?: boolean;
   onRsvp?: (response: 'yes' | 'no') => void;
 }) {
   const presentation = nextPresentation(snapshot, action);
@@ -65,12 +69,13 @@ export function NextActionCard({
         ) : null}
       </View>
 
+      {showRsvp && !rsvpEnabled ? <Text style={{color:format.primaryButtonText}}>{rsvpKnown ? (rsvpResponse ? 'Última respuesta guardada · Conéctate para modificar' : 'Sin respuesta en la última consulta') : 'Respuesta sin descargar'}</Text> : null}
       {showRsvp ? (
         <View style={[styles.rsvpRow, { borderTopColor: withAlpha(format.primaryButtonText, 0.18) }]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Confirmar que voy a asistir"
-            disabled={rsvpSaving}
+            disabled={rsvpSaving || !rsvpEnabled}
             onPress={() => onRsvp?.('yes')}
             style={[
               styles.rsvpPrimary,
@@ -89,7 +94,7 @@ export function NextActionCard({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Avisar que no podré asistir"
-            disabled={rsvpSaving}
+            disabled={rsvpSaving || !rsvpEnabled}
             onPress={() => onRsvp?.('no')}
             style={[
               styles.rsvpSecondary,
@@ -118,6 +123,8 @@ export function ClassRsvpPrompt({
   format,
   rsvpResponse,
   rsvpSaving = false,
+  rsvpKnown = false,
+  rsvpEnabled = false,
   onOpen,
   onRsvp,
 }: {
@@ -126,6 +133,8 @@ export function ClassRsvpPrompt({
   format: ReturnType<typeof resolveUcapsaFormat>;
   rsvpResponse: 'yes' | 'no' | null;
   rsvpSaving?: boolean;
+  rsvpKnown?: boolean;
+  rsvpEnabled?: boolean;
   onOpen: () => void;
   onRsvp: (response: 'yes' | 'no') => void;
 }) {
@@ -142,9 +151,10 @@ export function ClassRsvpPrompt({
         </View>
         <MaterialIcons name="chevron-right" size={22} color={format.accentDark} />
       </Pressable>
+      {!rsvpEnabled ? <Text style={{color:format.muted}}>{rsvpKnown ? (rsvpResponse ? 'Última respuesta guardada · Conéctate para modificar' : 'Sin respuesta en la última consulta') : 'Respuesta sin descargar'}</Text> : null}
       <View style={[styles.rsvpPromptActions, { borderTopColor: format.border }]}>
         <Pressable
-          disabled={rsvpSaving}
+          disabled={rsvpSaving || !rsvpEnabled}
           style={[
             styles.rsvpPromptYes,
             { backgroundColor: rsvpResponse === 'yes' ? ucapsaBrand.colors.success : ucapsaBrand.colors.greenSoft },
@@ -157,7 +167,7 @@ export function ClassRsvpPrompt({
           </Text>
         </Pressable>
         <Pressable
-          disabled={rsvpSaving}
+          disabled={rsvpSaving || !rsvpEnabled}
           style={[
             styles.rsvpPromptNo,
             { borderColor: rsvpResponse === 'no' ? ucapsaBrand.colors.danger : format.cardBorder },

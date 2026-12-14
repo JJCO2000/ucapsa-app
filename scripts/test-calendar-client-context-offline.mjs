@@ -56,7 +56,7 @@ function harness({cached=true}={}){
  h.remote.dogs.resolve([dog]);h.remote.programs.resolve({data:[row]});h.remote.plans.reject(Error('Unexpected agenda owner'));await pending;
  assert.equal(h.state.ready,false);assert.equal(h.state.plans[0].user_id,"A");
 }
-for(const token of ['subscribeClientPrograms(user.id','subscribeClientIntroAgenda(user.id','isOfflineDataStale(introSavedAt)','clientClassLoadRun.current += 1','!clientClassReady) return;','clientClassLocalReady && clientDogs.length > 0','const available = clientClassReady','Sin verificar'])assert.ok(source.includes(token),token);
+for(const token of ['subscribeClientPrograms(user.id','subscribeClientIntroAgenda(user.id','isOfflineDataStale(introSavedAt)','clientClassLoadRun.current += 1','!clientClassReady) return;','clientClassLocalReady && clientDogs.length > 0','const available = clientClassReady',"!rsvp.snapshot ? 'Sin descargar'","rsvp.snapshot && !rsvp.verified","const rsvpAvailable = rsvp.verified","disabled={!rsvpAvailable}"])assert.ok(source.includes(token),token);
 assert.ok(!source.includes('getMyProgramEnrollments'),'no bypass of canonical program repository');
 console.log('PASS: calendar local class context before network, preserved during failure, verified action gate, canonical commit, missing data, scope and blur');
 let saveSource;

@@ -18,7 +18,8 @@ import { readClientAnnouncements, subscribeClientAnnouncements, syncClientAnnoun
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
-import { getMyClassRsvp, setMyClassRsvp, tomorrowDateKey, type ClassRsvpResponse } from '../../services/class-rsvp.service';
+import { useClientClassRsvp } from '../../hooks/useClientClassRsvp';
+import { tomorrowDateKey, type ClassRsvpResponse } from '../../services/class-rsvp.service';
 import { readCustomerValueSnapshotCache, writeCustomerValueSnapshotCache } from '../../services/customer-value-cache.service';
 import { mergeCustomerValueSnapshotWithCache } from '../../services/customer-value-merge.service';
 import {
@@ -62,8 +63,6 @@ export default function HomeExperienceScreen() {
   const announcementSavedAt = announcementSnapshot?.scope === (user?.id ?? 'public') && !isStaff ? announcementSnapshot.savedAt : null;
   const announcementPublication = useRef(0);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
-  const [classRsvp, setClassRsvp] = useState<ClassRsvpResponse | null>(null);
-  const [classRsvpSaving, setClassRsvpSaving] = useState(false);
   const [dogCountSnapshot, setDogCountSnapshot] = useState<{ userId: string; count: number } | null>(null);
   const dogCount = dogCountSnapshot?.userId === user?.id ? dogCountSnapshot?.count ?? null : null;
   const [loading, setLoading] = useState(true);
@@ -206,7 +205,7 @@ export default function HomeExperienceScreen() {
   async function refresh() {
     setRefreshing(true);
     try {
-      await load();
+      await Promise.all([load(),rsvp.refresh()]);
     } finally {
       setRefreshing(false);
     }
@@ -247,38 +246,16 @@ export default function HomeExperienceScreen() {
           ? 'notice'
           : null;
 
-  useEffect(() => {
-    let active = true;
-    if (!user || !classIsTomorrow || !nextClassEnrollmentId || !nextClassDate) {
-      setClassRsvp(null);
-      return () => { active = false; };
-    }
-
-    setClassRsvp(null);
-    void getMyClassRsvp(nextClassEnrollmentId, nextClassDate)
-      .then((value) => {
-        if (active) setClassRsvp(value?.response ?? null);
-      })
-      .catch((cause) => {
-        devWarn('Could not load class RSVP on Home.', cause);
-      });
-
-    return () => { active = false; };
-  }, [classIsTomorrow, nextClassDate, nextClassEnrollmentId, user]);
+  const rsvp = useClientClassRsvp(user && !isStaff && classIsTomorrow ? user.id : null,nextClassEnrollmentId,nextClassDate);
+  const classRsvp = rsvp.snapshot?.data?.response ?? null;
+  const classRsvpSaving = rsvp.saving;
 
   async function handleClassRsvp(response: ClassRsvpResponse) {
-    if (!classIsTomorrow || !nextClassEnrollmentId || !nextClassDate || classRsvpSaving) return;
     try {
-      setClassRsvpSaving(true);
-      const saved = await setMyClassRsvp(nextClassEnrollmentId, nextClassDate, response);
-      setClassRsvp(saved.response);
+      const result = await rsvp.save(response);
+      if (result === 'reconcile') Alert.alert('Respuesta guardada en UCAPSA','La copia local está pendiente de actualizar. No necesitas repetir la acción.');
     } catch (cause) {
-      Alert.alert(
-        'No se pudo guardar',
-        cause instanceof Error ? cause.message : 'Intenta de nuevo.',
-      );
-    } finally {
-      setClassRsvpSaving(false);
+      Alert.alert('No se pudo confirmar',cause instanceof Error ? cause.message : 'Intenta de nuevo.');
     }
   }
 
@@ -446,6 +423,7 @@ export default function HomeExperienceScreen() {
         </Pressable>
       ) : null}
 
+      {isOfflineDataStale(rsvp.snapshot?.saved_at) ? <OfflineDataNotice savedAt={rsvp.snapshot?.saved_at} label="Actualiza tu confirmación: lleva más de 72 horas sin sincronizar" onRetry={() => void rsvp.refresh()} /> : null}
       {!loading && user && snapshot && nextAction ? (
         <NextActionCard
           snapshot={snapshot}
@@ -455,17 +433,21 @@ export default function HomeExperienceScreen() {
           onAttendance={() => router.push('/attendance' as never)}
           rsvpResponse={classRsvp}
           rsvpSaving={classRsvpSaving}
-          onRsvp={nextAction.kind === 'class' && classIsTomorrow ? (response) => void handleClassRsvp(response) : undefined}
+          rsvpKnown={Boolean(rsvp.snapshot)}
+          rsvpEnabled={rsvp.verified}
+          onRsvp={nextAction.kind === 'class' && nextAction.enrollmentId === nextClassEnrollmentId && classIsTomorrow ? (response) => void handleClassRsvp(response) : undefined}
         />
       ) : null}
 
-      {!loading && user && snapshot && rsvpClass && classIsTomorrow && nextAction?.kind !== 'class' ? (
+      {!loading && user && snapshot && rsvpClass && classIsTomorrow && (nextAction?.kind !== 'class' || nextAction.enrollmentId !== nextClassEnrollmentId) ? (
         <ClassRsvpPrompt
           title={`${rsvpClass.programName} · ${rsvpClass.dogName}`}
           detail={`${rsvpClass.startTime} · ${rsvpClass.scheduleName}`}
           format={format}
           rsvpResponse={classRsvp}
           rsvpSaving={classRsvpSaving}
+          rsvpKnown={Boolean(rsvp.snapshot)}
+          rsvpEnabled={rsvp.verified}
           onOpen={() => router.push(`/client/class-detail?enrollmentId=${encodeURIComponent(rsvpClass.enrollmentId)}` as never)}
           onRsvp={(response) => void handleClassRsvp(response)}
         />

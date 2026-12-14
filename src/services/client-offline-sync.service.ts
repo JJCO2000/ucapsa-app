@@ -5,6 +5,7 @@ import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import { clearAttendanceRefreshIds, readAttendanceRefreshIds, readAttendanceOutboxStrict } from './attendance-outbox.service';
 import { readPendingPracticeSessionsStrict } from './practice-outbox.service';
 import type { Announcement, Membership, MyPaymentOverview } from '../types/app.types';
+import { warmNextClientClassRsvps } from './client-rsvp-warm.service';
 import { syncClientIntroAgenda } from './client-intro-agenda.repository';
 import { syncClientAnnouncements } from './client-announcements.repository';
 import { flushPendingAttendanceOperations } from './attendance-sync.service';
@@ -298,5 +299,6 @@ async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmRes
   ];
 
   await Promise.allSettled(tasks);
+  await Promise.allSettled([warmNextClientClassRsvps(userId)]);
   return result;
 }

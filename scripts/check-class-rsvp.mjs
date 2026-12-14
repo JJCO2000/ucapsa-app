@@ -6,6 +6,7 @@ function read(path) {
 
 const sql = read('supabase/sql/ucapsa-class-rsvp.sql');
 const service = read('src/services/class-rsvp.service.ts');
+const repository = read('src/services/client-class-rsvp.repository.ts');
 const home = read('src/screens/home/HomeExperienceScreen.tsx');
 const cards = read('src/screens/home/HomeCards.tsx');
 const adminHome = read('src/app/(tabs)/admin-home.tsx');
@@ -46,18 +47,21 @@ if (/insert\s+into\s+public\.program_attendances/i.test(sql)) {
 }
 
 for (const token of [
-  "supabase.rpc('get_my_class_rsvp'",
-  "supabase.rpc('set_my_class_rsvp'",
   "supabase.rpc('get_admin_class_rsvp_summary'",
   'tomorrowDateKey',
 ]) {
   if (!service.includes(token)) throw new Error('Class RSVP service contract missing: ' + token);
 }
 
+for (const token of ["supabase.rpc('get_my_class_rsvp'", "supabase.rpc('set_my_class_rsvp'", "writeClientResource(userId,key", "subscribeClientResourceSnapshot"]) {
+  if (!repository.includes(token)) throw new Error('Missing local RSVP repository: ' + token);
+}
+if (repository.includes(".from('program_class_rsvps'")) throw new Error('No direct RSVP table access.');
+
 for (const token of [
   'classIsTomorrow',
-  'getMyClassRsvp',
-  'setMyClassRsvp',
+  'useClientClassRsvp',
+  'rsvp.save',
   'ClassRsvpPrompt',
 ]) {
   if (!home.includes(token)) throw new Error('Home RSVP flow missing: ' + token);

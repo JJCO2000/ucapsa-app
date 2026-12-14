@@ -28,7 +28,8 @@ import { formatProgramScheduleDetailLabel, formatProgramScheduleName, getAdminPr
 import { type BasicDog } from '../../services/dogs.service';
 import { readClientPrograms, syncClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
 import { readClientIntroAgenda, subscribeClientIntroAgenda, syncClientIntroAgenda, saveClientIntroAgenda } from '../../services/client-intro-agenda.repository';
-import { getMyClassRsvp, setMyClassRsvp, type ClassRsvpResponse } from '../../services/class-rsvp.service';
+import { useClientClassRsvp } from '../../hooks/useClientClassRsvp';
+import { type ClassRsvpResponse } from '../../services/class-rsvp.service';
 import { isSaturdayIntroClass, type IntroAgendaPlan, type IntroAgendaStatus } from '../../services/intro-class-agenda.service';
 import { syncIntroAgendaLocalReminder } from '../../services/intro-class-reminder.service';
 import { getCachedMyPracticeActivity, getMyPracticeActivity, type PracticeActivityEntry } from '../../services/practice.service';
@@ -180,7 +181,6 @@ function CalendarContent() {
   const [openClientClassId, setOpenClientClassId] = useState<string | null>(null);
   const [selectedClientDogId, setSelectedClientDogId] = useState<string | null>(null);
   const [classActionBusy, setClassActionBusy] = useState(false);
-  const [classResponses, setClassResponses] = useState<Record<string, ClassRsvpResponse | null>>({});
 
   const [practiceActivity, setPracticeActivity] = useState<PracticeActivityEntry[]>([]);
   const [practiceLoadWarning, setPracticeLoadWarning] = useState<string | null>(null);
@@ -459,7 +459,7 @@ function CalendarContent() {
     } catch (cause) {
       if (!current()) return;
       // Never clear an available local copy on network failure.
-      setClientClassError('No pudimos verificar las inscripciones y respuestas. Conéctate para agendar.');
+      setClientClassError('No pudimos actualizar las inscripciones y visitas iniciales.');
       devWarn('calendar: failed to load client class context', cause);
     }
   }, [isStaff, user?.id]);
@@ -522,12 +522,13 @@ function CalendarContent() {
   }
 
   async function confirmEnrolledClass(enrollmentId: string, classDate: string, response: ClassRsvpResponse) {
-    if (classActionBusy || !clientClassReady) return;
+    if (classActionBusy || !rsvp.verified || enrollmentId !== rsvpEnrollment?.enrollment.id || classDate !== rsvpOccurrence?.dateKey
+      || rsvpOccurrence?.cancellation || classDate < todayKey()) return;
     setClassActionBusy(true);
     try {
-      await setMyClassRsvp(enrollmentId, classDate, response);
-      setClassResponses(current => ({ ...current, [`${enrollmentId}:${classDate}`]: response }));
-      Alert.alert('Respuesta guardada', 'El Entrenador verá tu respuesta. Esto no registra asistencia real.');
+      const result = await rsvp.save(response);
+      if (result === 'confirmed') Alert.alert('Respuesta guardada', 'El Entrenador verá tu respuesta. Esto no registra asistencia real.');
+      if (result === 'reconcile') Alert.alert('Respuesta guardada en UCAPSA', 'La copia local está pendiente de actualizar. No necesitas repetir la acción.');
     } catch (cause) {
       Alert.alert('No se pudo confirmar', cause instanceof Error ? cause.message : 'Revisa tu conexión.');
     } finally {
@@ -543,7 +544,7 @@ function CalendarContent() {
   async function onRefresh() {
     setRefreshing(true);
     try {
-      await Promise.all([loadCalendarData(), loadClientClassContext()]);
+      await Promise.all([loadCalendarData(), loadClientClassContext(), rsvp.refresh()]);
     } finally {
       setRefreshing(false);
     }
@@ -582,24 +583,17 @@ function CalendarContent() {
     [announcements, selectedDate],
   );
 
-  useEffect(() => {
-    if (!openClientClassId || !selectedClientDogId || !clientClassReady) return;
-    const occurrence = selectedClasses.find(item => item.id === openClientClassId);
-    const enrollment = occurrence && clientEnrollments.find(row =>
-      row.enrollment.dog_id === selectedClientDogId
-      && row.enrollment.schedule_id === occurrence.schedule.id
-      && row.enrollment.status === 'active');
-    if (!enrollment || !occurrence) return;
-    let active = true;
-    void getMyClassRsvp(enrollment.enrollment.id, occurrence.dateKey)
-      .then(response => {
-        if (active) setClassResponses(current => ({
-          ...current, [`${enrollment.enrollment.id}:${occurrence.dateKey}`]: response?.response ?? null,
-        }));
-      })
-      .catch(cause => devWarn('calendar: could not refresh class RSVP state', cause));
-    return () => { active = false; };
-  }, [clientClassReady, clientEnrollments, openClientClassId, selectedClasses, selectedClientDogId]);
+  const rsvpOccurrence = selectedClasses.find(item => item.id === openClientClassId);
+  const rsvpEnrollment = rsvpOccurrence && clientEnrollments.find(row =>
+    row.enrollment.dog_id === selectedClientDogId
+    && row.enrollment.schedule_id === rsvpOccurrence.schedule.id
+    && row.enrollment.status === 'active'
+    && (row.enrollment.access_mode === 'membership' || (
+      Boolean(row.enrollment.card_started_on) && Boolean(row.enrollment.card_expires_on)
+      && rsvpOccurrence.dateKey >= String(row.enrollment.card_started_on)
+      && rsvpOccurrence.dateKey <= String(row.enrollment.card_expires_on)
+    )));
+  const rsvp = useClientClassRsvp(user && !isStaff ? user.id : null,rsvpEnrollment?.enrollment.id ?? null,rsvpOccurrence?.dateKey ?? null);
 
   const selectedPractices = useMemo(
     () => practiceActivity.filter((item) => toLocalDateKey(new Date(item.completedAt)) === selectedDate),
@@ -946,6 +940,8 @@ function CalendarContent() {
                     const available = clientClassReady && !classActionBusy && occurrence !== null
                       && occurrence.dateKey >= todayKey() && !item.cancelled;
                     const expanded = Boolean(occurrence && openClientClassId === occurrence.id && user && !isAdmin);
+                    const rsvpAvailable = rsvp.verified && !classActionBusy && !rsvp.saving && occurrence !== null
+                      && occurrence.dateKey >= todayKey() && !item.cancelled;
                     return (
                       <View key={item.id}>
                       <Pressable
@@ -996,15 +992,16 @@ function CalendarContent() {
                               {enrolled ? (
                                 <>
                                   <Text style={styles.clientClassHint}>{clientClassReady ? 'Esta clase ya está en tu programa. El recordatorio oficial llega un día antes si activaste notificaciones.' : 'Esta clase aparece en tu inscripción guardada.'}</Text>
-                                  <Text style={styles.clientClassHint}>Respuesta: {!clientClassReady ? 'Sin verificar' : classResponses[`${enrolled.enrollment.id}:${occurrence.dateKey}`] === 'yes'
-                                    ? 'Sí asistiré' : classResponses[`${enrolled.enrollment.id}:${occurrence.dateKey}`] === 'no'
-                                      ? 'No asistiré' : Object.prototype.hasOwnProperty.call(classResponses, `${enrolled.enrollment.id}:${occurrence.dateKey}`) && clientClassReady ? 'Sin respuesta' : 'Sin verificar'}</Text>
+                                  <Text style={styles.clientClassHint}>Respuesta: {!rsvp.snapshot ? 'Sin descargar' : rsvp.snapshot.data?.response === 'yes'
+                                    ? 'Sí asistiré' : rsvp.snapshot.data?.response === 'no'
+                                      ? 'No asistiré' : 'Sin respuesta'}{rsvp.snapshot && !rsvp.verified ? ' · Última copia guardada' : ''}</Text>
+                                  {isOfflineDataStale(rsvp.snapshot?.saved_at) ? <OfflineDataNotice savedAt={rsvp.snapshot?.saved_at} label="Actualiza tu confirmación: lleva más de 72 horas sin sincronizar" onRetry={() => void rsvp.refresh()} premium={isPremium} /> : null}
                                   <View style={styles.clientChoiceRow}>
-                                    <Pressable accessibilityRole="button" disabled={!available} style={[styles.clientActionButton, !available && styles.clientDisabled]}
+                                    <Pressable accessibilityRole="button" disabled={!rsvpAvailable} style={[styles.clientActionButton, !rsvpAvailable && styles.clientDisabled]}
                                       onPress={() => void confirmEnrolledClass(enrolled.enrollment.id, occurrence.dateKey, 'yes')}>
                                       <Text style={styles.clientActionText}>Sí asistiré</Text>
                                     </Pressable>
-                                    <Pressable accessibilityRole="button" disabled={!available} style={[styles.clientActionButton, !available && styles.clientDisabled]}
+                                    <Pressable accessibilityRole="button" disabled={!rsvpAvailable} style={[styles.clientActionButton, !rsvpAvailable && styles.clientDisabled]}
                                       onPress={() => void confirmEnrolledClass(enrolled.enrollment.id, occurrence.dateKey, 'no')}>
                                       <Text style={styles.clientActionText}>No asistiré</Text>
                                     </Pressable>
