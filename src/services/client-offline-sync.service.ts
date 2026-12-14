@@ -1,3 +1,4 @@
+import { syncClientAchievements } from './client-achievements.repository';
 import { syncClientDogRows } from './client-dogs.repository';
 import { devWarn } from '../lib/client-diagnostics';
 import { supabase } from '../lib/supabase';
@@ -33,6 +34,7 @@ export type OfflineWarmResult = {
   announcements: boolean;
   calendar: boolean;
   dogs: boolean;
+  achievements: boolean;
   competition: boolean;
   programs: boolean;
   membership: boolean;
@@ -256,6 +258,7 @@ async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmRes
     announcements: false,
     calendar: false,
     dogs: false,
+    achievements: false,
     competition: false,
     programs: false,
     membership: false,
@@ -281,6 +284,7 @@ async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmRes
     cacheAnnouncements(userId).then(() => { result.announcements = true; }),
     cacheCalendar(userId).then(() => { result.calendar = true; }),
     dogsTask.then(() => { result.dogs = true; }),
+    syncClientAchievements(userId).then(() => { result.achievements = true; }),
     dogsTask
       .then((dogs) => { assertClientCacheGeneration(userId, generation); return cacheCompetition(userId, dogs); })
       .then(() => { result.competition = true; }),

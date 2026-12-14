@@ -511,7 +511,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         if (claimed.status === 'linked' && claimed.linkedDogs > 0) {
           // Vincular una preinscripción también puede activar una membresía
           // autorizada: volver a cargar el rol del backend en esta misma sesión.
-          await Promise.all([clearClientReadCache(userId), clearHomeCache(userId)]);
+          await Promise.all([clearClientReadCache(userId), clearHomeCache(userId), clearAchievementCacheForUser(userId)]);
           const nextProfile = await getProfileByUserId(userId);
           if (!active || claimAttemptKeyRef.current !== attemptKey) return;
           await applyFreshProfile(userId, nextProfile);
@@ -561,7 +561,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       }
       setPreregistrationLinkOffer(null);
       if (result.linkedDogs > 0) {
-        await Promise.all([clearClientReadCache(offer.userId), clearHomeCache(offer.userId)]);
+        await Promise.all([clearClientReadCache(offer.userId), clearHomeCache(offer.userId), clearAchievementCacheForUser(offer.userId)]);
         setPreregistrationLinkedNotice({ userId: offer.userId, count: result.linkedDogs });
         setPreregistrationSyncVersion((value) => value + 1);
         // El claim ya fue confirmado; un fallo al refrescar no debe parecer un fallo de vinculación.
@@ -602,7 +602,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     if (result.status === 'available' && result.count > 0 && result.autoFirst) {
       const claimed = await claimMyFirstPreregisteredDogs();
       if (claimed.status === 'linked' && claimed.linkedDogs > 0) {
-        await Promise.all([clearClientReadCache(userId), clearHomeCache(userId)]);
+        await Promise.all([clearClientReadCache(userId), clearHomeCache(userId), clearAchievementCacheForUser(userId)]);
         setPreregistrationLinkOffer(null);
         setPreregistrationLinkedNotice({ userId, count: claimed.linkedDogs });
         setPreregistrationSyncVersion((value) => value + 1);

@@ -1,11 +1,15 @@
 import { PROGRAM_COMPLETION_ACHIEVEMENT_CODES } from '../constants/programCompletion';
+import { devWarn } from '../lib/client-diagnostics';
 import { supabase } from '../lib/supabase';
 import { getProgramEnrollmentsForUser } from './program-enrollments.service';
-import { syncClientProgramRows } from './client-programs.repository';
+import { assertClientCacheGeneration, getClientCacheGeneration } from './client-read-cache.service';
+import { readClientPrograms, syncClientProgramRows } from './client-programs.repository';
+import { syncClientDogs } from './client-dogs.repository';
+import { syncClientAchievements } from './client-achievements.repository';
+import { projectClientAchievements } from './client-achievements-local';
 import {
   getCachedAchievementsForDog,
   getCachedAchievementsForUser,
-  persistAchievementCache,
 } from './achievements-cache.service';
 import {
   getTrainingAttendanceAchievementTarget,
@@ -16,7 +20,6 @@ import {
   type UserAchievement,
 } from './achievements.domain';
 
-const ACHIEVEMENT_QUERY_TIMEOUT_MS = 6000;
 function withDogAttendanceProgress(
   items: AchievementWithState[],
   attendanceTotal: number | null,
@@ -39,20 +42,6 @@ function normalizeDefinition(row: unknown): AchievementDefinition {
 
 function normalizeAchievement(row: unknown): UserAchievement {
   return row as UserAchievement;
-}
-
-function withAchievementTimeout<T>(promise: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<T>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error('achievement_query_timeout')),
-      ACHIEVEMENT_QUERY_TIMEOUT_MS,
-    );
-  });
-
-  return Promise.race([promise, timeout]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
 }
 
 async function getCurrentUserId() {
@@ -133,18 +122,19 @@ export async function getAchievementsForDog(
 export async function refreshAchievementsForUser(
   userId: string,
 ): Promise<AchievementWithState[]> {
-  const rows = await withAchievementTimeout(getAchievementsForUser(userId));
-  await persistAchievementCache(userId, null, rows);
-  return rows;
+  return projectClientAchievements((await syncClientAchievements(userId)).data,null);
 }
 
 export async function refreshAchievementsForDog(
   userId: string,
   dogId: string,
 ): Promise<AchievementWithState[]> {
-  const rows = await withAchievementTimeout(getAchievementsForDog(userId, dogId, () => syncClientProgramRows(userId)));
-  await persistAchievementCache(userId, dogId, rows);
-  return rows;
+  const generation=getClientCacheGeneration(userId);
+  const [catalog,dogs]=await Promise.all([syncClientAchievements(userId),syncClientDogs(userId),syncClientProgramRows(userId).catch(error=>{devWarn('Using saved attendance progress.',error);return null;})]);
+  if(!dogs.data.some(d=>d.id===dogId))throw Error('Dog not in account.');
+  const programs=await readClientPrograms(userId);
+  assertClientCacheGeneration(userId,generation);
+  return projectClientAchievements(catalog.data,dogId,programs?.data);
 }
 
 export async function getMyAchievements(options?: {

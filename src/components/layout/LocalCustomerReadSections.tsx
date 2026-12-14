@@ -6,6 +6,7 @@ import { useRestrictedSnapshot } from '../../hooks/useRestrictedSnapshot';
 import { readClientAnnouncements, subscribeClientAnnouncements } from '../../services/client-announcements.repository';
 import { readClientCalendar, subscribeClientCalendar } from '../../services/client-calendar.repository';
 import { readClientClassSchedules, subscribeClientClassSchedules } from '../../services/client-class-schedules.repository';
+import { readClientAchievementCatalog, subscribeClientAchievementCatalog, projectClientAchievements } from '../../services/client-achievements-local';
 import { readClientDogs, subscribeClientDogs } from '../../services/client-dogs.repository';
 import { readClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
 import { readClientIntroAgenda, subscribeClientIntroAgenda } from '../../services/client-intro-agenda.repository';
@@ -56,13 +57,22 @@ function LocalAnnouncements({userId}:{userId:string}) {
 }
 function LocalDogs({userId}:{userId:string}) {
   const snapshot=useRestrictedSnapshot(userId,readClientDogs,subscribeClientDogs);
+  const programs=useRestrictedSnapshot(userId,readClientPrograms,subscribeClientPrograms);
+  const achievements=useRestrictedSnapshot(userId,readClientAchievementCatalog,subscribeClientAchievementCatalog);
   return <>
     <Text style={styles.heading}>Mis perros</Text>
     <SourceStatus snapshot={snapshot} label="Perros" />
     {snapshot?.data.length===0?<Text style={styles.muted}>Sin perros en la última copia guardada.</Text>:null}
+    <SourceStatus snapshot={programs} label="Inscripciones" />
+    <SourceStatus snapshot={achievements} label="Logros oficiales" />
     {snapshot?.data.map(dog=><View key={dog.id} style={styles.card}>
       <Text style={styles.title}>{dog.name}</Text>
       {!dog.is_active?<Text style={styles.muted}>Inactivo</Text>:null}
+      {programs?.data.filter(row=>row.enrollment.user_id===userId&&row.enrollment.dog_id===dog.id).map(row=><Text key={row.enrollment.id} style={styles.body}>{row.program?.name??'Programa'} · {row.attendances?.length??0} asistencias guardadas</Text>)}
+      {achievements?projectClientAchievements(achievements.data,dog.id,programs?.data).map(item=><View key={item.definition.code} style={styles.detail}>
+        <Text style={styles.title}>{item.definition.title}</Text>
+        <Text style={styles.muted}>{item.unlocked?'Reconocimiento confirmado en la última consulta':'Sin reconocimiento en la última consulta'}{item.progressTarget!=null&&item.progressCurrent!=null?' · '+item.progressCurrent+'/'+item.progressTarget+' asistencias guardadas':''}</Text>
+      </View>):null}
     </View>)}
   </>;
 }

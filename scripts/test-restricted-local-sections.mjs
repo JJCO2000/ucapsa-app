@@ -30,6 +30,7 @@ const m={
  '../../services/client-announcements.repository':repo('ClientAnnouncements','announcements'),
  '../../services/client-calendar.repository':repo('ClientCalendar','calendar'),
  '../../services/client-class-schedules.repository':repo('ClientClassSchedules','classes'),
+ '../../services/client-achievements-local':{...repo('ClientAchievementCatalog','achievements'),projectClientAchievements:(catalog,dogId)=>catalog.awards.filter(a=>a.dogId===dogId)},
  '../../services/client-dogs.repository':repo('ClientDogs','dogs'),
  '../../services/client-programs.repository':repo('ClientPrograms','programs'),
  '../../services/client-intro-agenda.repository':repo('ClientIntroAgenda','intro'),
@@ -48,6 +49,10 @@ const render=section=>text(component({userId:'A',section}));
 let calendar=render('calendar');
 assert.ok(calendar.includes('Puppy')&&calendar.includes('Cancelada')&&calendar.includes('Cerrado')&&calendar.includes('Bongo')&&calendar.includes('No asistiré')&&calendar.includes('Agendada')&&calendar.includes('Aviso oficial'));
 assert.ok(calendar.includes('72 horas'));assert.ok(!calendar.includes('Evento cancelado'));assert.ok(render('announcements').includes('Texto guardado'));assert.ok(render('dogs').includes('Bongo'));
+data.achievements=snapshot({awards:[{dogId:'dog',definition:{code:'a',title:'Logro de Bongo'},unlocked:true},{dogId:'foreign',definition:{code:'b',title:'Logro ajeno'},unlocked:true}]});
+assert.ok(render('dogs').includes('Logro de Bongo')&&!render('dogs').includes('Logro ajeno'));
+data.achievements={...data.achievements,scope:'B'};
+assert.ok(!render('dogs').includes('Logro de Bongo'));
 data.classes={...data.classes,legacy:true};assert.ok(render('calendar').includes('Disponibilidad sin verificar'));
 data.classes=null;data.calendar=null;data.announcements=null;calendar=render('calendar');assert.ok(calendar.includes('Disponibilidad sin verificar')&&!calendar.includes('Sin actividades en la última'));
 data.dogs=snapshot([{id:'foreign',name:'Perro ajeno',is_active:true}],{scope:'B'});assert.ok(!render('dogs').includes('Perro ajeno'));

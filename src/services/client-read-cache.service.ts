@@ -73,6 +73,7 @@ export const clientReadKeys = {
   calendarClassBundle: 'calendar-class-bundle',
   programs: 'programs',
   dogs: 'dogs',
+  achievementCatalog: 'achievement-catalog',
   membership: 'membership',
   paymentSummary: 'payment-summary',
   memberVisits: 'member-visits',

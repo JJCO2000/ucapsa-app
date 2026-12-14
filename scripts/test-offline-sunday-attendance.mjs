@@ -164,6 +164,7 @@ const programRepository = load('src/services/client-programs.repository.ts', {
   './programs.service':{getProgramEnrollmentsForUser:async (id,token)=>{assert.equal(id,A);assert.equal(token,A);return []}},
 });
 const coordinator = load('src/services/client-offline-sync.service.ts', {
+  './client-achievements.repository':{syncClientAchievements:async()=>({data:{definitions:[],awards:[]}})},
   '../lib/client-diagnostics': diag, '../lib/supabase':{supabase:backend},
   '../utils/keyed-async.utils':keyed, './attendance-outbox.service':outbox,
   './attendance-sync.service':sync, './practice-outbox.service':{readPendingPracticeSessionsStrict:async()=>failPractice?[{state:'pending'}]:[]},
