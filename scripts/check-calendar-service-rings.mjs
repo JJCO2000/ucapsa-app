@@ -137,7 +137,8 @@ for (const [month, first, last] of [
 if (!calendar.includes('calendarMonthDateKeys(visibleMonth, selectedDate)')
   || !calendar.includes('onMonthChange=')
   || !calendar.includes('getProgramScheduleTimeline')
-  || !calendar.includes('isProgramScheduleActiveOnDate')) {
+  || !calendar.includes('expandClassOccurrences')
+  || !fs.readFileSync('src/utils/calendar-occurrences.utils.ts','utf8').includes('isProgramScheduleActiveOnDate')) {
   throw new Error('Calendar no longer derives availability from canonical versioned schedules in visible month.');
 }
 for (const token of [

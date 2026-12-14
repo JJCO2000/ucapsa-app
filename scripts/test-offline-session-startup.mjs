@@ -64,4 +64,12 @@ h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
 h.event('SIGNED_OUT',null);await h.settle();remote.resolve(customer(B,'admin'));s=await h.settle();assert.equal(s.user,null);assert.equal(s.isAdmin,false);
 h=harness({grant,profiles:{[A]:customer(A,'admin')}});s=await h.settle();assert.equal(s.localReadOnly,false);assert.equal(s.user,null);
 h=harness({grant,profiles:{[A]:customer(A)},platform:'web'});s=await h.settle();assert.equal(s.localReadOnly,false);assert.equal(s.user,null);
+// A running customer loses connectivity while refreshing their profile: the
+// verified grant restores local navigation, without needing an app restart.
+const runningProfiles={[A]:customer(A)};
+h=harness({grant,profiles:runningProfiles});await h.settle();
+h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();assert.equal(s.localReadOnly,false);
+const failedRefresh=deferred();runningProfiles[A]={...customer(A),remote:failedRefresh};
+const refresh=s.refreshProfile().catch(()=>{});failedRefresh.reject(Error('network timeout'));await refresh;s=await h.settle();
+assert.equal(s.localReadOnly,true);assert.equal(s.user.id,A);assert.equal(s.isAdmin,false);
 console.log('PASS: session provider local-before-network, revoked identity, late startup/account change, stale staff response, cached staff rejection, web isolation');

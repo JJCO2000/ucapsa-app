@@ -4,11 +4,12 @@ import { ucapsaBrand } from '../../constants/brand';
 import { readHomeCache, type HomeReadCache } from '../../services/home-cache.service';
 import { readAttendanceOutboxStrict, subscribeAttendanceOutbox, type PendingAttendanceOperation } from '../../services/attendance-outbox.service';
 import { Screen } from '../ui/Screen';
+import { LocalCustomerReadSections, type RestrictedSection } from './LocalCustomerReadSections';
 import { readClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
 import { getCachedMyMemberVisits, subscribeMyMemberVisits } from '../../services/client-activity.service';
 import { isOfflineDataStale, OFFLINE_STALE_AFTER_MS } from '../../utils/offline-freshness';
 
-// Restricted account shell; only the dedicated deferred attendance capture may open.
+// Restricted account shell: local-only read sections and dedicated deferred attendance capture.
 export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendance }: {
   userId: string; onRetry: () => void; onSignOut: () => Promise<void>; onAttendance?: () => void;
 }) {
@@ -21,6 +22,7 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendanc
   const [programSnapshot, setProgramSnapshot] = useState<Awaited<ReturnType<typeof readClientPrograms>>>(null);
   const [visitSnapshot, setVisitSnapshot] = useState<Awaited<ReturnType<typeof getCachedMyMemberVisits>>>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [section,setSection] = useState<RestrictedSection>('account');
   useEffect(() => {
     let active = true;
     void readHomeCache(userId).then(record => { if (active) setCache(record?.scope === userId ? record : null); });
@@ -61,10 +63,12 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendanc
   return <Screen contentContainerStyle={styles.content}>
     <Text style={styles.title}>Mi cuenta UCAPSA</Text>
     <Text style={styles.notice}>Información guardada en este dispositivo.</Text>
+    <View style={styles.tabs}>{([ ['account','Mi cuenta'],['calendar','Calendario'],['announcements','Avisos'],['dogs','Mis perros'] ] as const).map(([key,label])=><Pressable key={key} accessibilityRole="tab" accessibilityState={{selected:section===key}} onPress={()=>setSection(key)} style={[styles.tab,section===key&&styles.activeTab]}><Text style={[styles.tabText,section===key&&styles.activeTabText]}>{label}</Text></Pressable>)}</View>
+    {onAttendance ? <Pressable style={styles.button} accessibilityRole="button" onPress={onAttendance}><Text style={styles.buttonText}>Registrar asistencia</Text></Pressable> : null}
+    {section==='account' ? <>
     {stale ? <View style={styles.warning} accessibilityLiveRegion="polite">
       <Text style={styles.warningText}>Tus clases no se han actualizado en 72 horas. Conéctate a Internet para actualizarlas.</Text>
     </View> : null}
-    {onAttendance ? <Pressable style={styles.button} accessibilityRole="button" onPress={onAttendance}><Text style={styles.buttonText}>Registrar asistencia</Text></Pressable> : null}
     {outboxError ? <Text style={styles.notice}>No se pudieron consultar los registros pendientes. No se borraron.</Text> : null}
     {outbox?.some(item => item.state === 'pending') ? <Text style={styles.notice} accessibilityLiveRegion="polite">{outbox.filter(item => item.state === 'pending').length} registro(s) guardado(s), pendiente(s) de confirmación.</Text> : null}
     {outbox?.some(item => item.state !== 'pending') ? <Text style={styles.notice}>Hay registros que necesitan revisión. Abre Registrar asistencia para consultarlos.</Text> : null}
@@ -89,6 +93,7 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendanc
         localVisits.data.length === 0 ? <Text style={styles.notice}>Sin visitas en la última copia guardada.</Text> :
         localVisits.data.map(visit => <Text key={visit.id} style={styles.notice}>{visit.visit_date}</Text>)}
     </View> : null}
+    </> : <LocalCustomerReadSections userId={userId} section={section}/>}
     <Pressable style={styles.button} accessibilityRole="button" onPress={onRetry}><Text style={styles.buttonText}>Actualizar sesión</Text></Pressable>
     <Pressable accessibilityRole="button" disabled={signingOut} onPress={() => {
       setSigningOut(true); setError(false);
@@ -99,6 +104,11 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendanc
 }
 const styles = StyleSheet.create({
   content:{ gap:14,paddingTop:28 },
+  tabs:{flexDirection:'row',flexWrap:'wrap',gap:6},
+  tab:{minHeight:44,paddingHorizontal:12,justifyContent:'center',borderRadius:10,borderWidth:1,borderColor:ucapsaBrand.colors.border},
+  activeTab:{backgroundColor:ucapsaBrand.colors.red,borderColor:ucapsaBrand.colors.red},
+  tabText:{fontSize:14,fontWeight:'700',color:ucapsaBrand.colors.text},
+  activeTabText:{color:ucapsaBrand.colors.surface},
   title:{ fontSize:28,fontWeight:'900',color:ucapsaBrand.colors.text },
   heading:{ fontSize:18,fontWeight:'800',color:ucapsaBrand.colors.text },
   notice:{ fontSize:15,lineHeight:22,color:ucapsaBrand.colors.muted },

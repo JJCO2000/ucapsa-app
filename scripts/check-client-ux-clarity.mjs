@@ -102,10 +102,11 @@ for (const token of [
   "'Otras actividades'",
   'Día libre',
   'useLocalSearchParams',
-  'if (announcement.announcement_date) return toDateKey(announcement.announcement_date);',
+  'announcementDateKey(announcement)',
 ]) {
   if (!calendar.includes(token)) throw new Error('Agenda UX missing: ' + token);
 }
+if (!read('src/utils/calendar-occurrences.utils.ts').includes('if (announcement.announcement_date) return toDateKey(announcement.announcement_date);')) throw new Error('Shared announcement date projection changed.');
 for (const token of ['AgendaFilter', 'agendaFilters', '<Legend', 'legendRow', 'monthExpanded ?']) {
   if (calendar.includes(token)) throw new Error('Agenda volvió a saturarse con controles redundantes: ' + token);
 }

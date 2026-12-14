@@ -161,15 +161,37 @@ export function SessionProvider({ children }: SessionProviderProps) {
       return;
     }
 
+    const userId = user.id;
+    const eventGeneration = authEventAttemptRef.current;
+    const profileGeneration = profileGenerationRef.current;
+    const current = () => activeAccountRef.current === userId && !signingOutRef.current
+      && authEventAttemptRef.current === eventGeneration && profileGenerationRef.current === profileGeneration;
     try {
       const nextProfile = await withOperationTimeout(
         getProfileByUserId(user.id),
         PROFILE_REFRESH_TIMEOUT_MS,
         'profile refresh',
       );
-      await applyFreshProfile(user.id, nextProfile);
+      if (current()) await applyFreshProfile(userId, nextProfile);
     } catch (error) {
-      if (activeAccountRef.current === user.id && !signingOutRef.current) setIsOfflineFallback(true);
+      if (current()) {
+        // A verified customer who loses connectivity during a running session
+        // can return to the same restricted local shell as a cold launch.
+        // Never derive the grant from the cached profile alone.
+        if (Platform.OS !== 'web' && isCustomerRole(matchingProfile?.role) && isLikelyNetworkError(error)) {
+          const grant = await readVerifiedLocalUser();
+          if (current() && grant?.user.id === userId && grant.role === matchingProfile?.role) {
+            const cached = await readCachedProfile(userId);
+            if (current() && cached?.profile.user_id === userId && cached.profile.role === grant.role) {
+              setOfflineUser(grant.user);
+              setProfile(cached.profile);
+              setUsingCachedProfile(true);
+              setLastProfileSyncAt(cached.cachedAt);
+            }
+          }
+        }
+        if (current()) setIsOfflineFallback(true);
+      }
       devWarn('Could not refresh profile; keeping local data.', error);
       throw error;
     }

@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, StyleSheet, Text, View } from 'react-native';
+import { Calendar } from 'react-native-calendars';
+import { ucapsaBrand } from '../../constants/brand';
+import { useRestrictedSnapshot } from '../../hooks/useRestrictedSnapshot';
+import { readClientAnnouncements, subscribeClientAnnouncements } from '../../services/client-announcements.repository';
+import { readClientCalendar, subscribeClientCalendar } from '../../services/client-calendar.repository';
+import { readClientClassSchedules, subscribeClientClassSchedules } from '../../services/client-class-schedules.repository';
+import { readClientDogs, subscribeClientDogs } from '../../services/client-dogs.repository';
+import { readClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
+import { readClientIntroAgenda, subscribeClientIntroAgenda } from '../../services/client-intro-agenda.repository';
+import { readClientClassRsvp, subscribeClientClassRsvp, type ClassRsvpSnapshot } from '../../services/client-class-rsvp.repository';
+import { formatProgramScheduleName, formatProgramScheduleDetailLabel } from '../../services/programs.domain';
+import { announcementDateKey, expandClassOccurrences } from '../../utils/calendar-occurrences.utils';
+import { expandEventOccurrences, formatDateKey, todayKey, toDateKey } from '../../utils/events.utils';
+import { isOfflineDataStale, OFFLINE_STALE_AFTER_MS } from '../../utils/offline-freshness';
+
+export type RestrictedSection = 'account'|'calendar'|'announcements'|'dogs';
+type SnapshotInfo = {saved_at:string;legacy?:boolean}|null;
+function SourceStatus({snapshot,label}: {snapshot:SnapshotInfo;label:string}) {
+  const [now,setNow]=useState(Date.now);
+  const savedAt=snapshot?.saved_at;
+  useEffect(()=>{
+    const clock=()=>setNow(Date.now());
+    clock();
+    const sub=AppState.addEventListener('change',state=>{if(state==='active')clock();});
+    const remaining=Date.parse(savedAt??'')+OFFLINE_STALE_AFTER_MS-Date.now();
+    const timer=Number.isFinite(remaining)&&remaining>0&&remaining<=OFFLINE_STALE_AFTER_MS?setTimeout(clock,remaining+1):null;
+    return()=>{sub.remove();if(timer!==null)clearTimeout(timer);};
+  },[savedAt]);
+  if(!snapshot)return <Text style={styles.muted}>{label}: información sin descargar.</Text>;
+  return <>
+    {snapshot.legacy?<Text style={styles.muted}>{label}: copia anterior, no se ha verificado que esté completa.</Text>:null}
+    {isOfflineDataStale(savedAt,now)?<Text style={styles.warning}>{label}: sin actualizar durante 72 horas o más.</Text>:null}
+  </>;
+}
+function LocalAnnouncements({userId}:{userId:string}) {
+  const snapshot=useRestrictedSnapshot(userId,readClientAnnouncements,subscribeClientAnnouncements);
+  return <>
+    <Text style={styles.heading}>Avisos UCAPSA</Text>
+    <SourceStatus snapshot={snapshot} label="Avisos" />
+    {snapshot?.data.length===0?<Text style={styles.muted}>No hay avisos en la última copia guardada.</Text>:null}
+    {snapshot?.data.map(row=><View key={row.id} style={styles.card}>
+      <Text style={styles.title}>{row.title}</Text>
+      {row.announcement_date?<Text style={styles.muted}>{formatDateKey(announcementDateKey(row)??row.announcement_date)}</Text>:null}
+      <Text style={styles.body}>{row.content}</Text>
+    </View>)}
+  </>;
+}
+function LocalDogs({userId}:{userId:string}) {
+  const snapshot=useRestrictedSnapshot(userId,readClientDogs,subscribeClientDogs);
+  return <>
+    <Text style={styles.heading}>Mis perros</Text>
+    <SourceStatus snapshot={snapshot} label="Perros" />
+    {snapshot?.data.length===0?<Text style={styles.muted}>Sin perros en la última copia guardada.</Text>:null}
+    {snapshot?.data.map(dog=><View key={dog.id} style={styles.card}>
+      <Text style={styles.title}>{dog.name}</Text>
+      {!dog.is_active?<Text style={styles.muted}>Inactivo</Text>:null}
+    </View>)}
+  </>;
+}
+// Read the exact occurrence snapshot only. The normal RSVP hook is deliberately
+// NOT used here because it also refreshes and exposes a server write.
+function LocalRsvp({userId,enrollmentId,date}:{userId:string;enrollmentId:string;date:string}) {
+  const read=useCallback((id:string)=>readClientClassRsvp(id,enrollmentId,date),[enrollmentId,date]);
+  const subscribe=useCallback((id:string,listener:(snapshot:ClassRsvpSnapshot)=>void)=>subscribeClientClassRsvp(id,enrollmentId,date,listener),[enrollmentId,date]);
+  const snapshot=useRestrictedSnapshot(userId,read,subscribe,JSON.stringify([enrollmentId,date]));
+  return <>
+    <Text style={styles.muted}>Respuesta: {!snapshot?'Sin descargar':snapshot.data?.response==='yes'?'Sí asistiré':snapshot.data?.response==='no'?'No asistiré':'Sin respuesta en la última consulta'}</Text>
+    {snapshot?<SourceStatus snapshot={snapshot} label="Confirmación" />:null}
+  </>;
+}
+function LocalCalendar({userId}:{userId:string}) {
+  const [date,setDate]=useState(todayKey);
+  const agenda=useRestrictedSnapshot(userId,readClientCalendar,subscribeClientCalendar);
+  const classes=useRestrictedSnapshot(userId,readClientClassSchedules,subscribeClientClassSchedules);
+  const announcements=useRestrictedSnapshot(userId,readClientAnnouncements,subscribeClientAnnouncements);
+  const programs=useRestrictedSnapshot(userId,readClientPrograms,subscribeClientPrograms);
+  const intro=useRestrictedSnapshot(userId,readClientIntroAgenda,subscribeClientIntroAgenda);
+  const dogs=useRestrictedSnapshot(userId,readClientDogs,subscribeClientDogs);
+  const events=agenda?expandEventOccurrences(agenda.data.events,agenda.data.cancellations).filter(row=>toDateKey(row.start_date)===date):[];
+  const dayClasses=classes?expandClassOccurrences(classes.data.schedules,classes.data.programs,[date],classes.data.cancellations):[];
+  const dayAnnouncements=announcements?.data.filter(row=>announcementDateKey(row)===date)??[];
+  const complete=[agenda,classes,announcements].every((snapshot:SnapshotInfo)=>snapshot&&!snapshot.legacy);
+  return <>
+    <Text style={styles.heading}>Calendario</Text>
+    <Calendar current={date} onDayPress={day=>setDate(day.dateString)} markedDates={{[date]:{selected:true,selectedColor:ucapsaBrand.colors.red}}} />
+    <Text style={styles.heading}>{formatDateKey(date)}</Text>
+    <SourceStatus snapshot={agenda} label="Eventos" />
+    <SourceStatus snapshot={classes} label="Horarios" />
+    <SourceStatus snapshot={announcements} label="Avisos" />
+    {!complete?<Text style={styles.muted}>Disponibilidad sin verificar: puede faltar información.</Text>:null}
+    {complete&&events.length===0&&dayClasses.length===0&&dayAnnouncements.length===0?<Text style={styles.muted}>Sin actividades en la última copia guardada.</Text>:null}
+    {dayClasses.map(row=><View key={row.id} style={styles.card}>
+      <Text style={styles.title}>{row.program?.code==='puppy'?'Puppy · ':''}{formatProgramScheduleName(row.schedule,row.program)}</Text>
+      <Text style={styles.body}>{String(row.schedule.start_time??'').slice(0,5)} · {formatProgramScheduleDetailLabel(row.schedule)}</Text>
+      {row.cancellation?<Text style={styles.warning}>Cancelada{row.cancellation.reason?' · '+row.cancellation.reason:''}</Text>:null}
+      {programs?.data.filter(item=>item.enrollment.user_id===userId&&item.enrollment.status==='active'&&item.enrollment.schedule_id===row.schedule.id
+        &&(item.enrollment.access_mode==='membership'||(item.enrollment.card_started_on&&item.enrollment.card_expires_on&&date>=item.enrollment.card_started_on&&date<=item.enrollment.card_expires_on)))
+        .map(item=><View key={item.enrollment.id} style={styles.detail}>
+          <Text style={styles.title}>{item.enrollment.dog_name||'Tu perro'} · Inscripción guardada</Text>
+          <LocalRsvp userId={userId} enrollmentId={item.enrollment.id} date={date}/>
+        </View>)}
+      {intro?.data.filter(plan=>plan.user_id===userId&&plan.schedule_id===row.schedule.id&&plan.class_date===date).map(plan=><View key={plan.id} style={styles.detail}>
+        <Text style={styles.muted}>{dogs?.data.find(dog=>dog.id===plan.dog_id)?.name??'Visita inicial'}: {plan.status==='planned'?'Agendada, sin confirmar':plan.status==='yes'?'Sí asistiré':plan.status==='no'?'No asistiré':'Retirada'}</Text>
+      </View>)}
+    </View>)}
+    {events.map(row=><View key={row.id} style={styles.card}><Text style={styles.title}>{row.event.title}</Text><Text style={styles.muted}>{row.event.has_time===false?'Todo el día':new Date(row.start_date).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</Text><Text style={styles.body}>{row.event.description||row.event.location||'Evento UCAPSA'}</Text></View>)}
+    {dayAnnouncements.map(row=><View key={row.id} style={styles.card}><Text style={styles.title}>{row.title}</Text><Text style={styles.body}>{row.content}</Text></View>)}
+    <SourceStatus snapshot={programs} label="Inscripciones" />
+    <SourceStatus snapshot={intro} label="Visitas iniciales" />
+    <Text style={styles.muted}>Para modificar una confirmación o visita, actualiza tu sesión.</Text>
+  </>;
+}
+export function LocalCustomerReadSections({userId,section}:{userId:string;section:Exclude<RestrictedSection,'account'>}) {
+  if(section==='calendar')return <LocalCalendar key={userId} userId={userId}/>;
+  if(section==='announcements')return <LocalAnnouncements key={userId} userId={userId}/>;
+  return <LocalDogs key={userId} userId={userId}/>;
+}
+const styles=StyleSheet.create({
+  heading:{fontSize:20,fontWeight:'800',color:ucapsaBrand.colors.text},
+  title:{fontSize:16,fontWeight:'800',color:ucapsaBrand.colors.text},
+  body:{fontSize:15,lineHeight:21,color:ucapsaBrand.colors.text},
+  muted:{fontSize:14,lineHeight:20,color:ucapsaBrand.colors.muted},
+  warning:{fontSize:14,lineHeight:20,color:ucapsaBrand.colors.warningDark},
+  card:{padding:14,borderWidth:1,borderColor:ucapsaBrand.colors.border,borderRadius:16,gap:8},
+  detail:{gap:5,paddingTop:8,borderTopWidth:1,borderTopColor:ucapsaBrand.colors.border},
+});

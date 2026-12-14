@@ -24,7 +24,7 @@ import { readPublicClasses, refreshPublicClasses } from '../../services/offline/
 import { getVisibleEventOccurrenceCancellations } from '../../services/event-occurrence-cancellations.service';
 import { getVisibleEvents } from '../../services/events.service';
 import { type CalendarClassesOfflineSnapshot } from '../../services/client-read-cache.service';
-import { formatProgramScheduleDetailLabel, formatProgramScheduleName, getAdminProgramRows, getProgramClassCancellations, getProgramScheduleTimeline, getPrograms, isProgramScheduleActiveOnDate } from '../../services/programs.service';
+import { formatProgramScheduleDetailLabel, formatProgramScheduleName, getAdminProgramRows, getProgramClassCancellations, getProgramScheduleTimeline, getPrograms } from '../../services/programs.service';
 import { type BasicDog } from '../../services/dogs.service';
 import { readClientPrograms, syncClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
 import { readClientIntroAgenda, subscribeClientIntroAgenda, syncClientIntroAgenda, saveClientIntroAgenda } from '../../services/client-intro-agenda.repository';
@@ -43,66 +43,16 @@ import {
 import type { Announcement, EventOccurrence, ProgramClassCancellation, ProgramEnrollmentWithDetails, ProgramSchedule, UcapsaEvent, UcapsaProgram } from '../../types/app.types';
 import { expandEventOccurrences, formatDateKey, toDateKey, todayKey } from '../../utils/events.utils';
 import { buildCalendarServiceKinds, selectCalendarAnnouncementColors } from '../../utils/calendar-service-rings.utils';
+import { announcementDateKey, expandClassOccurrences, type ClassOccurrence } from '../../utils/calendar-occurrences.utils';
 import { calendarMonthDateKeys } from '../../utils/calendar-date-window.utils';
 import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
-
-type ClassOccurrence = {
-  id: string;
-  schedule: ProgramSchedule;
-  program: UcapsaProgram | null;
-  dateKey: string;
-  cancellation?: ProgramClassCancellation | null;
-};
-
-function announcementDateKey(announcement: Announcement): string | null {
-  if (announcement.event?.start_date) return toDateKey(announcement.event.start_date);
-  if (announcement.announcement_date) return toDateKey(announcement.announcement_date);
-  return toDateKey(announcement.created_at);
-}
-
-function parseLocalDate(dateKey: string) {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  return new Date(year, month - 1, day, 12, 0, 0, 0);
-}
 
 function toLocalDateKey(date: Date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-}
-
-function getCancellationKey(scheduleId: string, dateKey: string) {
-  return `${scheduleId}:${dateKey}`;
-}
-
-function expandClassOccurrences(
-  schedules: ProgramSchedule[],
-  programs: UcapsaProgram[],
-  dateKeys: readonly string[],
-  cancellations: ProgramClassCancellation[] = [],
-): ClassOccurrence[] {
-  const programById = new Map(programs.map((program) => [program.id, program]));
-  const cancellationByKey = new Map(
-    cancellations.filter((item) => !item.restored_at)
-      .map((item) => [getCancellationKey(item.schedule_id, item.cancellation_date), item]),
-  );
-  const items: ClassOccurrence[] = [];
-  for (const dateKey of dateKeys) {
-    for (const schedule of schedules) {
-      // Canonical business rule from programs.domain, also used by Admin.
-      if (!isProgramScheduleActiveOnDate(schedule, dateKey)) continue;
-      items.push({
-        id: `${schedule.id}-${dateKey}`,
-        schedule,
-        program: programById.get(schedule.program_id) ?? null,
-        dateKey,
-        cancellation: cancellationByKey.get(getCancellationKey(schedule.id, dateKey)) ?? null,
-      });
-    }
-  }
-  return items;
 }
 
 function getColorTone(colorKey: UcapsaProgram['color_key'] | Announcement['color_key'] | UcapsaEvent['color_key'] | null | undefined) {
