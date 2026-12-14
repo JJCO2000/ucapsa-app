@@ -5,7 +5,7 @@ import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import { clearAttendanceRefreshIds, readAttendanceRefreshIds, readAttendanceOutboxStrict } from './attendance-outbox.service';
 import { readPendingPracticeSessionsStrict } from './practice-outbox.service';
 import type { Announcement, Membership, MyPaymentOverview } from '../types/app.types';
-import { getVisibleAnnouncements } from './announcements.service';
+import { syncClientAnnouncements } from './client-announcements.repository';
 import { flushPendingAttendanceOperations } from './attendance-sync.service';
 import { getMyMemberVisits } from './client-activity.service';
 import { refreshClientProgramRows, syncClientProgramRows } from './client-programs.repository';
@@ -48,14 +48,7 @@ export type OfflineWriteFlushResult = Pick<OfflineWarmResult, 'attendanceOutbox'
 };
 
 async function cacheAnnouncements(userId: string): Promise<Announcement[]> {
-  const generation = getClientCacheGeneration(userId);
-  const rows = await getVisibleAnnouncements();
-  assertClientCacheGeneration(userId, generation);
-  await Promise.all([
-    writeClientResource(userId, clientReadKeys.announcements, rows, true, generation),
-    mergeHomeCache(userId, { announcements: createHomeCacheSource(rows) }, true),
-  ]);
-  return rows;
+  return (await syncClientAnnouncements(userId)).data;
 }
 
 async function cacheCalendar(userId: string): Promise<void> {

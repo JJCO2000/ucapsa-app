@@ -146,7 +146,7 @@ for (const token of [
   'dataIncomplete={calendarDataIncomplete}',
   "eventCancellations: agendaPublication.current !== revision || Boolean(eventCache && !('legacy' in eventCache && eventCache.legacy))",
   "classes: classPublication.current !== classRevision || Boolean(classCache && !('legacy' in classCache && classCache.legacy))",
-  'announcements: Boolean(announcementCache)',
+  'Boolean(announcementCache &&',
   'announcements: true',
   '!calendarSources.announcements',
   'events: agendaPublication.current !== revision || Boolean(eventCache)',

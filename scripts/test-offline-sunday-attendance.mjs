@@ -168,7 +168,7 @@ const coordinator = load('src/services/client-offline-sync.service.ts', {
   '../utils/keyed-async.utils':keyed, './attendance-outbox.service':outbox,
   './attendance-sync.service':sync, './practice-outbox.service':{readPendingPracticeSessionsStrict:async()=>failPractice?[{state:'pending'}]:[]},
   './client-programs.repository':programRepository,
-  './announcements.service':{getVisibleAnnouncements:async()=>{announcementsReads++;if(warmReadFails)throw Error('offline');return []}}, './client-activity.service':{getMyMemberVisits:async (id,strict=true,token)=>{
+  './client-announcements.repository':{syncClientAnnouncements:async id=>{announcementsReads++;if(warmReadFails)throw Error('offline');return cache.writeClientResource(id,cache.clientReadKeys.announcementFeed,[],true)}}, './client-activity.service':{getMyMemberVisits:async (id,strict=true,token)=>{
     assert.equal(id,A);assert.equal(strict,true);assert.ok(token===A||token===undefined);
     if(failRead)throw Error('remote read failed');
     repairReads++;
@@ -217,7 +217,7 @@ assert.equal(announcementsReads,1);
 warmReadFails=true;
 const failedWarm=await coordinator.warmClientOfflineData(A);
 assert.equal(failedWarm.announcements,false);assert.equal(failedWarm.programs,true);
-assert.ok(await cache.readClientResource(A,cache.clientReadKeys.announcements),'last local copy survives read failure');
+assert.ok(await cache.readClientResource(A,cache.clientReadKeys.announcementFeed),'last local copy survives read failure');
 account=B;
 const mismatch=await coordinator.warmClientOfflineData(A);
 assert.equal(mismatch.attendanceWork,'awaiting_account');assert.equal(announcementsReads,2);

@@ -34,7 +34,7 @@ must('src/services/client-offline-sync.service.ts', /return syncClientDogRows\(u
 must('src/services/client-dogs.repository.ts', /writeClientResource\(userId, clientReadKeys\.dogs/, 'El repositorio de perros debe guardar localmente.');
 must('src/services/client-offline-sync.service.ts', /refreshClientProgramRows\(userId\)/, 'La preparación offline ya no incluye clases/programas.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.paymentSummary/, 'La preparación offline ya no incluye el resumen de pagos.');
-must('src/services/client-offline-sync.service.ts', /clientReadKeys\.announcements/, 'La preparación offline ya no incluye anuncios.');
+must('src/services/client-offline-sync.service.ts', /syncClientAnnouncements\(userId\)/, 'La preparación offline ya no incluye anuncios.');
 
 must('src/components/ui/UcapsaDetailModal.tsx', /justifyContent:\s*'center'/, 'El modal de detalle dejó de estar centrado.');
 must('src/components/ui/UcapsaDetailModal.tsx', /maxWidth:\s*560/, 'El modal de detalle perdió su límite adaptable para tablet.');

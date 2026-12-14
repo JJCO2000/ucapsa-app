@@ -62,9 +62,11 @@ for (const sqlPath of [
 
 // Arranque online: prepara lecturas críticas y reintenta escrituras pendientes sin bloquearse entre sí.
 must('src/services/client-offline-sync.service.ts', /Promise\.allSettled/, 'El warm offline dejó de aislar fallos por recurso.');
-for (const key of ['announcements', 'membership', 'paymentSummary']) {
+for (const key of ['membership', 'paymentSummary']) {
   must('src/services/client-offline-sync.service.ts', new RegExp(`clientReadKeys\\.${key}`), `El warm offline dejó de preparar ${key}.`);
 }
+must('src/services/client-offline-sync.service.ts', /syncClientAnnouncements\(userId\)/, 'Warm debe usar el repositorio único de avisos.');
+must('src/services/client-announcements.repository.ts', /writeClientResource\(userId,clientReadKeys\.announcementFeed,rows,true,generation\)/, 'El repositorio debe persistir antes de publicar.');
 must('src/services/client-offline-sync.service.ts', /cacheDogs\(userId\)/, 'El warm offline debe preparar perros.');
 must('src/services/client-offline-sync.service.ts', /return syncClientDogRows\(userId\)/, 'El warm offline debe usar el repositorio de perros.');
 must('src/services/client-dogs.repository.ts', /writeClientResource\(userId, clientReadKeys\.dogs/, 'El repositorio de perros debe persistir el snapshot.');
@@ -216,7 +218,7 @@ must('src/app/(tabs)/calendar.tsx', /readClientCalendar\(cacheScope\)/, 'Calenda
 must('src/app/(tabs)/calendar.tsx', /subscribeClientCalendar\(cacheScope,[\s\S]*setEventAgenda\(snapshot.data\)/, 'Calendario debe observar los cambios persistidos.');
 must('src/app/(tabs)/calendar.tsx', /readClientClassSchedules\(cacheScope\)/, 'Calendario dejó de hidratar clases guardadas.');
 must('src/app/(tabs)/calendar.tsx', /getCachedMyPracticeActivity/, 'Calendario dejó de hidratar prácticas guardadas.');
-must('src/app/(tabs)/calendar.tsx', /const staleSource =[\s\S]*if \(staleSource\)[\s\S]*setUsingSavedData\(true\)/, 'Calendario dejó de activar el aviso sólo después de fallos remotos reales.');
+must('src/app/(tabs)/calendar.tsx', /isOfflineDataStale\(announcementsSavedAt\)/, 'Calendario dejó de activar el aviso sólo después de fallos remotos reales.');
 
 must('src/app/achievements.tsx', /setUsingCachedData\(false\)[\s\S]*getCachedAchievementsForUser\(user\.id\)/, 'Logros globales volvió a marcar caché hidratada como offline antes del refresh.');
 must('src/app/achievements.tsx', /catch[\s\S]*setUsingCachedData\(Boolean\(cached\)\)/, 'Logros globales dejó de activar fallback sólo tras fallo remoto.');
@@ -228,7 +230,7 @@ must('src/app/client/dog-achievements.tsx', /const items = loadedForKey === scop
 must('src/app/(tabs)/classes.tsx', /Mostrando clases guardadas/, 'Clases perdió su aviso offline.');
 must('src/app/(tabs)/dog.tsx', /OfflineDataNotice/, 'Mi perro perdió su aviso offline.');
 must('src/app/(tabs)/payments.tsx', /Mostrando saldo guardado/, 'Pagos perdió su aviso de saldo guardado.');
-must('src/app/(tabs)/announcements.tsx', /if \(localAnnouncements\)[\s\S]*setUsingSavedData\(true\)/, 'Anuncios dejó de activar fallback sólo después de fallar la red.');
+must('src/app/(tabs)/announcements.tsx', /isOfflineDataStale\(savedAt\)/, 'Anuncios dejó de activar fallback sólo después de fallar la red.');
 must('src/app/client/attendance-history.tsx', /readClientPrograms\(userId\)[\s\S]*refreshClientPrograms\(userId\)/, 'Asistencias debe leer local antes de sincronizar.');
 must('src/app/client/attendance-history.tsx', /subscribeClientPrograms\(userId,[\s\S]*setRows\(snapshot.data\)/, 'Asistencias debe observar sólo snapshots persistidos.');
 must('src/app/client/attendance-history.tsx', /isOfflineDataStale\(savedAt\)/, 'Asistencias debe advertir sólo por antigüedad.');

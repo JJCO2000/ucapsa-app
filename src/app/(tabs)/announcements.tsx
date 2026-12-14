@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -12,8 +12,8 @@ import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { getVisibleAnnouncements } from '../../services/announcements.service';
-import { clientReadKeys, readClientResource, writeClientResource } from '../../services/client-read-cache.service';
-import { readHomeCache } from '../../services/home-cache.service';
+import { readClientAnnouncements, subscribeClientAnnouncements, syncClientAnnouncements } from '../../services/client-announcements.repository';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
 import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
 import type { Announcement } from '../../types/app.types';
@@ -21,25 +21,30 @@ import type { Announcement } from '../../types/app.types';
 const mark = require('../../../assets/images/brand/ucapsa-mark.png');
 
 export default function AnnouncementsScreen() {
-  const { user, role, isAdmin } = useSession();
+  const { user, role } = useSession();
+  return <AnnouncementsContent key={`${user?.id ?? 'public'}:${role ?? 'guest'}`} />;
+}
+function AnnouncementsContent() {
+  const { user, role, isAdmin, isStaff } = useSession();
   const cacheScope = user?.id ?? 'public';
   const activeScopeRef = useRef(cacheScope);
   activeScopeRef.current = cacheScope;
   const loadRunRef = useRef(0);
+  const publication = useRef(0);
+  const clientFeed = cacheScope !== 'public' && !isStaff;
   const [storedAnnouncements, setAnnouncements] = useState<Announcement[]>([]);
   const [loadedForScope, setLoadedForScope] = useState<string | null>(null);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<{ scope: string; item: Announcement } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [readyForScope, setReadyForScope] = useState<string | null>(null);
-  const [storedUsingSavedData, setUsingSavedData] = useState(false);
+  const [legacy, setLegacy] = useState(false);
   const [storedSavedAt, setSavedAt] = useState<string | null>(null);
   const [storedOfflineEmpty, setOfflineEmpty] = useState(false);
   // Keep the current account's view isolated even before effects run.
   const announcements = loadedForScope === cacheScope ? storedAnnouncements : [];
   const activeSelectedAnnouncement = selectedAnnouncement?.scope === cacheScope
-    ? selectedAnnouncement.item : null;
+    ? announcements.find(item => item.id === selectedAnnouncement.item.id) ?? null : null;
   const localReady = readyForScope === cacheScope;
-  const usingSavedData = loadedForScope === cacheScope && storedUsingSavedData;
   const savedAt = loadedForScope === cacheScope ? storedSavedAt : null;
   const offlineEmpty = localReady && storedOfflineEmpty;
   const { memberTheme } = useMemberAppearance();
@@ -58,57 +63,58 @@ export default function AnnouncementsScreen() {
     const runId = ++loadRunRef.current;
     const isCurrentRun = () => loadRunRef.current === runId
       && activeScopeRef.current === cacheScope;
-    setAnnouncements([]);
-    setLoadedForScope(null);
-    setReadyForScope(null);
-    setSelectedAnnouncement(null);
-    setSavedAt(null);
-    setUsingSavedData(false);
-    setOfflineEmpty(false);
-
-    const [cachedResult, homeCacheResult] = await Promise.allSettled([
-      cacheScope === 'public' ? readPublicAnnouncements() : readClientResource<Announcement[]>(cacheScope, clientReadKeys.announcements),
-      cacheScope === 'public' ? Promise.resolve(null) : readHomeCache(cacheScope),
+    const revision = publication.current;
+    const [cachedResult] = await Promise.allSettled([
+      cacheScope === 'public' ? readPublicAnnouncements() : clientFeed ? readClientAnnouncements(cacheScope) : Promise.resolve(null),
     ]);
     if (!isCurrentRun()) return;
     const cached = cachedResult.status === 'fulfilled' ? cachedResult.value : null;
-    const homeCache = homeCacheResult.status === 'fulfilled' ? homeCacheResult.value : null;
-    const localAnnouncements = cached?.data ?? homeCache?.announcements?.data ?? null;
-    const localSavedAt = cached?.saved_at ?? homeCache?.announcements?.saved_at ?? null;
-
-    if (localAnnouncements) {
-      setAnnouncements(localAnnouncements);
-      setLoadedForScope(cacheScope);
-      setSavedAt(localSavedAt);
+    if (publication.current === revision) {
+      if (cached) {
+        setAnnouncements(cached.data);
+        setLoadedForScope(cacheScope);
+        setSavedAt(cached.saved_at);
+        setLegacy('legacy' in cached && cached.legacy === true);
+        setOfflineEmpty(false);
+      } else {
+        setOfflineEmpty(true);
+      }
     }
     setReadyForScope(cacheScope);
 
     try {
-      const publicSnapshot = cacheScope === 'public'
-        ? await withOperationTimeout(refreshPublicAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'public-announcements')
-        : null;
-      const rows = cacheScope === 'public'
-        ? publicSnapshot!.data // refresh rejects if the public snapshot cannot be persisted.
-        : await withOperationTimeout(getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'announcements');
-      if (!isCurrentRun()) return;
-      setAnnouncements(rows);
-      setLoadedForScope(cacheScope);
-      setUsingSavedData(false);
-      setOfflineEmpty(false);
-      const stored = cacheScope === 'public' ? publicSnapshot! : await writeClientResource(cacheScope, clientReadKeys.announcements, rows);
-      if (!isCurrentRun()) return;
-      setSavedAt(stored.saved_at);
-    } catch {
-      if (!isCurrentRun()) return;
-      if (localAnnouncements) {
-        setUsingSavedData(true);
+      if (clientFeed) {
+        await syncClientAnnouncements(cacheScope);
+        // The subscription owns updates, including an authoritative empty feed.
       } else {
-        setAnnouncements([]);
+        const snapshot = cacheScope === 'public' ? await refreshPublicAnnouncements() : null;
+        const rows = snapshot ? snapshot.data : await withOperationTimeout(getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'staff-announcements');
+        if (!isCurrentRun()) return;
+        setAnnouncements(rows);
         setLoadedForScope(cacheScope);
-        setOfflineEmpty(true);
+        setOfflineEmpty(false);
+        setLegacy(false);
+        setSavedAt(snapshot?.saved_at ?? null);
       }
+    } catch {
+      if (!isCurrentRun() || publication.current !== revision) return;
+      if (!cached) setOfflineEmpty(true);
     }
-  }, [cacheScope]);
+  }, [cacheScope, clientFeed]);
+
+  useEffect(() => {
+    if (!clientFeed) return;
+    return subscribeClientAnnouncements(cacheScope, snapshot => {
+      if (activeScopeRef.current !== cacheScope) return;
+      publication.current += 1;
+      setAnnouncements(snapshot.data);
+      setLoadedForScope(cacheScope);
+      setReadyForScope(cacheScope);
+      setSavedAt(snapshot.saved_at);
+      setLegacy(false);
+      setOfflineEmpty(false);
+    });
+  }, [cacheScope, clientFeed]);
 
   useFocusEffect(
     useCallback(() => {
@@ -197,19 +203,20 @@ export default function AnnouncementsScreen() {
           </View>
         </View>
 
-        {usingSavedData ? (
-          <OfflineDataNotice savedAt={savedAt} onRetry={() => void onRefresh()} premium={isPremium} label="Mostrando anuncios guardados" />
+        {isOfflineDataStale(savedAt) ? (
+          <OfflineDataNotice savedAt={savedAt} onRetry={() => void onRefresh()} premium={isPremium} label="Actualiza tus avisos: llevan más de 72 horas sin sincronizar" />
         ) : null}
 
+        {legacy && localReady ? <Text style={[styles.muted, { color: format.muted }]}>Copia anterior: pueden faltar avisos hasta la próxima sincronización.</Text> : null}
         {localReady && announcements.length === 0 ? (
           <View style={[styles.emptyBox, { backgroundColor: format.cardBackground, borderColor: format.cardBorder }]}>
             <MaterialIcons name={offlineEmpty ? 'cloud-off' : 'campaign'} size={24} color={format.accentDark} />
             <View style={styles.emptyCopy}>
               <Text style={[styles.emptyTitle, { color: format.cardText }]}>
-                {offlineEmpty ? 'Sin anuncios guardados' : 'Sin anuncios publicados'}
+                {offlineEmpty || legacy ? 'Sin anuncios guardados' : 'Sin anuncios publicados'}
               </Text>
               <Text style={[styles.muted, { color: format.muted }]}>
-                {offlineEmpty
+                {offlineEmpty || legacy
                   ? 'Esta pantalla funciona sin conexión después de la primera sincronización. Vuelve a intentar cuando tengas internet.'
                   : 'Cuando UCAPSA publique avisos, aparecerán aquí.'}
               </Text>
