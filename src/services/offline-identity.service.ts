@@ -15,7 +15,7 @@ let epoch = 0;
 let pending: Promise<unknown> = Promise.resolve();
 function serial<T>(operation: () => Promise<T>): Promise<T> {
   const next = pending.then(operation, operation);
-  pending = next.catch(() => undefined);
+  pending = next.catch(error => { devWarn('Local identity mutation failed.', error); });
   return next;
 }
 

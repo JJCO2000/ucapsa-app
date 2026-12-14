@@ -107,7 +107,12 @@ async function hydrateEnrollments(
     .map((enrollment) => {
       const program = programs[enrollment.program_id];
       const schedule = schedules[enrollment.schedule_id];
-      if (!program || !schedule) return null;
+      if (!program || !schedule) {
+        // A pinned client repository refresh must not replace a valid local
+        // snapshot with a partial join if a dependent row is unavailable.
+        if (accessToken) throw new Error('Incomplete client program snapshot.');
+        return null;
+      }
       return {
         enrollment,
         program,

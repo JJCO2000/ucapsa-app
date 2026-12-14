@@ -17,17 +17,19 @@ assert.equal(isOfflineDataStale(null,now),false);
 assert.equal(isOfflineDataStale('invalid',now),false);
 assert.equal(isOfflineDataStale(stamp(-1000),now),false);
 
-let cache,idx;
+let cache,idx,programSnapshot=null,visitSnapshot=null,historyOpen=false;
 const jsx=(type,props)=>({type,props});
 const exports={};
 vm.runInNewContext(transpile('src/components/layout/LocalCustomerReadShell.tsx',true),{
   exports,Date,Number,Array,Boolean,Promise,setTimeout:()=>0,clearTimeout:()=>{},
   require(name){
     if(name==='react/jsx-runtime')return {jsx,jsxs:jsx};
-    if(name==='react')return {useEffect:()=>{},useState:()=>[[cache,false,false,now][idx++],()=>{}]};
+    if(name==='react')return {useEffect:()=>{},useState:()=>[[cache,false,false,now,null,false,programSnapshot,visitSnapshot,historyOpen][idx++],()=>{}]};
     if(name==='react-native')return {AppState:{addEventListener:()=>({remove(){}})},Pressable:'Pressable',Text:'Text',View:'View',StyleSheet:{create:x=>x}};
     if(name==='../../constants/brand')return {ucapsaBrand:{colors:{}}};
     if(name==='../../services/attendance-outbox.service')return {readAttendanceOutboxStrict:async()=>[]};
+    if(name==='../../services/client-programs.repository')return {};
+    if(name==='../../services/client-activity.service')return {};
     if(name==='../../services/home-cache.service')return {readHomeCache:async()=>cache};
     if(name==='../ui/Screen')return {Screen:'Screen'};
     if(name==='../../utils/offline-freshness')return util;
@@ -47,4 +49,12 @@ for(const age of [0,OFFLINE_STALE_AFTER_MS-1,OFFLINE_STALE_AFTER_MS,7*86400000,3
 }
 assert.ok(!render(null).includes('72 horas'));
 assert.ok(!render(7*86400000,'B').includes('Puppy'),'another account snapshot never appears');
+historyOpen=true;
+programSnapshot={scope:'A',saved_at:stamp(7*86400000),data:[{enrollment:{id:'card',dog_name:'Bongo'},program:{code:'comandos',name:'Comandos',required_attendances:8},attendances:[{id:'official',attendance_date:'2026-12-06'}]}]};
+visitSnapshot={scope:'A',saved_at:stamp(7*86400000),data:[{id:'visit',visit_date:'2026-12-05'}]};
+const full=render(0);
+assert.ok(full.includes('2026-12-06') && full.includes('Bongo') && full.includes('2026-12-05'));
+assert.ok(full.includes('72 horas'),'canonical timestamp, not older projection, controls freshness');
+programSnapshot={...programSnapshot,scope:'B'};visitSnapshot={...visitSnapshot,scope:'B'};
+const isolated=render(null,'B');assert.ok(!isolated.includes('Bongo')&&!isolated.includes('2026-12-05'));
 console.log('PASS: 72h advisory only, weekly and year-old data remain visible, missing data distinct, scope isolation');

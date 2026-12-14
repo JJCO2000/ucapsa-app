@@ -56,7 +56,7 @@ function harness(userId='A'){
     clientReadKeys:{membership:'membership',programs:'programs'},
     readClientResource:(id,key)=>defer(cache,key),
     getMyMembership:()=>defer(rpc,'membership'),
-    getMyProgramEnrollments:()=>defer(rpc,'programs'),
+    refreshClientProgramRows:()=>defer(rpc,'programs'),
     getMyMembershipEligibility:()=>defer(rpc,'eligibility'),
     withOperationTimeout:p=>p,DEFAULT_READ_TIMEOUT_MS:1000,
     createMembershipOfflineSummary:row=>({status:row?.status??'none',start_date:null,end_date:null}),
@@ -98,8 +98,7 @@ async function run(){
     assert.equal(h.writes.length,1);
     h.writes[0].resolve({saved_at:'recent'});
     await flush();
-    assert.equal(h.writes.length,2);
-    h.writes[1].resolve({saved_at:'recent-programs'});
+    assert.equal(h.writes.length,1);
     await second;
     resolveCache(h,0,{data:{status:'active'},saved_at:'old'},null);
     await first;
@@ -118,7 +117,6 @@ async function run(){
     h.rpc[1].resolve([]);
     h.rpc[2].reject(new Error('offline'));
     await flush();
-    h.writes[0].resolve({saved_at:'offline-programs'});
     await load;
     assert.equal(h.state.membership,null,'No verified membership QR should survive a failed read');
     assert.equal(h.state.cachedMembership.status,'active');
@@ -135,7 +133,6 @@ async function run(){
     assert.equal(h.writes.length,1);
     h.writes[0].resolve({saved_at:'today'});
     await flush();
-    h.writes[1].resolve({saved_at:'today-programs'});
     await load;
     assert.equal(h.state.error,null);
     assert.equal(h.warns.length,1);

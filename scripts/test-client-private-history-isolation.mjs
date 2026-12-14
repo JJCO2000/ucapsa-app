@@ -48,7 +48,8 @@ function harness(kind) {
     setUsingSavedData:v=>state.usingSaved=v,
     setSavedAt:v=>state.savedAt=v,
     readClientResource:()=>{const d=deferred();cache.push(d);return d.promise;},
-    getMyProgramEnrollments:()=>{const d=deferred();remote.push(d);return d.promise;},
+    readClientPrograms:()=>{const d=deferred();cache.push(d);return d.promise;},
+    refreshClientPrograms:()=>{const d=deferred();remote.push(d);return d.promise.then(data=>({data,saved_at:'now'}));},
     getMyPaymentOverview:()=>{const d=deferred();remote.push(d);return d.promise;},
     writeClientResource:async (userId,key,rows)=>{writes.push({userId,key,rows});return {saved_at:'now'};},
     sanitizeProgramRowsForCache:rows=>rows,
@@ -100,7 +101,7 @@ async function testAttendance() {
     const p=h.load();h.cache[0].resolve({data:[{enrollment:{id:'offline-A'}}],saved_at:'old'});
     await microtasks();
     h.remote[0].reject(new Error('offline'));await p;
-    assert.equal(h.state.usingSaved,true,'Offline cache can still be used for the SAME account');
+    assert.equal(h.state.savedAt,'old','Offline cache can still be used for the SAME account');
     assert.equal(h.state.rows[0].enrollment.id,'offline-A');
   }
   const s=harness('attendance').source;
@@ -109,11 +110,11 @@ async function testAttendance() {
     'activeUserIdRef.current === userId',
     'if (!isCurrentRun()) return;',
     'setLoadedForUserId(userId)',
-    'setLoadedForUserId(null)',
-    'return () => { loadRunRef.current += 1; }',
-    '!loading && !error && (aggregate || item)',
+    'subscribeClientPrograms(userId,',
+    'loadedForUserId === user.id && (aggregate || item)',
   ]) assert.ok(s.includes(token),'Attendance session isolation missing: '+token);
 }
+
 async function testPayments(){
   {
     const h=harness('payment');

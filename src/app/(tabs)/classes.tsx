@@ -13,7 +13,6 @@ import { ucapsaBrand } from '../../constants/brand';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import {
-  getMyProgramEnrollments,
   getProgramCodeLabel,
   getProgramEnrollmentDogName,
   getProgramLevelDisplayLabel,
@@ -23,7 +22,8 @@ import {
   getCanonicalNextProgramSessions,
   type ProgramNextSession,
 } from '../../services/program-next-session.service';
-import { clientReadKeys, readClientResource, sanitizeProgramRowsForCache, writeClientResource } from '../../services/client-read-cache.service';
+import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
+import { refreshClientPrograms } from '../../services/client-programs.repository';
 import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
 import type { ProgramEnrollmentWithDetails } from '../../types/app.types';
 
@@ -98,11 +98,11 @@ export default function ClassesTab() {
     setLocalReady(true);
 
     try {
-      const fresh = await withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'programs');
+      const stored = await refreshClientPrograms(user.id);
+      const fresh = stored.data;
       if (!isCurrentRun()) return;
       nextRows = fresh;
       setRows(fresh);
-      const stored = await writeClientResource(user.id, clientReadKeys.programs, sanitizeProgramRowsForCache(fresh));
       if (!isCurrentRun()) return;
       setSavedAt(stored.saved_at);
       setUsingSavedData(false);

@@ -1,3 +1,4 @@
+import { refreshClientProgramRows } from '../../services/client-programs.repository';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -12,10 +13,10 @@ import { ucapsaBrand } from '../../constants/brand';
 import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
-import { clientReadKeys, readClientResource, sanitizeProgramRowsForCache, writeClientResource } from '../../services/client-read-cache.service';
+import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
 import { getCachedMyPracticeActivity, getMyPracticeActivity, saveMyPracticeSession, type PracticeActivitySnapshot } from '../../services/practice.service';
 import { DEFAULT_PRACTICE_TARGET_DAYS, getPracticeGoalProgress, getPracticeTargetDays, togglePracticeTargetDay, type PracticeTargetDay } from '../../services/practice-goal-preference.service';
-import { getMyProgramEnrollments, getProgramEnrollmentDogName } from '../../services/programs.service';
+import { getProgramEnrollmentDogName } from '../../services/programs.service';
 import type { PracticeDifficulty, ProgramEnrollmentWithDetails } from '../../types/app.types';
 import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
 import { showPlatformDialog } from '../../utils/staff-dialog';
@@ -129,7 +130,7 @@ export default function PracticeActivityScreen() {
 
     const [practiceResult, programsResult] = await Promise.allSettled([
       withOperationTimeout(getMyPracticeActivity(userId), DEFAULT_READ_TIMEOUT_MS, 'practice-activity'),
-      withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'practice-programs'),
+      refreshClientProgramRows(userId),
     ]);
     if (!isCurrentRun()) return;
 
@@ -153,11 +154,6 @@ export default function PracticeActivityScreen() {
     if (programsResult.status === 'fulfilled') {
       const remotePrograms = programsResult.value;
       setActiveProgram(remotePrograms.find((item) => item.enrollment.status === 'active') ?? null);
-      try {
-        await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(remotePrograms));
-      } catch (cause) {
-        devWarn('practice-activity: could not cache verified program enrollments.', cause);
-      }
       if (!isCurrentRun()) return;
     } else if (cachedPrograms) {
       setActiveProgram(cachedPrograms.data.find((item) => item.enrollment.status === 'active') ?? null);

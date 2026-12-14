@@ -1,3 +1,4 @@
+import { refreshClientProgramRows } from '../../services/client-programs.repository';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -25,10 +26,10 @@ import { devWarn } from '../../lib/client-diagnostics';
 import { getCachedAchievementsForDog, getMyDogAchievements, type AchievementWithState } from '../../services/achievements.service';
 import { getPrivateDogPhotoUrls } from '../../services/dog-photos.service';
 import { createMyDog, getMyDogs, type BasicDog } from '../../services/dogs.service';
-import { clientReadKeys, readClientResource, sanitizeProgramRowsForCache, writeClientResource } from '../../services/client-read-cache.service';
+import { clientReadKeys, readClientResource, writeClientResource } from '../../services/client-read-cache.service';
 import { buildPracticeEngagementStats } from '../../services/practice.domain';
 import { getCachedMyPracticeActivity, getMyPracticeActivity, type PracticeActivitySnapshot } from '../../services/practice.service';
-import { getMyProgramEnrollments, getProgramCodeLabel, getProgramLevelDisplayLabel } from '../../services/programs.service';
+import { getProgramCodeLabel, getProgramLevelDisplayLabel } from '../../services/programs.service';
 import type { ProgramEnrollmentWithDetails } from '../../types/app.types';
 import { DEFAULT_READ_TIMEOUT_MS, friendlyWriteError, withOperationTimeout } from '../../utils/async.utils';
 
@@ -170,7 +171,7 @@ export default function DogTab() {
 
     const [dogResult, programResult, practiceResult] = await Promise.allSettled([
       withOperationTimeout(getMyDogs(), DEFAULT_READ_TIMEOUT_MS, 'dogs'),
-      withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'dog-programs'),
+      refreshClientProgramRows(user.id),
       withOperationTimeout(getMyPracticeActivity(user.id), DEFAULT_READ_TIMEOUT_MS, 'dog-practice'),
     ]);
     if (!isCurrentRun()) return;
@@ -183,7 +184,6 @@ export default function DogTab() {
     }
     if (programResult.status === 'fulfilled') {
       nextPrograms = programResult.value;
-      await writeClientResource(user.id, clientReadKeys.programs, sanitizeProgramRowsForCache(nextPrograms));
       if (!isCurrentRun()) return;
     }
     if (practiceResult.status === 'fulfilled') {

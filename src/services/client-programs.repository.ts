@@ -1,0 +1,67 @@
+import { supabase } from '../lib/supabase';
+import type { ProgramEnrollmentWithDetails } from '../types/app.types';
+import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../utils/async.utils';
+import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import {
+  clientReadKeys, readClientResource, sanitizeProgramRowsForCache,
+  subscribeClientResourceSnapshot, writeClientResource, type CachedResource,
+} from './client-read-cache.service';
+import { mergeHomeCache, type HomeProgramSummary } from './home-cache.service';
+import { getProgramEnrollmentsForUser } from './programs.service';
+
+type ProgramSnapshot = CachedResource<ProgramEnrollmentWithDetails[]>;
+const serializeRefresh = createKeyedMutationSerializer();
+
+function owned(snapshot: ProgramSnapshot | null, userId: string): ProgramSnapshot | null {
+  if (!snapshot || snapshot.scope !== userId || !Array.isArray(snapshot.data)) return null;
+  if (!snapshot.data.every(row => row?.enrollment?.user_id === userId && row.program && Array.isArray(row.attendances))) return null;
+  return snapshot;
+}
+
+export async function readClientPrograms(userId: string): Promise<ProgramSnapshot | null> {
+  return owned(await readClientResource<ProgramEnrollmentWithDetails[]>(userId, clientReadKeys.programs), userId);
+}
+
+export function subscribeClientPrograms(userId: string, listener: (snapshot: ProgramSnapshot) => void) {
+  return subscribeClientResourceSnapshot<ProgramEnrollmentWithDetails[]>(userId, clientReadKeys.programs, snapshot => {
+    const accepted = owned(snapshot, userId);
+    if (accepted) listener(accepted);
+  });
+}
+
+function toHomeProgramSummary(rows: ProgramEnrollmentWithDetails[]): HomeProgramSummary[] {
+  return rows.map(item => ({
+    enrollment_id: item.enrollment.id,
+    enrollment_status: item.enrollment.status,
+    program_code: item.program.code,
+    program_name: item.program.name,
+    required_attendances: item.program.required_attendances,
+    attendances_count: item.attendances.length,
+    dog_id: item.enrollment.dog_id,
+    dog_name: item.enrollment.dog_name,
+    schedule: item.schedule,
+  }));
+}
+
+// Local-first repository: fetches never publish directly. Serialize the entire
+// transport + commit so a read begun before an attendance acknowledgement
+// cannot finish after and overwrite its repair. A repair must not join a
+// refresh that was already underway.
+export function refreshClientPrograms(userId: string): Promise<ProgramSnapshot> {
+  return serializeRefresh(userId, async () => {
+    const auth = await supabase.auth.getSession();
+    if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
+    const rows = await withOperationTimeout(getProgramEnrollmentsForUser(userId, auth.data.session.access_token), DEFAULT_READ_TIMEOUT_MS, 'client-programs-repository');
+    const current = await supabase.auth.getSession();
+    if (current.error || current.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
+    if (!rows.every(row => row.enrollment.user_id === userId)) throw new Error('Unexpected program owner.');
+    const sanitized = sanitizeProgramRowsForCache(rows);
+    const snapshot = await writeClientResource(userId, clientReadKeys.programs, sanitized, true);
+    await mergeHomeCache(userId, { programs: { saved_at: snapshot.saved_at, data: toHomeProgramSummary(snapshot.data) } }, true);
+    return snapshot;
+  });
+}
+
+export async function refreshClientProgramRows(userId: string): Promise<ProgramEnrollmentWithDetails[]> {
+  return (await refreshClientPrograms(userId)).data;
+}

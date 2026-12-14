@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ucapsaBrand } from '../../constants/brand';
 import { readHomeCache, type HomeReadCache } from '../../services/home-cache.service';
-import { readAttendanceOutboxStrict, type PendingAttendanceOperation } from '../../services/attendance-outbox.service';
+import { readAttendanceOutboxStrict, subscribeAttendanceOutbox, type PendingAttendanceOperation } from '../../services/attendance-outbox.service';
 import { Screen } from '../ui/Screen';
+import { readClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
+import { getCachedMyMemberVisits, subscribeMyMemberVisits } from '../../services/client-activity.service';
 import { isOfflineDataStale, OFFLINE_STALE_AFTER_MS } from '../../utils/offline-freshness';
 
 // Restricted account shell; only the dedicated deferred attendance capture may open.
@@ -16,14 +18,32 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendanc
   const [now, setNow] = useState(Date.now);
   const [outbox, setOutbox] = useState<PendingAttendanceOperation[] | null>(null);
   const [outboxError, setOutboxError] = useState(false);
+  const [programSnapshot, setProgramSnapshot] = useState<Awaited<ReturnType<typeof readClientPrograms>>>(null);
+  const [visitSnapshot, setVisitSnapshot] = useState<Awaited<ReturnType<typeof getCachedMyMemberVisits>>>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   useEffect(() => {
     let active = true;
     void readHomeCache(userId).then(record => { if (active) setCache(record?.scope === userId ? record : null); });
-    void readAttendanceOutboxStrict(userId).then(items => { if (active) setOutbox(items); }).catch(() => { if (active) setOutboxError(true); });
-    return () => { active = false; };
+    let programsPublished = false, visitsPublished = false, outboxPublished = false;
+    const stopPrograms = subscribeClientPrograms(userId, snapshot => { if (active) { programsPublished = true; setProgramSnapshot(snapshot); } });
+    const stopVisits = subscribeMyMemberVisits(userId, snapshot => { if (active) { visitsPublished = true; setVisitSnapshot(snapshot); } });
+    const stopOutbox = subscribeAttendanceOutbox(userId, items => { if (active) { outboxPublished = true; setOutbox(items); setOutboxError(false); } });
+    void readClientPrograms(userId).then(snapshot => { if (active && !programsPublished) setProgramSnapshot(snapshot); });
+    void getCachedMyMemberVisits(userId).then(snapshot => { if (active && !visitsPublished) setVisitSnapshot(snapshot); });
+    void readAttendanceOutboxStrict(userId).then(items => { if (active && !outboxPublished) setOutbox(items); }).catch(() => { if (active && !outboxPublished) setOutboxError(true); });
+    return () => { active = false; stopPrograms(); stopVisits(); stopOutbox(); };
   }, [userId]);
-  const programs = cache?.scope === userId && Array.isArray(cache.programs?.data) ? cache.programs.data.filter(program => program && (program.program_code === 'puppy' || program.program_code === 'comandos')) : null;
-  const savedAt = programs !== null ? cache?.programs?.saved_at : undefined;
+  const localPrograms = programSnapshot?.scope === userId ? programSnapshot : null;
+  const localVisits = visitSnapshot?.scope === userId ? visitSnapshot : null;
+  const programs = localPrograms ? localPrograms.data.map(row => ({
+    enrollment_id: row.enrollment.id, program_code: row.program.code,
+    attendances_count: row.attendances.length, required_attendances: row.program.required_attendances,
+  })) : cache?.scope === userId && Array.isArray(cache.programs?.data)
+    ? cache.programs.data.filter(program => program && (program.program_code === 'puppy' || program.program_code === 'comandos')) : null;
+  const savedAt = localPrograms?.saved_at ?? (programs !== null ? cache?.programs?.saved_at : undefined);
+  const attendanceRows = localPrograms?.data.flatMap(row => row.attendances.map(attendance => ({
+    id: attendance.id, date: attendance.attendance_date, program: row.program.name, dog: row.enrollment.dog_name,
+  }))).sort((a,b) => b.date.localeCompare(a.date));
   const stale = isOfflineDataStale(savedAt, now);
   useEffect(() => {
     // Refresh the advisory on foreground, and at the threshold even if the
@@ -33,11 +53,11 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendanc
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') refreshClock();
     });
-    const remaining = Date.parse(savedAt ?? '') + OFFLINE_STALE_AFTER_MS - Date.now();
-    const timer = Number.isFinite(remaining) && remaining > 0 && remaining <= OFFLINE_STALE_AFTER_MS
-      ? setTimeout(refreshClock, remaining + 1) : undefined;
-    return () => { subscription.remove(); if (timer !== undefined) clearTimeout(timer); };
-  }, [savedAt]);
+    const timers = [savedAt, localVisits?.saved_at].map(value => Date.parse(value ?? '') + OFFLINE_STALE_AFTER_MS - Date.now())
+      .filter(remaining => Number.isFinite(remaining) && remaining > 0 && remaining <= OFFLINE_STALE_AFTER_MS)
+      .map(remaining => setTimeout(refreshClock, remaining + 1));
+    return () => { subscription.remove(); timers.forEach(clearTimeout); };
+  }, [savedAt, localVisits?.saved_at]);
   return <Screen contentContainerStyle={styles.content}>
     <Text style={styles.title}>Mi cuenta UCAPSA</Text>
     <Text style={styles.notice}>Información guardada en este dispositivo.</Text>
@@ -55,6 +75,20 @@ export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendanc
         <Text style={styles.heading}>{program.program_code === 'puppy' ? 'Puppy' : 'Comandos'}</Text>
         <Text style={styles.notice}>{Number.isFinite(program.attendances_count) ? program.attendances_count : '—'} asistencias registradas{Number.isFinite(program.required_attendances) ? ` de ${program.required_attendances}` : ''}</Text>
       </View>)}
+    <Pressable style={styles.button} accessibilityRole="button" accessibilityState={{ expanded: historyOpen }} onPress={() => setHistoryOpen(value => !value)}>
+      <Text style={styles.buttonText}>{historyOpen ? 'Ocultar historial' : 'Consultar historial guardado'}</Text>
+    </Pressable>
+    {historyOpen ? <View style={styles.card}>
+      <Text style={styles.heading}>Asistencias confirmadas</Text>
+      {attendanceRows === undefined ? <Text style={styles.notice}>No hay historial de asistencias descargado.</Text> :
+        attendanceRows.length === 0 ? <Text style={styles.notice}>Sin asistencias en la última copia guardada.</Text> :
+        attendanceRows.map(row => <Text key={row.id} style={styles.notice}>{row.date} · {row.program}{row.dog ? ` · ${row.dog}` : ''}</Text>)}
+      <Text style={styles.heading}>Visitas de socio confirmadas</Text>
+      {localVisits && isOfflineDataStale(localVisits.saved_at, now) ? <Text style={styles.warningText}>Visitas sin actualizar durante 72 horas o más.</Text> : null}
+      {localVisits === null ? <Text style={styles.notice}>No hay historial de visitas descargado.</Text> :
+        localVisits.data.length === 0 ? <Text style={styles.notice}>Sin visitas en la última copia guardada.</Text> :
+        localVisits.data.map(visit => <Text key={visit.id} style={styles.notice}>{visit.visit_date}</Text>)}
+    </View> : null}
     <Pressable style={styles.button} accessibilityRole="button" onPress={onRetry}><Text style={styles.buttonText}>Actualizar sesión</Text></Pressable>
     <Pressable accessibilityRole="button" disabled={signingOut} onPress={() => {
       setSigningOut(true); setError(false);

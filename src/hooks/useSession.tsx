@@ -203,7 +203,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       devWarn('Could not disable push token before sign out.', error);
     }
 
-    const { error: signOutError } = await signOutLocal().catch(error => ({ error }));
+    const { error: signOutError } = await signOutLocal().catch(error => { devWarn('Local sign out failed.', error); return { error }; });
     if (signOutError) { setStartupError('No se pudo cerrar la cuenta. Reintenta.'); throw signOutError; }
     setOfflineUser(null);
     if (currentUserId) {

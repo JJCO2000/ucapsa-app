@@ -11,7 +11,6 @@ import { ucapsaBrand, withAlpha } from '../../constants/brand';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
 import {
-  getMyProgramEnrollments,
   getProgramCodeLabel,
   getProgramEnrollmentDogName,
   getProgramLevelDisplayLabel,
@@ -21,7 +20,8 @@ import {
   getCanonicalNextProgramSessions,
   type ProgramNextSession,
 } from '../../services/program-next-session.service';
-import { clientReadKeys, readClientResource, sanitizeProgramRowsForCache, writeClientResource } from '../../services/client-read-cache.service';
+import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
+import { refreshClientPrograms } from '../../services/client-programs.repository';
 import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
 import type { ProgramEnrollmentWithDetails } from '../../types/app.types';
 
@@ -106,19 +106,14 @@ export default function ClientClassDetailScreen() {
     }
 
     try {
-      const rows = await withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'class-detail');
+      const stored = await refreshClientPrograms(userId);
+      const rows = stored.data;
       if (!isCurrentRun()) return;
       resolvedItem = rows.find((row) => row.enrollment.id === enrollmentId) ?? null;
       setItem(resolvedItem);
       setLoadedForKey(detailKey);
       setUsingSavedData(false);
-      try {
-        const stored = await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(rows));
-        if (!isCurrentRun()) return;
-        setSavedAt(stored.saved_at);
-      } catch (cause) {
-        devWarn('class-detail: could not write program cache.', cause);
-      }
+      setSavedAt(stored.saved_at);
     } catch {
       if (!isCurrentRun()) return;
       if (cachedItem) setUsingSavedData(true);

@@ -52,7 +52,7 @@ function RootNavigator() {
         return network.isConnected === true && network.isInternetReachable !== false;
       },
       flush: () => flushPendingClientWrites(user.id),
-      onError: error => devWarn('Could not retry UCAPSA offline queues.', error),
+      reportClientDiagnostic: error => devWarn('Could not retry UCAPSA offline queues.', error),
     });
     const retryPending = () => void scheduler.request();
     const subscription = AppState.addEventListener('change', (nextState) => {

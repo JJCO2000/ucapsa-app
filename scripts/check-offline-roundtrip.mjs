@@ -62,9 +62,10 @@ for (const sqlPath of [
 
 // Arranque online: prepara lecturas críticas y reintenta escrituras pendientes sin bloquearse entre sí.
 must('src/services/client-offline-sync.service.ts', /Promise\.allSettled/, 'El warm offline dejó de aislar fallos por recurso.');
-for (const key of ['announcements', 'dogs', 'programs', 'membership', 'paymentSummary']) {
+for (const key of ['announcements', 'dogs', 'membership', 'paymentSummary']) {
   must('src/services/client-offline-sync.service.ts', new RegExp(`clientReadKeys\\.${key}`), `El warm offline dejó de preparar ${key}.`);
 }
+must('src/services/client-offline-sync.service.ts', /refreshClientProgramRows\(userId\)/, 'El warm offline debe preparar programas por repositorio.');
 must('src/services/client-offline-sync.service.ts', /cacheCalendar\(userId\)/, 'El warm offline dejó de preparar Calendario.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarEvents/, 'El warm offline dejó de guardar eventos del Calendario.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarClasses/, 'El warm offline dejó de guardar clases del Calendario.');
@@ -168,7 +169,7 @@ for (const rel of [
 }
 must('src/app/client/practice-activity.tsx', /readClientResource<ProgramEnrollmentWithDetails\[\]>\((?:user\.id|userId), clientReadKeys\.programs\)/, 'Racha dejó de hidratar el programa activo desde caché.');
 must('src/app/client/practice-activity.tsx', /cachedPrograms\.data\.find\(\(item\) => item\.enrollment\.status === 'active'\)/, 'Racha ya no puede conservar el programa activo sin conexión.');
-must('src/app/client/practice-activity.tsx', /writeClientResource\((?:user\.id|userId), clientReadKeys\.programs, sanitizeProgramRowsForCache\(remotePrograms\)\)/, 'Racha dejó de actualizar la caché de programas después de una lectura remota correcta.');
+must('src/app/client/practice-activity.tsx', /refreshClientProgramRows\(userId\)/, 'Racha dejó de actualizar la caché de programas después de una lectura remota correcta.');
 
 // 6.2: el resumen de pagos puede mostrar una CLABE compacta, pero sólo desde una
 // lectura viva. Los datos bancarios nunca entran a la caché y se borran antes de verificar.
@@ -223,7 +224,10 @@ must('src/app/(tabs)/classes.tsx', /Mostrando clases guardadas/, 'Clases perdió
 must('src/app/(tabs)/dog.tsx', /OfflineDataNotice/, 'Mi perro perdió su aviso offline.');
 must('src/app/(tabs)/payments.tsx', /Mostrando saldo guardado/, 'Pagos perdió su aviso de saldo guardado.');
 must('src/app/(tabs)/announcements.tsx', /if \(localAnnouncements\)[\s\S]*setUsingSavedData\(true\)/, 'Anuncios dejó de activar fallback sólo después de fallar la red.');
-must('src/app/client/attendance-history.tsx', /catch[\s\S]*if \(cached\) setUsingSavedData\(true\)/, 'Asistencias dejó de reservar el aviso offline para un fallo remoto real.');
+must('src/app/client/attendance-history.tsx', /readClientPrograms\(userId\)[\s\S]*refreshClientPrograms\(userId\)/, 'Asistencias debe leer local antes de sincronizar.');
+must('src/app/client/attendance-history.tsx', /subscribeClientPrograms\(userId,[\s\S]*setRows\(snapshot.data\)/, 'Asistencias debe observar sólo snapshots persistidos.');
+must('src/app/client/attendance-history.tsx', /isOfflineDataStale\(savedAt\)/, 'Asistencias debe advertir sólo por antigüedad.');
+must('src/services/client-programs.repository.ts', /writeClientResource\(userId, clientReadKeys\.programs, sanitized, true\)/, 'El repositorio debe persistir programas antes de publicar.');
 must('src/app/client/membership.tsx', /membershipResult\.status === 'rejected' && membershipCache[\s\S]*setUsingSavedData\(true\)/, 'Membresía dejó de reservar el aviso offline para un fallo remoto real.');
 must('src/app/(tabs)/services.tsx', /catch[\s\S]*if \(cached\) setUsingSavedData\(true\)/, 'Servicios dejó de reservar el aviso offline para un fallo remoto real.');
 

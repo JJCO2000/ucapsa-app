@@ -4,7 +4,7 @@ export function createForegroundSyncScheduler(options: {
   isActive: () => boolean;
   isConnected: () => Promise<boolean>;
   flush: () => Promise<{ attendanceWork: 'success' | 'retry' | 'awaiting_account' }>;
-  onError: (error: unknown) => void;
+  reportClientDiagnostic: (error: unknown) => void;
 }) {
   let stopped = false;
   let running = false;
@@ -29,7 +29,7 @@ export function createForegroundSyncScheduler(options: {
         timer = setTimeout(() => { timer = undefined; void request(false); }, delay);
       }
     } catch (error) {
-      options.onError(error);
+      options.reportClientDiagnostic(error);
     } finally {
       running = false;
       if (rerun) { rerun = false; void request(); }

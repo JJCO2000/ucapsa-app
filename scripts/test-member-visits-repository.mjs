@@ -32,7 +32,7 @@ const supabase={
 };
 const repository=load('src/services/client-activity.service.ts',{
   '../lib/supabase':{supabase},'../utils/keyed-async.utils':keyed,'./client-read-cache.service':cache,
-  './programs.service':{},'./dogs.service':{},'./practice.domain':{},'./practice.service':{},
+  './client-programs.repository':{},'./dogs.service':{},'./practice.domain':{},'./practice.service':{},
 });
 const events=[],other=[];
 const stop=repository.subscribeMyMemberVisits('A',x=>events.push(x));

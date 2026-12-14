@@ -11,7 +11,7 @@ vm.runInNewContext(code,{exports,Promise,setTimeout:(fn,delay)=>{const id=++next
 const scheduler = exports.createForegroundSyncScheduler({
   isActive:()=>active,isConnected:async()=>connected,
   flush:async()=>{attempts++;if(release)await release;return {attendanceWork:waiting?'awaiting_account':pending?'retry':'success'};},
-  onError:error=>{throw error;},
+  reportClientDiagnostic:error=>{throw error;},
 });
 const drain=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
 async function fire(delay){

@@ -39,7 +39,7 @@ function harness(){
     setUsingSavedData:v=>state.usingSaved=v,
     setSavedAt:v=>state.savedAt=v,
     readClientResource:()=>{const d=deferred();cache.push(d);return d.promise;},
-    getMyProgramEnrollments:()=>{const d=deferred();remote.push(d);return d.promise;},
+    refreshClientPrograms:()=>{const d=deferred();remote.push(d);return d.promise.then(rows=>{if(activeUserIdRef.current!=='A')throw Error('account changed');writes.push({id:'A',rows});return {data:rows,saved_at:'fresh'};});},
     writeClientResource:async (id,key,rows)=>{
       writes.push({id,key,rows});return {saved_at:'fresh'};
     },

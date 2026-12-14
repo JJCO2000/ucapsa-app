@@ -3,29 +3,28 @@ import { supabase } from '../lib/supabase';
 import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import { clearAttendanceRefreshIds, readAttendanceRefreshIds, readAttendanceOutboxStrict } from './attendance-outbox.service';
 import { readPendingPracticeSessionsStrict } from './practice-outbox.service';
-import type { Announcement, Membership, MyPaymentOverview, ProgramEnrollmentWithDetails } from '../types/app.types';
+import type { Announcement, Membership, MyPaymentOverview } from '../types/app.types';
 import { getVisibleAnnouncements } from './announcements.service';
 import { flushPendingAttendanceOperations } from './attendance-sync.service';
 import { getMyMemberVisits } from './client-activity.service';
+import { refreshClientProgramRows } from './client-programs.repository';
 import { refreshCompetitionLeaderboard, refreshMyCompetitionAccount, refreshMyDogCompetition } from './client-competition.service';
 import {
   clientReadKeys,
   createMembershipOfflineSummary,
   createPaymentOfflineSummary,
-  sanitizeProgramRowsForCache,
   writeClientResource,
   type CalendarClassesOfflineSnapshot,
 } from './client-read-cache.service';
 import { getMyDogs, type BasicDog } from './dogs.service';
 import { getVisibleEventOccurrenceCancellations } from './event-occurrence-cancellations.service';
 import { getVisibleEvents } from './events.service';
-import { createHomeCacheSource, mergeHomeCache, type HomeProgramSummary } from './home-cache.service';
+import { createHomeCacheSource, mergeHomeCache } from './home-cache.service';
 import { getMyMembership } from './memberships.service';
 import { getMyPaymentOverview } from './payments.service';
 import { flushPendingPracticeSessions, getMyPracticeActivity } from './practice.service';
 import { flushPendingValueExposures } from './value-exposure-outbox.service';
 import {
-  getProgramEnrollmentsForUser,
   getProgramClassCancellations,
   getProgramScheduleTimeline,
   getPrograms,
@@ -50,20 +49,6 @@ export type AttendanceWorkResult = 'success' | 'retry' | 'awaiting_account';
 export type OfflineWriteFlushResult = Pick<OfflineWarmResult, 'attendanceOutbox' | 'practiceOutbox' | 'valueExposureOutbox'> & {
   attendanceWork: AttendanceWorkResult;
 };
-
-function toHomeProgramSummary(rows: ProgramEnrollmentWithDetails[]): HomeProgramSummary[] {
-  return rows.map((item) => ({
-    enrollment_id: item.enrollment.id,
-    enrollment_status: item.enrollment.status,
-    program_code: item.program.code,
-    program_name: item.program.name,
-    required_attendances: item.program.required_attendances,
-    attendances_count: item.attendances.length,
-    dog_id: item.enrollment.dog_id,
-    dog_name: item.enrollment.dog_name,
-    schedule: item.schedule,
-  }));
-}
 
 async function cacheAnnouncements(userId: string): Promise<Announcement[]> {
   const rows = await getVisibleAnnouncements();
@@ -156,15 +141,9 @@ async function cacheCompetition(userId: string, dogs: BasicDog[]): Promise<void>
   if (failedLeaderboard?.status === 'rejected') throw failedLeaderboard.reason;
 }
 
-async function cachePrograms(userId: string, strict = false, accessToken?: string): Promise<ProgramEnrollmentWithDetails[]> {
-  const rows = await getProgramEnrollmentsForUser(userId, accessToken);
-  if (accessToken && (await supabase.auth.getSession()).data.session?.user.id !== userId) throw new Error('Attendance account changed.');
-  const sanitized = sanitizeProgramRowsForCache(rows);
-  await Promise.all([
-    writeClientResource(userId, clientReadKeys.programs, sanitized, strict),
-    mergeHomeCache(userId, { programs: createHomeCacheSource(toHomeProgramSummary(sanitized)) }, strict),
-  ]);
-  return sanitized;
+// Programs and their Home projection share the same local repository.
+function cachePrograms(userId: string) {
+  return refreshClientProgramRows(userId);
 }
 
 const coalesceAttendanceRefresh = createKeyedInFlightCoalescer<boolean>();
@@ -179,7 +158,7 @@ export function refreshAttendanceReads(userId: string): Promise<boolean> {
     const auth = await supabase.auth.getSession();
     if (auth.error || auth.data.session?.user.id !== userId) return false;
     const token = auth.data.session.access_token;
-    const reads = await Promise.allSettled([cachePrograms(userId, true, token), getMyMemberVisits(userId, 500, true, token)]);
+    const reads = await Promise.allSettled([cachePrograms(userId), getMyMemberVisits(userId, 500, true, token)]);
     const failure = reads.find(read => read.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
     if (!await sameAccount()) return false;

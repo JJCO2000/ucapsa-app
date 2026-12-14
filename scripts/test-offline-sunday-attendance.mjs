@@ -84,6 +84,8 @@ const scanner=load('src/components/attendance/AttendanceScanner.tsx',{
   '../../lib/client-diagnostics':diag,
   '../../hooks/useSession':{useSession:()=>({user,role:'member',isAdmin:false,loading:true,localReadOnly:true,isOfflineFallback:true,usingCachedProfile:true})},
   '../../services/attendance-outbox.service':outbox,
+  '../../services/client-offline-sync.service':{runAttendanceSyncWork:failNetwork},
+  '../../services/client-programs.repository':{refreshClientProgramRows:failNetwork},
   '../../services/attendance-sync.service':{flushPendingAttendanceOperations:failNetwork,syncAttendanceOperation:failNetwork,confirmPendingClassAttendance:failNetwork},
   '../../services/client-read-cache.service':{clientReadKeys:{programs:'programs',membership:'membership'},subscribeClientResource:()=>()=>{},readClientResource:async (_,key)=>({data:key==='programs'?[row]:{status:'active'}})},
   '../../services/memberships.service':{getMyMembership:failNetwork},
@@ -154,10 +156,17 @@ console.log('PASS: restricted native camera, class + visit, immediate local feed
 let failRead = true, repairReads = 0, failPractice = true, exposePending = 1;
 let addDuringRepair = false, lateId = 'later-ack';
 const dummy = {};
+const programRepository = load('src/services/client-programs.repository.ts', {
+  '../lib/supabase':{supabase:backend},'../utils/async.utils':asyncUtils,'../utils/keyed-async.utils':keyed,
+  './client-read-cache.service':{...cache,sanitizeProgramRowsForCache:rows=>rows},
+  './home-cache.service':{mergeHomeCache:async()=>{if(failingDisk)throw Error('disk full')}},
+  './programs.service':{getProgramEnrollmentsForUser:async (id,token)=>{assert.equal(id,A);assert.equal(token,A);return []}},
+});
 const coordinator = load('src/services/client-offline-sync.service.ts', {
   '../lib/client-diagnostics': diag, '../lib/supabase':{supabase:backend},
   '../utils/keyed-async.utils':keyed, './attendance-outbox.service':outbox,
   './attendance-sync.service':sync, './practice-outbox.service':{readPendingPracticeSessionsStrict:async()=>failPractice?[{state:'pending'}]:[]},
+  './client-programs.repository':programRepository,
   './announcements.service':dummy, './client-activity.service':{getMyMemberVisits:async (id,limit,strict,token)=>{
     assert.equal(id,A);assert.equal(strict,true);assert.equal(token,A);
     if(failRead)throw Error('remote read failed');

@@ -21,22 +21,21 @@ import {
 } from '../../services/attendance-outbox.service';
 import {
   confirmPendingClassAttendance,
-  flushPendingAttendanceOperations,
   syncAttendanceOperation,
 } from '../../services/attendance-sync.service';
 import {
   clientReadKeys,
   createMembershipOfflineSummary,
   readClientResource,
-  sanitizeProgramRowsForCache,
   subscribeClientResource,
   writeClientResource,
   type MembershipOfflineSummary,
 } from '../../services/client-read-cache.service';
+import { runAttendanceSyncWork } from '../../services/client-offline-sync.service';
+import { refreshClientProgramRows } from '../../services/client-programs.repository';
 import { getMyMembership } from '../../services/memberships.service';
 import {
   formatProgramScheduleDisplayLabel,
-  getProgramEnrollmentsForUser,
   getProgramEnrollmentDogName,
   getProgramLevelLabel,
   parseOfficialAttendanceQrValue,
@@ -147,7 +146,7 @@ export function AttendanceScanner({ screenFocused, onBack, onLogin, onAdmin, onR
     const [cachedPrograms, cachedMembership, cachedOutbox] = await Promise.all([
       readClientResource<ProgramEnrollmentWithDetails[]>(user.id, clientReadKeys.programs),
       readClientResource<MembershipOfflineSummary>(user.id, clientReadKeys.membership),
-      readAttendanceOutboxStrict(user.id).catch(() => null),
+      readAttendanceOutboxStrict(user.id).catch(error => { devWarn('Could not read attendance queue.', error); return null; }),
     ]);
     if (!isCurrentRun()) return;
 
@@ -169,18 +168,16 @@ export function AttendanceScanner({ screenFocused, onBack, onLogin, onAdmin, onR
     }
 
     // Read confirmed attendance only AFTER replay has settled.
-    const [flushResult] = await Promise.allSettled([flushPendingAttendanceOperations(user.id)]);
+    const [flushResult] = await Promise.allSettled([runAttendanceSyncWork(user.id)]);
     if (!isCurrentRun()) return;
     const [programResult, membershipResult] = await Promise.allSettled([
-      withOperationTimeout(getProgramEnrollmentsForUser(user.id), DEFAULT_READ_TIMEOUT_MS, 'attendance-enrollments'),
+      refreshClientProgramRows(user.id),
       withOperationTimeout(getMyMembership(), DEFAULT_READ_TIMEOUT_MS, 'attendance-membership'),
     ]);
     if (!isCurrentRun()) return;
 
     if (programResult.status === 'fulfilled') {
       setEnrollments(programResult.value);
-      await writeClientResource(user.id, clientReadKeys.programs, sanitizeProgramRowsForCache(programResult.value));
-      if (!isCurrentRun()) return;
     }
 
     if (membershipResult.status === 'fulfilled' && (!membershipResult.value || membershipResult.value.user_id === user.id)) {
@@ -249,9 +246,8 @@ export function AttendanceScanner({ screenFocused, onBack, onLogin, onAdmin, onR
 
   async function refreshProgramsAfterConfirmedWrite(userId: string) {
     try {
-      const refreshed = await withOperationTimeout(getProgramEnrollmentsForUser(userId), DEFAULT_READ_TIMEOUT_MS, 'attendance-refresh');
+      const refreshed = await refreshClientProgramRows(userId);
       setEnrollments(refreshed);
-      await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(refreshed));
       return refreshed;
     } catch (error) {
       // La escritura ya fue confirmada por Supabase. No convertir éxito en error por el refresco.

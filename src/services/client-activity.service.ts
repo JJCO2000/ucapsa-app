@@ -4,13 +4,12 @@ import type { ProgramEnrollmentWithDetails } from '../types/app.types';
 import {
   clientReadKeys,
   readClientResource,
-  sanitizeProgramRowsForCache,
   subscribeClientResourceSnapshot,
   writeClientResource,
   type MemberVisitOfflineSummary,
   type CachedResource,
 } from './client-read-cache.service';
-import { getMyProgramEnrollments } from './programs.service';
+import { refreshClientProgramRows } from './client-programs.repository';
 import { getMyDogs, type BasicDog } from './dogs.service';
 import { buildPracticeEngagementStats } from './practice.domain';
 import {
@@ -104,12 +103,11 @@ export async function refreshMyMemberVisits(userId: string): Promise<void> {
 
 export async function getMyClientActivityFacts(userId: string): Promise<ClientActivityFacts> {
   const [programs, visits, practice] = await Promise.all([
-    getMyProgramEnrollments(),
+    refreshClientProgramRows(userId),
     getMyMemberVisits(userId, 500),
     getMyPracticeActivity(userId, 3650),
   ]);
 
-  await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(programs));
   return buildClientActivityFacts(programs, visits, practice);
 }
 
@@ -155,12 +153,11 @@ export async function getCachedDogActivityFacts(userId: string, dogId: string): 
 
 export async function getMyDogActivityFacts(userId: string, dogId: string): Promise<ClientActivityFacts> {
   const [programs, practice, dogs] = await Promise.all([
-    getMyProgramEnrollments(),
+    refreshClientProgramRows(userId),
     getMyPracticeActivity(userId, 3650),
     getMyDogs(),
   ]);
   const dog = dogs.find((item) => item.id === dogId);
   if (!dog) throw new Error('Este perro no está disponible en tu cuenta.');
-  await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(programs));
   return buildDogActivityFacts(dogId, dog.name, programs, practice);
 }
