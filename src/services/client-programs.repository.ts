@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 import type { ProgramEnrollmentWithDetails } from '../types/app.types';
-import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../utils/async.utils';
+import { withOperationTimeout } from '../utils/async.utils';
 import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import {
   clientReadKeys, readClientResource, sanitizeProgramRowsForCache,
@@ -54,7 +54,13 @@ export function refreshClientPrograms(userId: string): Promise<ProgramSnapshot> 
     assertClientCacheGeneration(userId, generation);
     const auth = await supabase.auth.getSession();
     if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
-    const rows = await withOperationTimeout(getProgramEnrollmentsForUser(userId, auth.data.session.access_token), DEFAULT_READ_TIMEOUT_MS, 'client-programs-repository');
+    // Full history may need several pages; cancellation stops further paging
+    // if the bounded refresh expires. The interface keeps its local snapshot.
+    const controller = new AbortController();
+    const rows = await withOperationTimeout(
+      getProgramEnrollmentsForUser(userId, auth.data.session.access_token, controller.signal),
+      30_000, 'client-programs-repository',
+    ).finally(() => controller.abort());
     const current = await supabase.auth.getSession();
     if (current.error || current.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
     if (!rows.every(row => row.enrollment.user_id === userId)) throw new Error('Unexpected program owner.');

@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
+import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../utils/async.utils';
 import type { ProgramEnrollmentWithDetails } from '../types/app.types';
 import {
   clientReadKeys, getClientCacheGeneration, assertClientCacheGeneration,
@@ -70,25 +72,27 @@ export async function getCachedMyClientActivityFacts(userId: string): Promise<Ca
 // All callers update the same local history. Serialize fetch + persistence
 // so a read started before an acknowledgement cannot overwrite its repair.
 const serializeMemberVisitRefresh = createKeyedMutationSerializer();
-export async function getMyMemberVisits(userId: string, limit = 500, strict = true, accessToken?: string): Promise<MemberVisitOfflineSummary[]> {
+export async function getMyMemberVisits(userId: string, strict = true, accessToken?: string): Promise<MemberVisitOfflineSummary[]> {
   const generation = getClientCacheGeneration(userId);
   return serializeMemberVisitRefresh(userId, async () => {
     assertClientCacheGeneration(userId, generation);
     const auth = await supabase.auth.getSession();
     if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
     const token = accessToken ?? auth.data.session.access_token;
-    const query = supabase
-      .from('member_visits')
-      .select('id,visit_date,visited_at,source')
-      .eq('user_id', userId)
-      .order('visited_at', { ascending: false })
-      .limit(Math.max(1, Math.min(500, Math.round(limit))));
-    const { data, error } = await query.setHeader('Authorization', `Bearer ${token}`);
-    if (error) throw error;
+    const visits = await readCompleteSnapshot<MemberVisitOfflineSummary>((from, to) => {
+      assertClientCacheGeneration(userId, generation);
+      return withOperationTimeout(supabase
+        .from('member_visits')
+        .select('id,visit_date,visited_at,source', { count: 'exact' })
+        .eq('user_id', userId)
+        .order('visited_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to)
+        .setHeader('Authorization', `Bearer ${token}`), DEFAULT_READ_TIMEOUT_MS, 'member-visits-page');
+    });
     const current = await supabase.auth.getSession();
     if (current.error || current.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
 
-    const visits = (data ?? []) as MemberVisitOfflineSummary[];
     await writeClientResource(userId, clientReadKeys.memberVisits, visits, strict, generation);
     return visits;
   });
@@ -100,13 +104,13 @@ export function subscribeMyMemberVisits(userId: string, listener: (snapshot: Cac
 
 /** Refresh only the local source; the screen reads or observes that source. */
 export async function refreshMyMemberVisits(userId: string): Promise<void> {
-  await getMyMemberVisits(userId, 500, true);
+  await getMyMemberVisits(userId, true);
 }
 
 export async function getMyClientActivityFacts(userId: string): Promise<ClientActivityFacts> {
   const [programs, visits, practice] = await Promise.all([
     refreshClientProgramRows(userId),
-    getMyMemberVisits(userId, 500),
+    getMyMemberVisits(userId),
     getMyPracticeActivity(userId, 3650),
   ]);
 

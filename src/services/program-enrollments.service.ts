@@ -13,6 +13,7 @@ import type {
 import { localTodayKey, normalizeEnrollment } from './programs.domain';
 import { getProgramSchedules } from './program-schedules.service';
 import { getProgramServiceCurrentUserId } from './programs-session.internal';
+import { fetchClientAttendanceHistory, fetchClientEnrollmentHistory } from './program-history-read.internal';
 
 export type CreateProgramEnrollmentInput = {
   userId: string;
@@ -39,6 +40,7 @@ export type UpdateProgramEnrollmentInput = {
 async function hydrateEnrollments(
   enrollments: ProgramEnrollment[],
   accessToken?: string,
+  signal?: AbortSignal,
 ): Promise<ProgramEnrollmentWithDetails[]> {
   if (enrollments.length === 0) return [];
 
@@ -52,13 +54,15 @@ async function hydrateEnrollments(
       .filter((value): value is string => Boolean(value)),
   )];
 
-  const pin = <T extends { setHeader(name: string, value: string): T }>(query: T): T =>
-    accessToken ? query.setHeader('Authorization', `Bearer ${accessToken}`) : query;
+  const pin = <T extends { setHeader(name: string, value: string): T; abortSignal(signal: AbortSignal): T }>(query: T): T => {
+    const pinned = accessToken ? query.setHeader('Authorization', `Bearer ${accessToken}`) : query;
+    return signal ? pinned.abortSignal(signal) : pinned;
+  };
   const [programsResult, scheduleRows, profilesResult, attendancesResult, dogsResult] = await Promise.all([
     pin(supabase.from('programs').select('*').in('id', programIds)),
     getProgramSchedules(localTodayKey(), scheduleIds, accessToken),
     pin(supabase.from('profiles').select('*').in('user_id', userIds)),
-    pin(supabase
+    accessToken ? fetchClientAttendanceHistory(enrollmentIds, accessToken, signal).then(data => ({ data, error: null })) : pin(supabase
       .from('program_attendances')
       .select('*')
       .in('enrollment_id', enrollmentIds)
@@ -128,19 +132,23 @@ async function hydrateEnrollments(
 export async function getProgramEnrollmentsForUser(
   userId: string,
   accessToken?: string,
+  signal?: AbortSignal,
 ): Promise<ProgramEnrollmentWithDetails[]> {
   const cleanUserId = userId.trim();
   if (!cleanUserId) return [];
 
-  const query = supabase
+  if (accessToken) {
+    const rows = await fetchClientEnrollmentHistory(cleanUserId, accessToken, signal);
+    return hydrateEnrollments(rows.map(normalizeEnrollment), accessToken, signal);
+  }
+
+  const { data, error } = await supabase
     .from('program_enrollments')
     .select('*')
     .eq('user_id', cleanUserId)
     .order('created_at', { ascending: false });
-  const { data, error } = await (accessToken ? query.setHeader('Authorization', `Bearer ${accessToken}`) : query);
-
   if (error) throw error;
-  return hydrateEnrollments((data ?? []).map(normalizeEnrollment), accessToken);
+  return hydrateEnrollments((data ?? []).map(normalizeEnrollment));
 }
 
 export async function getMyProgramEnrollments(): Promise<ProgramEnrollmentWithDetails[]> {

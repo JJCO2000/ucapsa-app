@@ -6,7 +6,7 @@ import ts from 'typescript';
 function load(file, modules={}) {
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const exports={};
-  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error});
+  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout});
   return exports;
 }
 const disk=new Map();
@@ -25,14 +25,14 @@ const supabase={
   from(table){
     assert.equal(table,'member_visits');
     return {
-      select(){return this;},eq(field,id){assert.equal(field,'user_id');assert.equal(id,'A');return this;},
-      order(){return this;},limit(size){assert.equal(size,500);return this;},
-      setHeader(name,value){assert.equal(name,'Authorization');assert.equal(value,'Bearer token-A');calls++;const fn=nextReads.shift();assert.ok(fn,'unexpected request');return fn();},
+      select(fields,options){assert.equal(fields,'id,visit_date,visited_at,source');assert.equal(options.count,'exact');return this;},eq(field,id){assert.equal(field,'user_id');assert.equal(id,'A');return this;},
+      order(){return this;},range(from,to){this.from=from;this.to=to;return this;},
+      setHeader(name,value){assert.equal(name,'Authorization');assert.equal(value,'Bearer token-A');calls++;const fn=nextReads.shift();assert.ok(fn,'unexpected request');return Promise.resolve(fn(this.from,this.to)).then(r=>({...r,count:r.count??r.data?.length??null}));},
     };
   },
 };
 const repository=load('src/services/client-activity.service.ts',{
-  '../lib/supabase':{supabase},'../utils/keyed-async.utils':keyed,'./client-read-cache.service':cache,
+  '../lib/supabase':{supabase},'../utils/keyed-async.utils':keyed,'../utils/complete-snapshot.utils':load('src/utils/complete-snapshot.utils.ts'),'../utils/async.utils':load('src/utils/async.utils.ts'),'./client-read-cache.service':cache,
   './client-programs.repository':{},'./dogs.service':{},'./practice.domain':{},'./practice.service':{},
 });
 const events=[],other=[];
@@ -52,7 +52,7 @@ assert.equal(events.length,1);assert.equal((await repository.getCachedMyMemberVi
 diskFails=false;
 let resolveOld;nextReads.push(()=>new Promise(resolve=>{resolveOld=resolve;}),async()=>({data:[row('new'),row('one')],error:null}));
 const old=repository.refreshMyMemberVisits('A');await drain();
-const repair=repository.getMyMemberVisits('A',500,true,'token-A');await drain();
+const repair=repository.getMyMemberVisits('A',true,'token-A');await drain();
 assert.equal(calls,3,'repair cannot share or overtake an earlier fetch');
 resolveOld({data:[row('one')],error:null});await Promise.all([old,repair]);
 assert.equal((await repository.getCachedMyMemberVisits('A')).data[0].id,'new');
@@ -65,6 +65,19 @@ await assert.rejects(repository.refreshMyMemberVisits('A'),/account changed/);
 account='A';nextReads.push(async()=>({data:[],error:null}));
 await repository.refreshMyMemberVisits('A');
 assert.equal((await repository.getCachedMyMemberVisits('A')).data.length,0,'authoritative empty list replaces previous history');
+// The real transport must read all 601 rows, even with a server cap smaller
+// than the requested page size; incomplete pages must never overwrite them.
+const history=Array.from({length:601},(_,i)=>row('visit-'+i));
+for(let from=0;from<history.length;from+=73) nextReads.push(async(start,end)=>{
+  assert.equal(start,from);assert.equal(end,start+199);
+  return {data:history.slice(start,start+73),count:history.length,error:null};
+});
+await repository.refreshMyMemberVisits('A');
+assert.equal((await repository.getCachedMyMemberVisits('A')).data.length,601);
+const beforeFailure=events.length;
+nextReads.push(async()=>({data:history.slice(0,73),count:601,error:null}),async()=>({data:[],count:601,error:null}));
+await assert.rejects(repository.refreshMyMemberVisits('A'),/Incomplete server snapshot/);
+assert.equal(events.length,beforeFailure);assert.equal((await repository.getCachedMyMemberVisits('A')).data.length,601);
 let enter,release;const entered=new Promise(resolve=>enter=resolve);
 beforeWrite=async()=>{enter();await new Promise(resolve=>release=resolve);};
 nextReads.push(async()=>({data:[row('late')],error:null}));

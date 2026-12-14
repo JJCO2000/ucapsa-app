@@ -170,7 +170,7 @@ export function refreshAttendanceReads(userId: string): Promise<boolean> {
     const auth = await supabase.auth.getSession();
     if (auth.error || auth.data.session?.user.id !== userId) return false;
     const token = auth.data.session.access_token;
-    const reads = await Promise.allSettled([cachePrograms(userId), getMyMemberVisits(userId, 500, true, token)]);
+    const reads = await Promise.allSettled([cachePrograms(userId), getMyMemberVisits(userId, true, token)]);
     const failure = reads.find(read => read.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
     if (!await sameAccount()) return false;
@@ -335,7 +335,7 @@ async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmRes
       assertClientCacheGeneration(userId, generation);
       await Promise.allSettled([
         cachePrograms(userId).then(() => { result.programs = true; }),
-        getMyMemberVisits(userId, 500).then(() => { result.memberVisits = true; }),
+        getMyMemberVisits(userId).then(() => { result.memberVisits = true; }),
         cachePracticeActivity(userId).then(() => { result.practiceActivity = true; }),
       ]);
     }),

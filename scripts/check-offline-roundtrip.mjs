@@ -69,7 +69,7 @@ must('src/services/client-offline-sync.service.ts', /refreshClientProgramRows\(u
 must('src/services/client-offline-sync.service.ts', /cacheCalendar\(userId\)/, 'El warm offline dejó de preparar Calendario.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarEvents/, 'El warm offline dejó de guardar eventos del Calendario.');
 must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarClasses/, 'El warm offline dejó de guardar clases del Calendario.');
-must('src/services/client-offline-sync.service.ts', /getMyMemberVisits\(userId, 500\)/, 'El warm offline dejó de preparar visitas de socio.');
+must('src/services/client-offline-sync.service.ts', /getMyMemberVisits\(userId\)/, 'El warm offline dejó de preparar visitas de socio.');
 must('src/services/client-offline-sync.service.ts', /flushPendingClientWrites\(userId\)[\s\S]*await Promise\.allSettled\(\[[\s\S]*cachePrograms\(userId\)[\s\S]*cachePracticeActivity\(userId\)/, 'El warm offline dejó de refrescar actividad después de vaciar las colas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingAttendanceOperations/, 'El warm offline dejó de reintentar asistencias y visitas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingPracticeSessions/, 'El warm offline dejó de reintentar prácticas.');
@@ -186,7 +186,7 @@ must('src/app/client/payment-transfer.tsx', /getPaymentSettings\(\)/, 'Transferi
 must('src/app/client/payment-transfer.tsx', /isValidClabe\(settings\.clabe\)/, 'Transferir dejó de exigir CLABE válida.');
 
 // 6.4: el warm y las pantallas secundarias también siguen cache-first -> refresh -> fallback.
-must('src/services/client-activity.service.ts', /\.select\('id,visit_date,visited_at,source'\)/, 'Visitas volvió a cachear campos que no necesita para el uso offline.');
+must('src/services/client-activity.service.ts', /\.select\('id,visit_date,visited_at,source', \{ count: 'exact' \}\)/, 'Visitas volvió a cachear campos que no necesita para el uso offline.');
 must('src/services/client-activity.service.ts', /writeClientResource\(userId, clientReadKeys\.memberVisits, visits, strict, generation\)/, 'Visitas dejó de actualizar su caché canónica tras una lectura remota correcta.');
 must('src/services/client-activity.service.ts', /Promise\.all\(\[[\s\S]*clientReadKeys\.programs[\s\S]*getCachedMyMemberVisits\(userId\)[\s\S]*getCachedMyPracticeActivity\(userId\)/, 'Insignias offline dejó de derivarse de programas, visitas y prácticas canónicas.');
 must('src/services/client-activity.service.ts', /if \(!programCache \|\| !visitCache \|\| !practice \|\| !practice\.savedAt\) return null;/, 'Insignias offline volvió a inventar ceros cuando falta una fuente canónica.');

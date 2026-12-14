@@ -135,7 +135,7 @@ export default function MemberVisitsScreen() {
       {loadedForUserId === userId ? <View style={styles.summaryRow}>
         <View style={[styles.summaryCard, { borderColor: format.cardBorder, backgroundColor: format.cardBackground }]}>
           <Text style={[styles.summaryValue, { color: format.cardText }]}>{visits.length}</Text>
-          <Text style={[styles.summaryLabel, { color: format.muted }]}>visitas totales</Text>
+          <Text style={[styles.summaryLabel, { color: format.muted }]}>visitas guardadas</Text>
         </View>
         <View style={[styles.summaryCard, { borderColor: format.cardBorder, backgroundColor: format.cardBackground }]}>
           <Text style={[styles.summaryValue, { color: format.cardText }]}>{thisMonth}</Text>

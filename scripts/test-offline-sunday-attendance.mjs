@@ -15,7 +15,7 @@ const storage = {
 function load(file, modules={}) {
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const exports={};
-  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules, name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,setInterval:()=>0,clearInterval:()=>{}});
+  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules, name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController,setInterval:()=>0,clearInterval:()=>{}});
   return exports;
 }
 const keyed=load('src/utils/keyed-async.utils.ts');
@@ -168,7 +168,7 @@ const coordinator = load('src/services/client-offline-sync.service.ts', {
   '../utils/keyed-async.utils':keyed, './attendance-outbox.service':outbox,
   './attendance-sync.service':sync, './practice-outbox.service':{readPendingPracticeSessionsStrict:async()=>failPractice?[{state:'pending'}]:[]},
   './client-programs.repository':programRepository,
-  './announcements.service':{getVisibleAnnouncements:async()=>{announcementsReads++;if(warmReadFails)throw Error('offline');return []}}, './client-activity.service':{getMyMemberVisits:async (id,limit,strict,token)=>{
+  './announcements.service':{getVisibleAnnouncements:async()=>{announcementsReads++;if(warmReadFails)throw Error('offline');return []}}, './client-activity.service':{getMyMemberVisits:async (id,strict=true,token)=>{
     assert.equal(id,A);assert.equal(strict,true);assert.ok(token===A||token===undefined);
     if(failRead)throw Error('remote read failed');
     repairReads++;
