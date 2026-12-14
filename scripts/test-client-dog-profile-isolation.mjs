@@ -31,7 +31,7 @@ function harness(){
   const loadRunRef={current:0},activeProfileKeyRef={current:'user-A:dog-A'};
   const desiredAvatar={current:{key:'old',color:'old'}};
   const persistedAvatar={current:{key:'old',color:'old'}};
-  const profiles=[],photos=[];
+  const profiles=[],photos=[]; let local=null;
   const ctx={
     Error,user:{id:'user-A'},dogId:'dog-A',isAdmin:false,profileKey:'user-A:dog-A',
     loadRunRef,activeProfileKeyRef,desiredAvatar,persistedAvatar,
@@ -47,54 +47,51 @@ function harness(){
     setAvatarError:v=>state.avatarError=v,
     setCameraOpen:v=>state.cameraOpen=v,
     draftFromProfile:v=>({name:v.name}),
-    DEFAULT_READ_TIMEOUT_MS:5000,
-    withOperationTimeout:p=>p,
-    getMyDogProfile:()=>{const d=deferred();profiles.push(d);return d.promise;},
-    getPrivateDogPhotoUrl:()=>{const d=deferred();photos.push(d);return d.promise;},
+    setVerified:v=>state.verified=v,setSavedAt:v=>state.savedAt=v,
+    devWarn(){},Platform:{OS:'android'},
+    readClientDogProfile:async()=>local,readClientDogs:async()=>null,
+    readLocalDogPhoto:()=>local?'file://local-photo':null,
+    syncClientDogProfile:()=>{const d=deferred();profiles.push(d);return d.promise;},
+    syncLocalDogPhoto:()=>{const d=deferred();photos.push(d);return d.promise;},
   };
   const exports={};
   vm.runInNewContext(js,{exports,...ctx});
-  return {load:exports.makeLoad(),state,loadRunRef,activeProfileKeyRef,profiles,photos,desiredAvatar,persistedAvatar};
+  return {load:exports.makeLoad(),state,loadRunRef,activeProfileKeyRef,profiles,photos,desiredAvatar,persistedAvatar,setLocal:v=>local=v};
 }
 const dog=(name='Dog A')=>({name,avatar_key:'dog',avatar_color:'green',photo_path:'private-photo'});
 async function flush(){for(let i=0;i<6;i++)await Promise.resolve();}
+const snapshot=(name)=>({data:dog(name),saved_at:'2020-01-01'});
 {
-  const h=harness();const p=h.load();
-  assert.equal(h.state.profile,null,'A new load clears the previous dog');
-  assert.equal(h.state.photoUrl,null,'Signed photo URL must be cleared');
-  assert.equal(h.state.cameraOpen,false,'Camera must close on identity changes');
-  h.activeProfileKeyRef.current='user-A:dog-B';h.loadRunRef.current++;
-  h.profiles[0].resolve(dog());
-  await p;
-  assert.equal(h.state.profile,null,'Stale fetch must not expose private dog data');
-  assert.equal(h.photos.length,0,'Stale dog must not request a signed private photo');
+ const h=harness();const p=h.load();await flush();
+ assert.equal(h.state.profile,null);assert.equal(h.state.photoUrl,null);assert.equal(h.state.cameraOpen,false);
+ h.activeProfileKeyRef.current='user-B:dog-A';h.loadRunRef.current++;
+ h.profiles[0].resolve(snapshot());await p;assert.equal(h.state.profile,null);assert.equal(h.photos.length,0);
 }
 {
-  const h=harness();const p=h.load();
-  h.profiles[0].resolve(dog());await flush();
-  assert.equal(h.photos.length,1);
-  h.activeProfileKeyRef.current='user-B:dog-A';h.loadRunRef.current++;
-  h.photos[0].resolve('private-signed-photo-of-A');await p;
-  assert.equal(h.state.profile,null);
-  assert.equal(h.state.photoUrl,null,'Signed photo URL from prior user must not appear');
+ const h=harness();h.setLocal(snapshot('Saved'));const p=h.load();await flush();
+ assert.equal(h.state.profile.name,'Saved');assert.equal(h.state.loading,false);assert.equal(h.state.verified,false);
+ assert.equal(h.state.photoUrl,'file://local-photo');
+ h.profiles[0].reject(Error('Offline'));await p;assert.equal(h.state.profile.name,'Saved');assert.equal(h.state.error,false);
 }
 {
-  const h=harness();const older=h.load(),latest=h.load();
-  h.profiles[1].resolve(dog('Latest'));await flush();
-  h.photos[0].resolve('latest-signed-photo');await latest;
-  h.profiles[0].resolve(dog('Older'));await older;
-  assert.equal(h.state.profile.name,'Latest');
-  assert.equal(h.state.loadedKey,'user-A:dog-A');
-  assert.equal(h.state.photoUrl,'latest-signed-photo');
-  assert.equal(h.state.loading,false);
-  assert.equal(h.state.avatarKey,'dog');
+ const h=harness();const p=h.load();await flush();
+ h.profiles[0].resolve(snapshot('Fresh'));await flush();
+ assert.equal(h.state.profile.name,'Fresh');assert.equal(h.state.verified,true);assert.equal(h.state.loading,false);
+ h.photos[0].reject(Error('Photo offline'));await p;assert.equal(h.state.profile.name,'Fresh');assert.equal(h.state.error,false);
 }
 {
-  const h=harness();const p=h.load();
-  h.profiles[0].reject(new Error('Offline'));await p;
-  assert.equal(h.state.error,true);
-  assert.equal(h.state.loading,false);
-  assert.equal(h.state.profile,null);
+ const h=harness();const older=h.load();await flush();const latest=h.load();await flush();
+ h.profiles[1].resolve(snapshot('Latest'));await flush();h.photos[0].resolve('file://latest');await latest;
+ h.profiles[0].resolve(snapshot('Older'));await older;assert.equal(h.state.profile.name,'Latest');assert.equal(h.state.photoUrl,'file://latest');
+}
+{
+ const h=harness();const p=h.load();await flush();h.profiles[0].resolve(snapshot());await flush();
+ h.activeProfileKeyRef.current='user-B:dog-A';h.loadRunRef.current++;h.photos[0].resolve('file://private');await p;
+ assert.equal(h.state.photoUrl,null,'Late private photo must not publish to another account');
+}
+{
+ const h=harness();const p=h.load();await flush();h.profiles[0].reject(Error('Offline'));await p;
+ assert.equal(h.state.error,true);assert.equal(h.state.loading,false);assert.equal(h.state.profile,null);
 }
 for (const token of [
   'const profile = loadedProfileKey === profileKey ? storedProfile : null',
@@ -105,7 +102,7 @@ for (const token of [
   'return () => { loadRunRef.current += 1; }',
   'loading || (!profile && !loadError)',
   'if (activeProfileKeyRef.current !== requestedKey) return;',
-  'if (!dogId || !user || !profile || isAdmin) return;',
+  'if (!verified || !dogId || !user || !profile || isAdmin) return;',
   'setCameraOpen(false)',
 ]) assert.ok(source.includes(token),'Profile/photo/session safety contract missing: '+token);
 assert.ok((source.match(/if \(activeProfileKeyRef\.current !== requestedKey\) return;/g)||[]).length>=7,

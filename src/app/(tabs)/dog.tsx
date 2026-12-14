@@ -4,7 +4,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { DogAvatar } from '../../components/domain/DogAvatar';
 import { UcapsaAmbientBackground } from '../../components/layout/UcapsaAmbientBackground';
@@ -25,6 +25,7 @@ import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { devWarn } from '../../lib/client-diagnostics';
 import { getCachedAchievementsForDog, getMyDogAchievements, type AchievementWithState } from '../../services/achievements.service';
+import { readLocalDogPhoto, syncLocalDogPhoto } from '../../services/local-dog-photos.service';
 import { getPrivateDogPhotoUrls } from '../../services/dog-photos.service';
 import { type BasicDog } from '../../services/dogs.service';
 import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
@@ -109,7 +110,7 @@ export default function DogTab() {
   const rows = scopeReady ? storedRows : [];
   const practiceSnapshot = scopeReady ? storedPracticeSnapshot : null;
   const dogAchievements = scopeReady ? storedDogAchievements : [];
-  const photoUrls = scopeReady ? storedPhotoUrls : {};
+  const photoUrls = scopeReady ? (Platform.OS==='web'?storedPhotoUrls:Object.fromEntries(dogs.map(dog=>[dog.id,readLocalDogPhoto(user!.id,dog)]))) : {};
   const localReady = scopeReady && storedLocalReady;
   const loadRunRef = useRef(0);
   const dogPublication = useRef(0);
@@ -239,6 +240,18 @@ export default function DogTab() {
 
   useEffect(() => {
     let active = true;
+    if(!user?.id)return;
+    const userId=user.id;
+    if(Platform.OS!=='web'){
+      setPhotoUrls(Object.fromEntries(dogs.map(dog=>[dog.id,readLocalDogPhoto(userId,dog)])));
+      void Promise.allSettled(dogs.map(async dog=>[dog.id,await syncLocalDogPhoto(userId,dog)] as const)).then(results=>{
+        if(active&&activeUserIdRef.current===userId)setPhotoUrls(Object.fromEntries(dogs.map((dog,index)=>{
+          const result=results[index];
+          return [dog.id,result.status==='fulfilled'?result.value[1]:readLocalDogPhoto(userId,dog)];
+        })));
+      });
+      return()=>{active=false;};
+    }
     const paths = Object.fromEntries(dogs.map((dog) => [dog.id, dog.photo_path]));
     void getPrivateDogPhotoUrls(paths)
       .then((urls) => {
@@ -249,7 +262,7 @@ export default function DogTab() {
         if (active) setPhotoUrls({});
       });
     return () => { active = false; };
-  }, [dogs]);
+  }, [dogs,user?.id]);
 
     const activeEnrollments = useMemo(() => rows.filter((item) => item.enrollment.status === 'active'), [rows]);
   const memberDogIds = useMemo(

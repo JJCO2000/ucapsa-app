@@ -24,13 +24,15 @@ const repo=(name,key)=>({['read'+name]:Object.assign(()=>{throw Error('unexpecte
 const mockReact={useState:init=>[typeof init==='function'?(init.name==='todayKey'?date:init()):init,()=>{}],useCallback:fn=>fn,useEffect:()=>{}};
 const m={
  'react':mockReact,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},
- 'react-native':{AppState:{},Text:'Text',View:'View',StyleSheet:{create:v=>v}},
+ 'react-native':{AppState:{},Image:'Image',Text:'Text',View:'View',StyleSheet:{create:v=>v}},
  'react-native-calendars':{Calendar:'Calendar'},'../../constants/brand':{ucapsaBrand:{colors:{}}},
- '../../hooks/useRestrictedSnapshot':{useRestrictedSnapshot:(id,read)=>{assert.equal(id,'A');const result=data[read.key??'rsvp'];return result?.scope===id?result:null}},
+ '../../hooks/useRestrictedSnapshot':{useRestrictedSnapshot:(id,read,subscribe,resourceKey)=>{assert.equal(id,'A');const result=data[read.key??(resourceKey==='dog'?'dogDetails':'rsvp')];return result?.scope===id?result:null}},
  '../../services/client-announcements.repository':repo('ClientAnnouncements','announcements'),
  '../../services/client-calendar.repository':repo('ClientCalendar','calendar'),
  '../../services/client-class-schedules.repository':repo('ClientClassSchedules','classes'),
  '../../services/client-achievements-local':{...repo('ClientAchievementCatalog','achievements'),projectClientAchievements:(catalog,dogId)=>catalog.awards.filter(a=>a.dogId===dogId)},
+ '../../services/client-dog-details.repository':{readClientDogDetails:()=>{},subscribeClientDogDetails:()=>{}},
+ '../../services/local-dog-photos.service':{readLocalDogPhoto:()=>null},
  '../../services/client-dogs.repository':repo('ClientDogs','dogs'),
  '../../services/client-programs.repository':repo('ClientPrograms','programs'),
  '../../services/client-intro-agenda.repository':repo('ClientIntroAgenda','intro'),
@@ -49,6 +51,8 @@ const render=section=>text(component({userId:'A',section}));
 let calendar=render('calendar');
 assert.ok(calendar.includes('Puppy')&&calendar.includes('Cancelada')&&calendar.includes('Cerrado')&&calendar.includes('Bongo')&&calendar.includes('No asistiré')&&calendar.includes('Agendada')&&calendar.includes('Aviso oficial'));
 assert.ok(calendar.includes('72 horas'));assert.ok(!calendar.includes('Evento cancelado'));assert.ok(render('announcements').includes('Texto guardado'));assert.ok(render('dogs').includes('Bongo'));
+data.dogDetails=snapshot({id:'dog',breed:'Pastor alemán',birth_date:null,sex:'male',weight_kg:0});assert.ok(render('dogs').includes('Pastor alemán')&&render('dogs').includes('0 kg'));
+data.dogDetails={...data.dogDetails,scope:'B'};assert.ok(!render('dogs').includes('Pastor alemán'));
 data.achievements=snapshot({awards:[{dogId:'dog',definition:{code:'a',title:'Logro de Bongo'},unlocked:true},{dogId:'foreign',definition:{code:'b',title:'Logro ajeno'},unlocked:true}]});
 assert.ok(render('dogs').includes('Logro de Bongo')&&!render('dogs').includes('Logro ajeno'));
 data.achievements={...data.achievements,scope:'B'};

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AppState, Image, StyleSheet, Text, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { ucapsaBrand } from '../../constants/brand';
 import { useRestrictedSnapshot } from '../../hooks/useRestrictedSnapshot';
@@ -7,6 +7,9 @@ import { readClientAnnouncements, subscribeClientAnnouncements } from '../../ser
 import { readClientCalendar, subscribeClientCalendar } from '../../services/client-calendar.repository';
 import { readClientClassSchedules, subscribeClientClassSchedules } from '../../services/client-class-schedules.repository';
 import { readClientAchievementCatalog, subscribeClientAchievementCatalog, projectClientAchievements } from '../../services/client-achievements-local';
+import { readClientDogDetails, subscribeClientDogDetails } from '../../services/client-dog-details.repository';
+import { readLocalDogPhoto } from '../../services/local-dog-photos.service';
+import type { BasicDog } from '../../services/dogs.service';
 import { readClientDogs, subscribeClientDogs } from '../../services/client-dogs.repository';
 import { readClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
 import { readClientIntroAgenda, subscribeClientIntroAgenda } from '../../services/client-intro-agenda.repository';
@@ -55,6 +58,21 @@ function LocalAnnouncements({userId}:{userId:string}) {
     </View>)}
   </>;
 }
+function LocalDogDetails({userId,dog}:{userId:string;dog:BasicDog}) {
+  const read=useCallback((id:string)=>readClientDogDetails(id,dog.id),[dog.id]);
+  const subscribe=useCallback((id:string,listener:Parameters<typeof subscribeClientDogDetails>[2])=>subscribeClientDogDetails(id,dog.id,listener),[dog.id]);
+  const snapshot=useRestrictedSnapshot(userId,read,subscribe,dog.id);
+  const photo=readLocalDogPhoto(userId,dog);
+  const data=snapshot?.data;
+  return <>
+    {photo?<Image source={{uri:photo}} style={{width:86,height:86,borderRadius:16}} accessibilityLabel={'Foto de '+dog.name}/>:null}
+    <SourceStatus snapshot={snapshot} label="Ficha" />
+    {data?<><Text style={styles.body}>Raza: {data.breed??'No indicada'}</Text>
+    <Text style={styles.body}>Nacimiento: {data.birth_date??'No indicado'}</Text>
+    <Text style={styles.body}>Sexo: {data.sex==='female'?'Hembra':data.sex==='male'?'Macho':'No indicado'}</Text>
+    <Text style={styles.body}>Peso: {data.weight_kg===null?'No indicado':data.weight_kg+' kg'}</Text></>:null}
+  </>;
+}
 function LocalDogs({userId}:{userId:string}) {
   const snapshot=useRestrictedSnapshot(userId,readClientDogs,subscribeClientDogs);
   const programs=useRestrictedSnapshot(userId,readClientPrograms,subscribeClientPrograms);
@@ -68,6 +86,7 @@ function LocalDogs({userId}:{userId:string}) {
     {snapshot?.data.map(dog=><View key={dog.id} style={styles.card}>
       <Text style={styles.title}>{dog.name}</Text>
       {!dog.is_active?<Text style={styles.muted}>Inactivo</Text>:null}
+      <LocalDogDetails key={dog.id} userId={userId} dog={dog}/>
       {programs?.data.filter(row=>row.enrollment.user_id===userId&&row.enrollment.dog_id===dog.id).map(row=><Text key={row.enrollment.id} style={styles.body}>{row.program?.name??'Programa'} · {row.attendances?.length??0} asistencias guardadas</Text>)}
       {achievements?projectClientAchievements(achievements.data,dog.id,programs?.data).map(item=><View key={item.definition.code} style={styles.detail}>
         <Text style={styles.title}>{item.definition.title}</Text>

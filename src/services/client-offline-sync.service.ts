@@ -1,3 +1,5 @@
+import { syncClientDogDetails } from './client-dog-details.repository';
+import { syncLocalDogPhoto, pruneLocalDogPhotos } from './local-dog-photos.service';
 import { syncClientAchievements } from './client-achievements.repository';
 import { syncClientDogRows } from './client-dogs.repository';
 import { devWarn } from '../lib/client-diagnostics';
@@ -34,6 +36,8 @@ export type OfflineWarmResult = {
   announcements: boolean;
   calendar: boolean;
   dogs: boolean;
+  dogDetails: boolean;
+  dogPhotos: boolean;
   achievements: boolean;
   competition: boolean;
   programs: boolean;
@@ -258,6 +262,8 @@ async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmRes
     announcements: false,
     calendar: false,
     dogs: false,
+    dogDetails: false,
+    dogPhotos: false,
     achievements: false,
     competition: false,
     programs: false,
@@ -284,6 +290,17 @@ async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmRes
     cacheAnnouncements(userId).then(() => { result.announcements = true; }),
     cacheCalendar(userId).then(() => { result.calendar = true; }),
     dogsTask.then(() => { result.dogs = true; }),
+    dogsTask.then(async dogs=>{
+      assertClientCacheGeneration(userId,generation);
+      const details=await Promise.allSettled(dogs.map(dog=>syncClientDogDetails(userId,dog.id)));
+      result.dogDetails=details.every(row=>row.status==='fulfilled');
+    }),
+    dogsTask.then(async dogs=>{
+      assertClientCacheGeneration(userId,generation);
+      const photos=await Promise.allSettled(dogs.map(dog=>syncLocalDogPhoto(userId,dog)));
+      await pruneLocalDogPhotos(userId);
+      result.dogPhotos=photos.every((row,index)=>row.status==='fulfilled'&&(!dogs[index].photo_path||Boolean(row.value)));
+    }),
     syncClientAchievements(userId).then(() => { result.achievements = true; }),
     dogsTask
       .then((dogs) => { assertClientCacheGeneration(userId, generation); return cacheCompetition(userId, dogs); })

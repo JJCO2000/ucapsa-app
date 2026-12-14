@@ -30,7 +30,7 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android'}=
     '../services/achievements.service':{clearAchievementCacheForUser:noop},
     '../services/auth.service':{getCurrentSession:()=>sessionResponse,getVerifiedCurrentUser:async()=>({data:{user:{id:A}},error:null}),signOutLocal:async()=>({error:null}),subscribeToAuthState:cb=>{callback=cb;return {data:{subscription:{unsubscribe(){}}}}}},
     '../services/network-recovery.service':{subscribeToNetworkRecovery:cb=>{recovery=cb;return ()=>{}}},
-    '../services/home-cache.service':{clearHomeCache:noop},'../services/client-read-cache.service':{clearClientReadCache:noop},'../services/practice.service':{clearPracticeActivityCache:noop},
+    '../services/home-cache.service':{clearHomeCache:noop},'../services/client-read-cache.service':{clearClientReadCache:noop},'../services/local-dog-photos.service':{clearLocalDogPhotos:noop},'../services/practice.service':{clearPracticeActivityCache:noop},
     '../services/notifications.service':{disableStoredExpoPushToken:noop},
     '../services/profiles.service':{getProfileByUserId:id=>{fetches++;return profiles[id]?.remote?.promise??Promise.resolve(profiles[id]??null)}},
     '../services/dog-preregistration.service':{claimMyFirstPreregisteredDogs:noop,claimMyPreregisteredDogs:noop,previewMyPreregisteredDogs:noop},

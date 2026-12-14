@@ -26,10 +26,10 @@ const sensitive=['dogs','rows','practiceSnapshot','dogAchievements','photoUrls',
 const expression='const scopeReady='+declarations.get('scopeReady')+';\n'
   + sensitive.map(name=>'const '+name+'='+declarations.get(name)+';').join('\n')
   + '\nexports.result={scopeReady,'+sensitive.join(',')+'};';
-function readView({userId,loadedForUserId,admin=false}) {
+function readView({userId,loadedForUserId,admin=false,platform='web'}) {
   const exports={};
   vm.runInNewContext(compile(expression),{
-    exports,Boolean,user:userId?{id:userId}:null,isAdmin:admin,loadedForUserId,
+    exports,Boolean,Platform:{OS:platform},readLocalDogPhoto:(id,dog)=>id==='A'&&dog.id==='A-private'?'file://private-A':null,user:userId?{id:userId}:null,isAdmin:admin,loadedForUserId,
     storedDogs:[{id:'A-private'}],storedRows:[{id:'A-enrollment'}],
     storedPracticeSnapshot:{entries:[{id:'A-practice'}]},
     storedDogAchievements:[{id:'A-medal'}],storedPhotoUrls:{'A-private':'private-url'},
@@ -53,6 +53,8 @@ function readView({userId,loadedForUserId,admin=false}) {
   assert.equal(v.dogs[0].id,'A-private');
   assert.equal(v.rows[0].id,'A-enrollment');
   assert.equal(v.photoUrls['A-private'],'private-url');
+  assert.equal(readView({userId:'A',loadedForUserId:'A',platform:'android'}).photoUrls['A-private'],'file://private-A');
+  assert.deepEqual(readView({userId:'B',loadedForUserId:'A',platform:'android'}).photoUrls,{});
 }
 {
   assert.equal(readView({userId:null,loadedForUserId:'A'}).scopeReady,false);
