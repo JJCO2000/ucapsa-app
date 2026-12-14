@@ -27,8 +27,9 @@ import { type CalendarClassesOfflineSnapshot } from '../../services/client-read-
 import { formatProgramScheduleDetailLabel, formatProgramScheduleName, getAdminProgramRows, getProgramClassCancellations, getProgramScheduleTimeline, getPrograms, isProgramScheduleActiveOnDate } from '../../services/programs.service';
 import { type BasicDog } from '../../services/dogs.service';
 import { readClientPrograms, syncClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
+import { readClientIntroAgenda, subscribeClientIntroAgenda, syncClientIntroAgenda, saveClientIntroAgenda } from '../../services/client-intro-agenda.repository';
 import { getMyClassRsvp, setMyClassRsvp, type ClassRsvpResponse } from '../../services/class-rsvp.service';
-import { getMyIntroAgendaPlans, isSaturdayIntroClass, saveMyIntroAgendaPlan, type IntroAgendaPlan, type IntroAgendaStatus } from '../../services/intro-class-agenda.service';
+import { isSaturdayIntroClass, type IntroAgendaPlan, type IntroAgendaStatus } from '../../services/intro-class-agenda.service';
 import { syncIntroAgendaLocalReminder } from '../../services/intro-class-reminder.service';
 import { getCachedMyPracticeActivity, getMyPracticeActivity, type PracticeActivityEntry } from '../../services/practice.service';
 import {
@@ -166,6 +167,8 @@ function CalendarContent() {
   const [clientDogs, setClientDogs] = useState<BasicDog[]>([]);
   const [clientEnrollments, setClientEnrollments] = useState<ProgramEnrollmentWithDetails[]>([]);
   const [introPlans, setIntroPlans] = useState<IntroAgendaPlan[]>([]);
+  const [introSavedAt, setIntroSavedAt] = useState<string | null>(null);
+  const introPublication = useRef(0);
   const [clientClassReady, setClientClassReady] = useState(false);
   const [clientDogsKnown, setClientDogsKnown] = useState(false);
   const [clientProgramsKnown, setClientProgramsKnown] = useState(false);
@@ -399,7 +402,7 @@ function CalendarContent() {
   const loadClientClassContext = useCallback(async () => {
     const run = ++clientClassLoadRun.current;
     const current = () => clientClassLoadRun.current === run;
-    if (!user || isAdmin) {
+    if (!user || isStaff) {
       setClientClassReady(false);
       return;
     }
@@ -415,13 +418,19 @@ function CalendarContent() {
     };
     // Local reads are independent of connectivity and of the online RSVP gate.
     const revision = clientProgramPublication.current;
+    const introRevision = introPublication.current;
     try {
-      const [dogs, programs] = await Promise.all([
+      const [dogs, programs, intro] = await Promise.all([
         readClientDogs(userId),
         readClientPrograms(userId),
+        readClientIntroAgenda(userId),
       ]);
       if (!current()) return;
       if (dogs) applyDogs(dogs.data);
+      if (intro && introPublication.current === introRevision) {
+        setIntroPlans(intro.data);
+        setIntroSavedAt(intro.saved_at);
+      }
       if (programs && clientProgramPublication.current === revision) {
         setClientEnrollments(programs.data);
         setClientProgramsSavedAt(programs.saved_at);
@@ -430,23 +439,21 @@ function CalendarContent() {
 
       // An RSVP/intro plan is still online-only. A saved enrollment never
       // authorizes it. Refresh programs through the one canonical writer.
-      const [freshDogs, , plans] = await Promise.all([
+      const [freshDogs] = await Promise.all([
         syncClientDogRows(userId),
         syncClientPrograms(userId),
-        getMyIntroAgendaPlans(userId, todayKey(), toLocalDateKey(new Date(Date.now() + 120 * 86400000))),
+        syncClientIntroAgenda(userId),
       ]);
       if (!current()) return;
       const latestRevision = clientProgramPublication.current;
       const stored = await readClientPrograms(userId);
       if (!current()) return;
       if (!stored) throw new Error('No committed program snapshot.');
-      if (plans.some(plan => plan.user_id !== userId)) throw new Error('Unexpected agenda owner.');
       applyDogs(freshDogs);
       if (clientProgramPublication.current === latestRevision) {
         setClientEnrollments(stored.data);
         setClientProgramsSavedAt(stored.saved_at);
       }
-      setIntroPlans(plans);
       setClientProgramsKnown(true);
       setClientClassReady(true);
     } catch (cause) {
@@ -455,27 +462,40 @@ function CalendarContent() {
       setClientClassError('No pudimos verificar las inscripciones y respuestas. Conéctate para agendar.');
       devWarn('calendar: failed to load client class context', cause);
     }
-  }, [isAdmin, user?.id]);
+  }, [isStaff, user?.id]);
 
   useFocusEffect(useCallback(() => {
-    const unsubscribe = user && !isAdmin ? subscribeClientPrograms(user.id, snapshot => {
+    const unsubscribe = user && !isStaff ? subscribeClientPrograms(user.id, snapshot => {
       clientProgramPublication.current += 1;
       setClientEnrollments(snapshot.data);
       setClientProgramsSavedAt(snapshot.saved_at);
       setClientProgramsKnown(true);
     }) : null;
+    const unsubscribeIntro = user && !isStaff ? subscribeClientIntroAgenda(user.id, snapshot => {
+      introPublication.current += 1;
+      setIntroPlans(snapshot.data);
+      setIntroSavedAt(snapshot.saved_at);
+    }) : null;
     void loadClientClassContext();
-    return () => { clientClassLoadRun.current += 1; unsubscribe?.(); };
-  }, [loadClientClassContext, user?.id, isAdmin]));
+    return () => { clientClassLoadRun.current += 1; unsubscribe?.(); unsubscribeIntro?.(); };
+  }, [loadClientClassContext, user?.id, isStaff]));
 
   async function saveIntroClassChoice(classDate: string, status: IntroAgendaStatus) {
     if (!user || !selectedClientDogId || classActionBusy || !clientClassReady) return;
     setClassActionBusy(true);
+    const run = clientClassLoadRun.current;
+    let serverConfirmed = false;
     try {
-      const saved = await saveMyIntroAgendaPlan(selectedClientDogId, classDate, status);
-      const next = [...introPlans.filter(p => p.id !== saved.id), saved];
-      setIntroPlans(next);
-      const reminder = await syncIntroAgendaLocalReminder(user.id, classDate, next);
+      const saved = await saveClientIntroAgenda(user.id, selectedClientDogId, classDate, status);
+      serverConfirmed = true;
+      if (clientClassLoadRun.current !== run) return;
+      if (!saved) {
+        setClientClassReady(false);
+        Alert.alert('Respuesta guardada en UCAPSA', 'La copia del dispositivo y el recordatorio están pendientes de actualizar. No necesitas repetir la acción.');
+        return;
+      }
+      const reminder = await syncIntroAgendaLocalReminder(user.id, classDate, saved.data);
+      if (clientClassLoadRun.current !== run) return;
       Alert.alert(
         status === 'cancelled' ? 'Visita retirada' : 'Agenda actualizada',
         status === 'cancelled'
@@ -489,7 +509,13 @@ function CalendarContent() {
         Alert.alert('Aviso de recordatorio', 'Tu visita quedó guardada, pero no pudimos activar el aviso en este dispositivo. Revisa los permisos y las preferencias de notificación.');
       }
     } catch (cause) {
-      Alert.alert('No se guardó', cause instanceof Error ? cause.message : 'Revisa tu conexión e intenta nuevamente.');
+      if (clientClassLoadRun.current !== run) return;
+      if (serverConfirmed) {
+        devWarn('calendar: confirmed visit reminder unavailable', cause);
+        Alert.alert('Respuesta guardada en UCAPSA', 'No pudimos actualizar el recordatorio. No necesitas repetir la acción.');
+      } else {
+        Alert.alert('No se pudo confirmar', cause instanceof Error ? cause.message : 'Revisa tu conexión e intenta nuevamente.');
+      }
     } finally {
       setClassActionBusy(false);
     }
@@ -739,6 +765,7 @@ function CalendarContent() {
 
         {!isAdmin && isOfflineDataStale(agendaSavedAt) ? <OfflineDataNotice savedAt={agendaSavedAt} label="Actualiza tu agenda: lleva más de 72 horas sin sincronizar" onRetry={() => void onRefresh()} premium={isPremium} /> : null}
         {!isAdmin && isOfflineDataStale(classesSavedAt) ? <OfflineDataNotice savedAt={classesSavedAt} label="Actualiza los horarios: llevan más de 72 horas sin sincronizar" onRetry={() => void onRefresh()} premium={isPremium} /> : null}
+        {!isStaff && isOfflineDataStale(introSavedAt) ? <OfflineDataNotice savedAt={introSavedAt} label="Actualiza tu agenda personal: lleva más de 72 horas sin sincronizar" onRetry={() => void loadClientClassContext()} premium={isPremium} /> : null}
         {!isAdmin && isOfflineDataStale(announcementsSavedAt) ? <OfflineDataNotice savedAt={announcementsSavedAt} label="Actualiza los avisos: llevan más de 72 horas sin sincronizar" onRetry={() => void onRefresh()} premium={isPremium} /> : null}
         {!isAdmin && hasClientSyncWarning ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void onRefresh()} premium={isPremium} /> : null}
 
@@ -986,8 +1013,8 @@ function CalendarContent() {
                               ) : introClass ? (
                                 <>
                                   <Text style={styles.clientClassHint}>Puppy inicial · sábado 10:00. Disponible sin inscripción; no otorga pase ni asistencia.</Text>
-                                  <Text style={styles.clientClassHint}>Estado: {!clientClassReady ? 'Sin verificar' : plan?.status === 'planned' ? 'Agendada, sin confirmar'
-                                    : plan?.status === 'yes' ? 'Sí asistiré' : plan?.status === 'no' ? 'No asistiré' : 'No agendada'}</Text>
+                                  <Text style={styles.clientClassHint}>Estado: {!introSavedAt ? 'Sin descargar' : plan?.status === 'planned' ? 'Agendada, sin confirmar'
+                                    : plan?.status === 'yes' ? 'Sí asistiré' : plan?.status === 'no' ? 'No asistiré' : 'No agendada'}{introSavedAt && !clientClassReady ? ' · Última copia guardada' : ''}</Text>
                                   <Pressable accessibilityRole="button" disabled={!available} style={[styles.clientActionButton, !available && styles.clientDisabled]}
                                     onPress={() => void saveIntroClassChoice(occurrence.dateKey, plan && plan.status !== 'cancelled' ? 'cancelled' : 'planned')}>
                                     <Text style={styles.clientActionText}>{plan && plan.status !== 'cancelled' ? 'Quitar de mi agenda' : 'Agendar visita'}</Text>

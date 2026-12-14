@@ -5,6 +5,7 @@ import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import { clearAttendanceRefreshIds, readAttendanceRefreshIds, readAttendanceOutboxStrict } from './attendance-outbox.service';
 import { readPendingPracticeSessionsStrict } from './practice-outbox.service';
 import type { Announcement, Membership, MyPaymentOverview } from '../types/app.types';
+import { syncClientIntroAgenda } from './client-intro-agenda.repository';
 import { syncClientAnnouncements } from './client-announcements.repository';
 import { flushPendingAttendanceOperations } from './attendance-sync.service';
 import { getMyMemberVisits } from './client-activity.service';
@@ -55,6 +56,7 @@ async function cacheCalendar(userId: string): Promise<void> {
   const results = await Promise.allSettled([
     syncClientCalendar(userId),
     syncClientClassSchedules(userId),
+    syncClientIntroAgenda(userId),
   ]);
   const failure = results.find(result => result.status === 'rejected');
   if (failure?.status === 'rejected') throw failure.reason;

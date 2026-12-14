@@ -65,6 +65,7 @@ const CACHE_PREFIX = 'ucapsa:client-read:v1:';
 export const clientReadKeys = {
   announcements: 'announcements',
   announcementFeed: 'announcement-feed',
+  introAgenda: 'intro-agenda',
   calendarAgenda: 'calendar-agenda',
   calendarEvents: 'calendar-events',
   calendarEventCancellations: 'calendar-event-cancellations',
