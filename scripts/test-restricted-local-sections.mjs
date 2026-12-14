@@ -41,6 +41,7 @@ m['../../services/client-account-summary.repository']={...repo('ClientMembership
 m['../../services/memberships.domain']=load('src/services/memberships.domain.ts');
 m['../../utils/paymentPresentation']=load('src/utils/paymentPresentation.ts');
 m['../../services/practice-activity.service']=repo('ClientPractice','practice');
+m['./LocalPracticeCapture']={LocalPracticeCapture:'LocalPracticeCapture'};
 const component=load('src/components/layout/LocalCustomerReadSections.tsx',m).LocalCustomerReadSections;
 const text=node=>typeof node==='string'||typeof node==='number'?String(node):Array.isArray(node)?node.map(text).join(' '):typeof node?.type==='function'?text(node.type(node.props)):node?.props?text(node.props.children):'';
 const render=section=>text(component({userId:'A',section}));

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 const load=(path,modules={})=>{
- const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,
+ const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true,jsx:ts.JsxEmit.ReactJSX}}).outputText,
  {exports,require:n=>{assert.ok(n in modules,n);return modules[n]},Date,Promise,Error,setTimeout,clearTimeout,console});return exports;
 };
 const memory=new Map();let failHistory=false,failQueue=false,failReceipt=false,account='A',generation=0,serverDown=false,serverRows=[],rpcCalls=0,fetchCalls=0,seq=0;
@@ -51,3 +51,89 @@ assert.equal((await outbox.readPendingPracticeSessionsStrict('A')).length,0);
 stop();
 assert.ok(updates.some(u=>u.data?.entries.some(x=>x.syncStatus==='pending')));
 console.log('PASS: practice durable receipt, cold reopen, no resend, account pin, disk failure, full paginated history, one flight, observer');
+
+// Restricted capture uses the same operation builder, outbox and confirmed
+// history. It never calls the backend, even if a network is present.
+let grant={user:{id:'A'},role:'member'};
+const row={enrollment:{id:'e',user_id:'A',dog_id:'d',dog_name:'Bongo',status:'active'},program:{name:'Comandos'}};
+let rows=[row],localScope='A',readCount=0,changeDuringSecondRead=false;
+const capture=load('src/services/practice-capture.service.ts',{
+ './offline-identity.service':{readVerifiedLocalUser:async()=>grant},
+ './client-programs.repository':{readClientPrograms:async()=>{readCount++;if(changeDuringSecondRead&&readCount===2)grant=null;return {scope:localScope,saved_at:'2020-01-01T00:00:00Z',data:rows}}},
+ './client-read-cache.service':{getClientCacheGeneration:()=>generation,assertClientCacheGeneration:(id,v)=>{if(v!==generation)throw Error('invalidated')}},
+ './programs.domain':load('src/services/programs.domain.ts'),
+ '../utils/offline-id.utils':{createOfflineUuid:()=> 'event-'+(++seq)},
+ './practice-outbox.service':outbox,'./practice.domain':domain,
+});
+const draft=capture.beginOfflinePractice('A','e');
+const submission={...draft,completedAt:new Date().toISOString(),difficulty:'good',note:'Práctica offline'};
+const beforeCapture=rpcCalls;
+failQueue=true;await assert.rejects(capture.queueOfflinePractice(submission),/guardar/);
+failQueue=false;
+await Promise.all([capture.queueOfflinePractice(submission),capture.queueOfflinePractice(submission)]);
+let queued=await outbox.readPendingPracticeSessionsStrict('A');
+assert.equal(queued.length,1,'retry and simultaneous save share the same event');
+assert.equal(queued[0].clientEventId,draft.clientEventId);
+assert.equal(queued[0].completedAt,submission.completedAt);
+assert.equal(queued[0].dogName,'Bongo');
+assert.equal(rpcCalls,beforeCapture,'local write must not call remote');
+repo=activity();assert.ok((await repo.getCachedMyPracticeActivity('A')).entries.some(x=>x.clientEventId===draft.clientEventId&&x.syncStatus==='pending'));
+grant={user:{id:'B'},role:'member'};await assert.rejects(capture.queueOfflinePractice(submission),/cuenta/);
+grant={user:{id:'A'},role:'trainer'};await assert.rejects(capture.queueOfflinePractice(submission),/cuenta/);
+grant={user:{id:'A'},role:'member'};localScope='B';await assert.rejects(capture.queueOfflinePractice(submission),/inscripción/);
+localScope='A';rows=[{...row,enrollment:{...row.enrollment,status:'cancelled'}}];await assert.rejects(capture.queueOfflinePractice(submission),/inscripción/);
+rows=[{...row,enrollment:{...row.enrollment,user_id:'B'}}];await assert.rejects(capture.queueOfflinePractice(submission),/inscripción/);
+rows=[row];generation++;await assert.rejects(capture.queueOfflinePractice(submission),/invalidated/);
+grant={user:{id:'A'},role:'member'};readCount=0;changeDuringSecondRead=false;
+const revokedDraft={...capture.beginOfflinePractice('A','e'),completedAt:new Date().toISOString(),difficulty:'good',note:''};
+// Simulate identity revocation between selecting an enrollment and the disk commit.
+let grantReads=0;const revoked=load('src/services/practice-capture.service.ts',{
+ './offline-identity.service':{readVerifiedLocalUser:async()=>++grantReads===1?grant:null},
+ './client-programs.repository':{readClientPrograms:async()=>({scope:'A',data:[row]})},
+ './client-read-cache.service':{getClientCacheGeneration:()=>generation,assertClientCacheGeneration:(id,v)=>{if(v!==generation)throw Error('invalidated')}},
+ './programs.domain':load('src/services/programs.domain.ts'),'../utils/offline-id.utils':{createOfflineUuid:()=> 'revoked'},
+ './practice-outbox.service':outbox,'./practice.domain':domain,
+});
+await assert.rejects(revoked.queueOfflinePractice(revokedDraft),/cuenta/);
+assert.equal((await outbox.readPendingPracticeSessionsStrict('A')).length,1);assert.equal(rpcCalls,beforeCapture);
+account='A';await sync.flushPendingPracticeSessions('A');assert.equal(rpcCalls,beforeCapture+1);
+await repo.getMyPracticeActivity('A');assert.equal((await outbox.readPendingPracticeSessionsStrict('A')).length,0);
+assert.ok((await repo.getCachedMyPracticeActivity('A')).entries.some(x=>x.clientEventId===draft.clientEventId&&x.syncStatus==='synced'));
+console.log('PASS: verified local-only practice capture, old snapshot, stable retry, account/revocation/cancellation gates, same RPC after recovery');
+
+
+// Exercise real React form callbacks (not just the service). The sync lock
+// is synchronous and the retry keeps the original immutable submission.
+const slots=[];let idx=0,effectMounted=false;
+const react={
+ useState(initial){const i=idx++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>slots[i]=v]},
+ useRef(initial){const i=idx++;if(!(i in slots))slots[i]={current:initial};return slots[i]},
+ useEffect(fn){if(!effectMounted){effectMounted=true;fn()}},
+};
+const jsx=(type,props)=>({type,props});
+let submitted=[],failure=true;
+const form=load('src/components/layout/LocalPracticeCapture.tsx',{
+ react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},
+ 'react-native':{Pressable:'Pressable',Text:'Text',TextInput:'TextInput',View:'View',StyleSheet:{create:x=>x}},
+ '../../constants/brand':{ucapsaBrand:{colors:{}}},'../../hooks/useRestrictedSnapshot':{useRestrictedSnapshot:()=>({scope:'A',data:[row]})},
+ '../../services/client-programs.repository':{},'../../services/programs.domain':load('src/services/programs.domain.ts'),
+ '../../services/practice-capture.service':{...capture,queueOfflinePractice:async input=>{submitted.push(input);if(failure)throw Error('disk full')}},
+ '../../lib/client-diagnostics':diag,
+}).LocalPracticeCapture;
+const nodes=v=>Array.isArray(v)?v.flatMap(nodes):v?.props?[v,...nodes(v.props.children)]:[];
+const label=v=>Array.isArray(v)?v.map(label).join(''):v?.props?label(v.props.children):typeof v==='string'?v:'';
+const render=()=>{idx=0;return nodes(form({userId:'A'}))};
+const button=(tree,pattern)=>tree.find(v=>v.type==='Pressable'&&pattern.test(label(v)));
+const tick=async()=>{for(let i=0;i<12;i++)await Promise.resolve()};
+button(render(),/Practicar con Bongo/).props.onPress();
+button(render(),/^Bien$/).props.onPress();
+render().find(v=>v.type==='TextInput').props.onChangeText('Nota');
+const save=button(render(),/^Guardar práctica$/).props.onPress;
+save();save();await tick();
+assert.equal(submitted.length,1,'double tap blocked before state renders');
+assert.ok(render().some(v=>label(v).includes('disk full')));
+assert.equal(render().find(v=>v.type==='TextInput').props.editable,false);
+failure=false;button(render(),/Reintentar guardado/).props.onPress();await tick();
+assert.equal(submitted.length,2);assert.equal(submitted[0],submitted[1],'retry submits exactly the frozen original object');
+assert.ok(render().some(v=>label(v).includes('Pendiente de sincronizar')));
+console.log('PASS: actual restricted form callbacks, synchronous double-tap lock, frozen retry and honest pending feedback');

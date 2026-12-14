@@ -19,6 +19,7 @@ import { readClientMembershipSummary, subscribeClientMembershipSummary, readClie
 import { getMembershipStatusLabel, formatDate } from '../../services/memberships.domain';
 import { money } from '../../utils/paymentPresentation';
 
+import { LocalPracticeCapture } from './LocalPracticeCapture';
 import { readClientPractice, subscribeClientPractice } from '../../services/practice-activity.service';
 
 export type RestrictedSection = 'account'|'calendar'|'announcements'|'dogs'|'membership'|'payments'|'practice';
@@ -102,6 +103,7 @@ function LocalPractice({userId}:{userId:string}) {
   const activity=snapshot?.data;
   return <>
     <Text style={styles.heading}>Prácticas</Text>
+    <LocalPracticeCapture key={userId} userId={userId}/>
     <SourceStatus snapshot={activity?.savedAt?{saved_at:activity.savedAt,legacy:!activity.complete}:null} label="Historial de prácticas" />
     {activity?.queueUnavailable?<Text style={styles.muted}>No se pudo consultar la cola local. Tus registros no se borraron.</Text>:null}
     {activity?.entries.length===0&&activity.complete&&!activity.queueUnavailable?<Text style={styles.muted}>Sin prácticas en la última copia guardada.</Text>:null}

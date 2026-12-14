@@ -96,9 +96,10 @@ async function writePendingPracticeSessions(userId: string, items: PendingPracti
   }
 }
 
-export async function enqueuePendingPractice(item: PendingPracticeSession) {
+export async function enqueuePendingPractice(item: PendingPracticeSession, beforeCommit?: () => Promise<void>) {
   return serializePracticeMutation(item.userId, async () => {
     const current = await readPendingPracticeSessionsStrict(item.userId);
+    await beforeCommit?.();
     if (current.some((candidate) => candidate.clientEventId === item.clientEventId)) return;
     await writePendingPracticeSessions(item.userId, [...current, item]);
   });

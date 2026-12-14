@@ -9,7 +9,7 @@ import {
 } from '../utils/async.utils';
 import { createOfflineUuid } from '../utils/offline-id.utils';
 import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
-import { startOfLocalWeek } from './practice.domain';
+import { startOfLocalWeek, buildPracticeOperation } from './practice.domain';
 import {
   enqueuePendingPractice as enqueuePending,
   readPendingPracticeSessions as readPending,
@@ -138,27 +138,12 @@ export async function saveMyPracticeSession(input: {
   const completedAt = new Date();
   const startedAt = new Date(input.startedAt);
   const normalizedStartedAt = Number.isNaN(startedAt.getTime()) ? completedAt : startedAt;
-  const durationSeconds = Math.max(
-    0,
-    Math.round((completedAt.getTime() - normalizedStartedAt.getTime()) / 1000),
-  );
   const clientEventId = createClientEventId();
-
-  const pending: PendingPracticeSession = {
-    version: 1,
-    userId: input.userId,
-    clientEventId,
-    dogId: input.dogId ?? null,
-    dogName: input.dogName?.trim() || null,
-    enrollmentId: input.enrollmentId,
-    startedAt: normalizedStartedAt.toISOString(),
+  const pending = buildPracticeOperation({
+    ...input, clientEventId,
+    startedAt: new Date(Math.min(normalizedStartedAt.getTime(), completedAt.getTime())).toISOString(),
     completedAt: completedAt.toISOString(),
-    difficulty: input.difficulty,
-    note: input.note?.trim() || null,
-    durationSeconds,
-    state: 'pending',
-    message: null,
-  };
+  });
 
   await enqueuePending(pending);
 
