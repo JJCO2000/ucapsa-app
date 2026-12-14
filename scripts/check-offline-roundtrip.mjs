@@ -72,7 +72,7 @@ must('src/services/client-offline-sync.service.ts', /refreshClientProgramRows\(u
 must('src/services/client-offline-sync.service.ts', /cacheCalendar\(userId\)/, 'El warm offline dejó de preparar Calendario.');
 must('src/services/client-offline-sync.service.ts', /syncClientCalendar\(userId\)/, 'El warm offline debe usar el repositorio de agenda.');
 must('src/services/client-calendar.repository.ts', /writeClientResource\(userId, clientReadKeys\.calendarAgenda/, 'Eventos y cancelaciones deben persistirse juntos.');
-must('src/services/client-offline-sync.service.ts', /clientReadKeys\.calendarClasses/, 'El warm offline dejó de guardar clases del Calendario.');
+must('src/services/client-offline-sync.service.ts', /syncClientClassSchedules\(userId\)/, 'El warm offline dejó de guardar clases del Calendario.');
 must('src/services/client-offline-sync.service.ts', /getMyMemberVisits\(userId\)/, 'El warm offline dejó de preparar visitas de socio.');
 must('src/services/client-offline-sync.service.ts', /flushPendingClientWrites\(userId\)[\s\S]*await Promise\.allSettled\(\[[\s\S]*syncClientProgramRows\(userId\)[\s\S]*cachePracticeActivity\(userId\)/, 'El warm offline dejó de refrescar actividad después de vaciar las colas.');
 must('src/services/client-offline-sync.service.ts', /flushPendingAttendanceOperations/, 'El warm offline dejó de reintentar asistencias y visitas.');
@@ -214,7 +214,7 @@ for (const rel of ['src/app/client/member-visits.tsx', 'src/app/client/activity-
 
 must('src/app/(tabs)/calendar.tsx', /readClientCalendar\(cacheScope\)/, 'Calendario debe leer la agenda guardada.');
 must('src/app/(tabs)/calendar.tsx', /subscribeClientCalendar\(cacheScope,[\s\S]*setEventAgenda\(snapshot.data\)/, 'Calendario debe observar los cambios persistidos.');
-must('src/app/(tabs)/calendar.tsx', /readClientResource<CalendarClassesOfflineSnapshot>\(cacheScope, clientReadKeys\.calendarClasses\)/, 'Calendario dejó de hidratar clases guardadas.');
+must('src/app/(tabs)/calendar.tsx', /readClientClassSchedules\(cacheScope\)/, 'Calendario dejó de hidratar clases guardadas.');
 must('src/app/(tabs)/calendar.tsx', /getCachedMyPracticeActivity/, 'Calendario dejó de hidratar prácticas guardadas.');
 must('src/app/(tabs)/calendar.tsx', /const staleSource =[\s\S]*if \(staleSource\)[\s\S]*setUsingSavedData\(true\)/, 'Calendario dejó de activar el aviso sólo después de fallos remotos reales.');
 

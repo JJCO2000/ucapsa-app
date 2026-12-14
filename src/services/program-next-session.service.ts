@@ -1,10 +1,6 @@
 import type { ProgramClassCancellation, ProgramEnrollmentWithDetails, ProgramSchedule } from '../types/app.types';
-import { getProgramClassCancellations } from './program-cancellations.service';
-import {
-  getProgramScheduleFromTimeline,
-  getProgramScheduleTimeline,
-} from './program-schedules.service';
-import { isProgramScheduleActiveOnDate } from './programs.domain';
+import { readClientClassSchedules, syncClientClassSchedules } from './client-class-schedules.repository';
+import { getProgramScheduleFromTimeline, isProgramScheduleActiveOnDate } from './programs.domain';
 
 export type ProgramNextSession = {
   enrollmentId: string;
@@ -115,19 +111,19 @@ export function resolveNextProgramSessionAcrossEnrollments(
   return candidates[0] ?? null;
 }
 
-export async function getProgramSessionContext(): Promise<ProgramSessionContext> {
-  const [timeline, cancellations] = await Promise.all([
-    getProgramScheduleTimeline(),
-    getProgramClassCancellations(),
-  ]);
-  return { timeline, cancellations };
+export async function readLocalNextProgramSessions(userId: string, rows: ProgramEnrollmentWithDetails[], fromDate = new Date()) {
+  const snapshot = await readClientClassSchedules(userId);
+  if (!snapshot) return null;
+  return { sessions: resolveNextProgramSessions(rows, { timeline: snapshot.data.schedules, cancellations: snapshot.data.cancellations }, fromDate),
+    savedAt: snapshot.saved_at, legacy: snapshot.legacy };
 }
 
 export async function getCanonicalNextProgramSessions(
   rows: ProgramEnrollmentWithDetails[],
+  userId: string,
   fromDate = new Date(),
 ) {
   if (rows.length === 0) return {} as Record<string, ProgramNextSession>;
-  const context = await getProgramSessionContext();
-  return resolveNextProgramSessions(rows, context, fromDate);
+  const snapshot = await syncClientClassSchedules(userId);
+  return resolveNextProgramSessions(rows, { timeline: snapshot.data.schedules, cancellations: snapshot.data.cancellations }, fromDate);
 }

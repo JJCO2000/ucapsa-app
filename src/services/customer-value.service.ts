@@ -20,11 +20,8 @@ import { getMyMembership, isMembershipActiveToday } from './memberships.service'
 import { getMyPaymentOverview } from './payments.service';
 import { getCachedMyPracticeActivity } from './practice.service';
 import { getProfileByUserId } from './profiles.service';
-import {
-  getProgramClassCancellations,
-  getProgramEnrollmentDogName,
-  getProgramScheduleTimeline,
-} from './programs.service';
+import { getProgramEnrollmentDogName } from './programs.service';
+import { syncClientClassSchedules } from './client-class-schedules.repository';
 import { resolveNextProgramSessionAcrossEnrollments } from './program-next-session.service';
 import { getUpcomingOccurrences } from '../utils/events.utils';
 import { syncClientProgramRows } from './client-programs.repository';
@@ -312,8 +309,7 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
     achievementsSource,
     practiceSource,
     eventAgendaSource,
-    timelineSource,
-    cancellationsSource,
+    classScheduleSource,
   ] = await Promise.all([
     safeSource(() => getProfileByUserId(userId)),
     safeSource(() => getMyMembership()),
@@ -323,8 +319,7 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
     safeSource(() => getAchievementsForUser(userId)),
     safeSource(() => getCachedMyPracticeActivity(userId)),
     safeSource(() => syncClientCalendar(userId)),
-    safeSource(() => getProgramScheduleTimeline()),
-    safeSource(() => getProgramClassCancellations()),
+    safeSource(() => syncClientClassSchedules(userId)),
   ]);
 
   const programs = programsSource.value ?? [];
@@ -368,14 +363,14 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
     practice: practiceSource.status === 'ok' ? (practice ? 'ok' : 'missing') : 'error',
     events: eventAgendaSource.status,
     event_cancellations: eventAgendaSource.status,
-    schedules: timelineSource.status,
-    cancellations: cancellationsSource.status,
+    schedules: classScheduleSource.status,
+    cancellations: classScheduleSource.status,
   };
 
-  const nextSession = timelineSource.value && cancellationsSource.value
+  const nextSession = classScheduleSource.value
     ? resolveNextProgramSessionAcrossEnrollments(programs, {
-        timeline: timelineSource.value,
-        cancellations: cancellationsSource.value,
+        timeline: classScheduleSource.value.data.schedules,
+        cancellations: classScheduleSource.value.data.cancellations,
       })
     : null;
 

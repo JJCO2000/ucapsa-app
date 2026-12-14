@@ -120,7 +120,7 @@ must('src/app/(tabs)/classes.tsx', /cacheScopeRef/, 'Clases dejó de limpiar el 
 mustNot('src/app/(tabs)/classes.tsx', /courseStages|CompactRouteCard|RUTA DE|>Tu ruta</, 'Clases volvió a duplicar la ruta de progreso que pertenece a Mi perro.');
 
 must('src/services/program-next-session.service.ts', /getProgramScheduleFromTimeline/, 'La próxima sesión dejó de respetar versiones de horario.');
-must('src/services/program-next-session.service.ts', /getProgramClassCancellations/, 'La próxima sesión dejó de consultar cancelaciones activas.');
+must('src/services/program-next-session.service.ts', /syncClientClassSchedules/, 'La próxima sesión debe consultar horarios y cancelaciones persistidos en el mismo repositorio.');
 must('src/services/program-next-session.service.ts', /resolveNextProgramSessionAcrossEnrollments/, 'Falta el selector canónico de próxima sesión entre inscripciones.');
 must('src/app/(tabs)/classes.tsx', /getCanonicalNextProgramSessions/, 'Clases dejó de usar el selector canónico de próxima sesión.');
 must('src/app/client/class-detail.tsx', /getCanonicalNextProgramSessions/, 'Detalle de clase dejó de usar el selector canónico de próxima sesión.');

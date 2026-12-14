@@ -22,12 +22,12 @@ function unique(rows: { id: string }[]) { return new Set(rows.map(row => row.id)
 
 // Whitelist the persisted fields; do not serialize administrative notes, author IDs,
 // nested server relations or fields added to the backend in the future.
-export function validatePublicClasses(value: unknown): PublicClassesBundle {
+export function validateClassesBundle(value: unknown, publicOnly: boolean): PublicClassesBundle {
   if (!value || typeof value !== 'object') throw Error('Invalid public classes bundle');
   const { programs, schedules, versions, cancellations } = value as PublicClassesBundle;
   if (![programs, schedules, versions, cancellations].every(Array.isArray)) throw Error('Invalid public classes collections');
-  if (!programs.every(p => p && text(p.id) && text(p.code) && text(p.name) && p.is_active === true)
-    || !schedules.every(s => validSchedule(s) && s.is_active === true && text(s.program_id))
+  if (!programs.every(p => p && text(p.id) && text(p.code) && text(p.name) && typeof p.is_active === 'boolean' && (!publicOnly || p.is_active))
+    || !schedules.every(s => validSchedule(s) && (!publicOnly || s.is_active) && text(s.program_id))
     || !versions.every(v => validSchedule(v) && text(v.schedule_id) && v.retired_at === null && dateKey(v.effective_from)
       && (v.effective_to === null || dateKey(v.effective_to) && v.effective_to >= v.effective_from))
     || !cancellations.every(c => c && text(c.id) && text(c.schedule_id) && dateKey(c.cancellation_date) && c.restored_at === null)) throw Error('Invalid public classes rows');
@@ -56,6 +56,10 @@ export function validatePublicClasses(value: unknown): PublicClassesBundle {
     versions: versions.map(v => ({ id:v.id, schedule_id:v.schedule_id, effective_from:v.effective_from, effective_to:v.effective_to, name:v.name, day_of_week:v.day_of_week, start_time:v.start_time, repeat_type:v.repeat_type, cycle_start_date:v.cycle_start_date, sequence_order:v.sequence_order, is_active:v.is_active, created_at:v.created_at, retired_at:null, change_note:null, created_by:null, retired_by:null })),
     cancellations: cancellations.map(c => ({ id:c.id, schedule_id:c.schedule_id, cancellation_date:c.cancellation_date, reason:c.reason, announcement_id:null, created_by:null, restored_at:null, restored_by:null, created_at:c.created_at, updated_at:c.updated_at })),
   };
+}
+
+export function validatePublicClasses(value: unknown): PublicClassesBundle {
+  return validateClassesBundle(value, true);
 }
 
 export function projectPublicClasses(bundle: PublicClassesBundle): CalendarClassesOfflineSnapshot {

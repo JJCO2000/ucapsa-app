@@ -16,7 +16,6 @@ import {
   createMembershipOfflineSummary,
   createPaymentOfflineSummary,
   writeClientResource,
-  type CalendarClassesOfflineSnapshot,
 } from './client-read-cache.service';
 import { type BasicDog } from './dogs.service';
 import { syncClientCalendar } from './client-calendar.repository';
@@ -25,11 +24,7 @@ import { getMyMembership } from './memberships.service';
 import { getMyPaymentOverview } from './payments.service';
 import { flushPendingPracticeSessions, getMyPracticeActivity } from './practice.service';
 import { flushPendingValueExposures } from './value-exposure-outbox.service';
-import {
-  getProgramClassCancellations,
-  getProgramScheduleTimeline,
-  getPrograms,
-} from './programs.service';
+import { syncClientClassSchedules } from './client-class-schedules.repository';
 
 export type OfflineWarmResult = {
   attendanceWork: AttendanceWorkResult;
@@ -64,15 +59,9 @@ async function cacheAnnouncements(userId: string): Promise<Announcement[]> {
 }
 
 async function cacheCalendar(userId: string): Promise<void> {
-  const generation = getClientCacheGeneration(userId);
   const results = await Promise.allSettled([
     syncClientCalendar(userId),
-    Promise.all([getPrograms(), getProgramScheduleTimeline(), getProgramClassCancellations()])
-      .then(async ([programs, schedules, cancellations]) => {
-        const classes: CalendarClassesOfflineSnapshot = { programs, schedules, cancellations };
-        assertClientCacheGeneration(userId, generation);
-        await writeClientResource(userId, clientReadKeys.calendarClasses, classes, true, generation);
-      }),
+    syncClientClassSchedules(userId),
   ]);
   const failure = results.find(result => result.status === 'rejected');
   if (failure?.status === 'rejected') throw failure.reason;

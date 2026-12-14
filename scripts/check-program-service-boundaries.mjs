@@ -166,10 +166,10 @@ for (const [name, text] of [
   }
 }
 
-if (!/from ['"]\.\/program-cancellations\.service['"]/.test(nextSession)
-    || !/from ['"]\.\/program-schedules\.service['"]/.test(nextSession)
-    || !/from ['"]\.\/programs\.domain['"]/.test(nextSession)) {
-  throw new Error('Program next-session must consume focused cancellation/schedule/domain modules.');
+if (!/from ['"]\.\/client-class-schedules\.repository['"]/.test(nextSession)
+    || !/from ['"]\.\/programs\.domain['"]/.test(nextSession)
+    || /from ['"]\.\/program-(?:cancellations|schedules)\.service['"]/.test(nextSession)) {
+  throw new Error('Program next-session must consume the canonical persisted schedule/cancellation repository and domain rules.');
 }
 
 if (!/from ['"]\.\/program-attendance\.service['"]/.test(attendanceSync)) {

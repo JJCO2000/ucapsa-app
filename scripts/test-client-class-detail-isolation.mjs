@@ -38,6 +38,7 @@ function harness({userId='A',enrollmentId='class-A',writeFail=false}={}) {
     setLoadedForKey:v=>state.loadedForKey=v,
     setNextSession:v=>state.nextSession=v,
     setSessionWarning:v=>state.warning=v,
+    setScheduleStale:()=>{},isOfflineDataStale:()=>false,
     setLoading:v=>state.loading=v,
     setError:v=>state.error=v,
     setSavedAt:v=>state.savedAt=v,
@@ -48,6 +49,7 @@ function harness({userId='A',enrollmentId='class-A',writeFail=false}={}) {
       if(writeFail)throw Error('cache-write');
       writes.push({userId,key:'programs',rows});return {data:rows,saved_at:'recent'};
     });},
+    readLocalNextProgramSessions:async()=>null,
     getCanonicalNextProgramSessions:()=>{const d=deferred();sessions.push(d);return d.promise;},
     writeClientResource:async(userId,key,rows)=>{
       writes.push({userId,key,rows});

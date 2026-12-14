@@ -175,7 +175,7 @@ const coordinator = load('src/services/client-offline-sync.service.ts', {
     if(addDuringRepair) {addDuringRepair=false;await outbox.acknowledgeAttendanceOperation(A,lateId);}
   }},
   './client-competition.service':{refreshMyCompetitionAccount:async()=>({data:{seasons:[],dogs:[]}})}, './client-read-cache.service':{...cache,sanitizeProgramRowsForCache:rows=>rows},
-  './client-dogs.repository':{syncClientDogRows:async()=>[]}, './client-calendar.repository':{syncClientCalendar:async()=>({data:{events:[],cancellations:[]}})},
+  './client-dogs.repository':{syncClientDogRows:async()=>[]}, './client-calendar.repository':{syncClientCalendar:async()=>({data:{events:[],cancellations:[]}})}, './client-class-schedules.repository':{syncClientClassSchedules:async()=>({data:{programs:[],schedules:[],cancellations:[]}})},
   './home-cache.service':{createHomeCacheSource:data=>({data}),mergeHomeCache:async()=>{if(failingDisk)throw Error('disk full')}},
   './memberships.service':{getMyMembership:async()=>null},'./payments.service':{getMyPaymentOverview:async()=>({})},
   './practice.service':{flushPendingPracticeSessions:async()=>0,getMyPracticeActivity:async()=>({source:'remote'})},

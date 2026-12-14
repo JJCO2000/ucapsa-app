@@ -77,11 +77,11 @@ function harness(saved){
   const publication={current:0}, run={current:0}, noop=()=>{};
   const exports={};
   vm.runInNewContext(js,{
-    exports,Promise,Error,cacheScope:'A',clientAgenda:true,isStaff:false,isAdmin:false,user:{id:'A'},calendarLoadRun:run,agendaPublication:publication,
+    exports,Promise,Error,cacheScope:'A',clientAgenda:true,isStaff:false,isAdmin:false,user:{id:'A'},calendarLoadRun:run,agendaPublication:publication,classPublication:{current:0},
     setError:v=>state.error=v,setClassLoadWarning:noop,setAdminRosterWarning:noop,setPartialLoadWarning:noop,setPracticeLoadWarning:noop,setUsingSavedData:noop,
-    readClientCalendar:async()=>saved,readClientResource:async()=>null,clientReadKeys:{announcements:'announcements',calendarClasses:'classes'},getCachedMyPracticeActivity:async()=>null,
-    setCalendarSources:v=>state.sources=typeof v==='function'?v(state.sources):v,setEventAgenda:v=>state.agenda=v,setAgendaSavedAt:noop,setAnnouncements:noop,setPrograms:noop,setProgramSchedules:noop,setClassCancellations:noop,setPracticeActivity:noop,setSavedAt:noop,setLoading:v=>state.loading=v,
-    syncClientCalendar:()=>pending,withOperationTimeout:p=>p,DEFAULT_READ_TIMEOUT_MS:10,getVisibleAnnouncements:async()=>[],getPrograms:async()=>[],getProgramScheduleTimeline:async()=>[],getProgramClassCancellations:async()=>[],getMyPracticeActivity:async()=>null,writeClientResource:async()=>{},setAdminProgramRows:noop,
+    readClientCalendar:async()=>saved,readClientClassSchedules:async()=>null,readClientResource:async()=>null,clientReadKeys:{announcements:'announcements',calendarClasses:'classes'},getCachedMyPracticeActivity:async()=>null,
+    setCalendarSources:v=>state.sources=typeof v==='function'?v(state.sources):v,setEventAgenda:v=>state.agenda=v,setAgendaSavedAt:noop,setClassesSavedAt:noop,setAnnouncements:noop,setPrograms:noop,setProgramSchedules:noop,setClassCancellations:noop,setPracticeActivity:noop,setSavedAt:noop,setLoading:v=>state.loading=v,
+    syncClientCalendar:()=>pending,syncClientClassSchedules:async()=>({data:{programs:[],schedules:[],cancellations:[]}}),withOperationTimeout:p=>p,DEFAULT_READ_TIMEOUT_MS:10,getVisibleAnnouncements:async()=>[],getPrograms:async()=>[],getProgramScheduleTimeline:async()=>[],getProgramClassCancellations:async()=>[],getMyPracticeActivity:async()=>null,writeClientResource:async()=>{},setAdminProgramRows:noop,
     friendlyReadError:x=>String(x),
   });
   return {load:exports.load,state,resolve,reject,publication,run};
