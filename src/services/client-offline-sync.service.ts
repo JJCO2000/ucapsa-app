@@ -11,6 +11,7 @@ import { refreshClientProgramRows } from './client-programs.repository';
 import { refreshCompetitionLeaderboard, refreshMyCompetitionAccount, refreshMyDogCompetition } from './client-competition.service';
 import {
   clientReadKeys,
+  getClientCacheGeneration, assertClientCacheGeneration,
   createMembershipOfflineSummary,
   createPaymentOfflineSummary,
   writeClientResource,
@@ -31,6 +32,7 @@ import {
 } from './programs.service';
 
 export type OfflineWarmResult = {
+  attendanceWork: AttendanceWorkResult;
   announcements: boolean;
   calendar: boolean;
   dogs: boolean;
@@ -51,15 +53,18 @@ export type OfflineWriteFlushResult = Pick<OfflineWarmResult, 'attendanceOutbox'
 };
 
 async function cacheAnnouncements(userId: string): Promise<Announcement[]> {
+  const generation = getClientCacheGeneration(userId);
   const rows = await getVisibleAnnouncements();
+  assertClientCacheGeneration(userId, generation);
   await Promise.all([
-    writeClientResource(userId, clientReadKeys.announcements, rows),
-    mergeHomeCache(userId, { announcements: createHomeCacheSource(rows) }),
+    writeClientResource(userId, clientReadKeys.announcements, rows, true, generation),
+    mergeHomeCache(userId, { announcements: createHomeCacheSource(rows) }, true),
   ]);
   return rows;
 }
 
 async function cacheCalendar(userId: string): Promise<void> {
+  const generation = getClientCacheGeneration(userId);
   const [events, programs, schedules, cancellations] = await Promise.all([
     getVisibleEvents(),
     getPrograms(),
@@ -71,9 +76,10 @@ async function cacheCalendar(userId: string): Promise<void> {
     getVisibleEventOccurrenceCancellations(),
   ]);
 
+  assertClientCacheGeneration(userId, generation);
   const writes: Promise<unknown>[] = [
-    writeClientResource(userId, clientReadKeys.calendarEvents, events),
-    writeClientResource(userId, clientReadKeys.calendarClasses, classes),
+    writeClientResource(userId, clientReadKeys.calendarEvents, events, true, generation),
+    writeClientResource(userId, clientReadKeys.calendarClasses, classes, true, generation),
   ];
 
   const eventCancellation = eventCancellationResult[0];
@@ -83,18 +89,24 @@ async function cacheCalendar(userId: string): Promise<void> {
         userId,
         clientReadKeys.calendarEventCancellations,
         eventCancellation.value,
+        true,
+        generation,
       ),
     );
   } else {
     devWarn('Could not warm event occurrence cancellations for offline calendar.', eventCancellation.reason);
+    await Promise.all(writes);
+    throw eventCancellation.reason;
   }
 
   await Promise.all(writes);
 }
 
 async function cacheDogs(userId: string): Promise<BasicDog[]> {
+  const generation = getClientCacheGeneration(userId);
   const rows = await getMyDogs();
-  await writeClientResource(userId, clientReadKeys.dogs, rows);
+  assertClientCacheGeneration(userId, generation);
+  await writeClientResource(userId, clientReadKeys.dogs, rows, true, generation);
   return rows;
 }
 
@@ -169,24 +181,28 @@ export function refreshAttendanceReads(userId: string): Promise<boolean> {
 }
 
 async function cacheMembership(userId: string): Promise<Membership | null> {
+  const generation = getClientCacheGeneration(userId);
   const membership = await getMyMembership();
+  assertClientCacheGeneration(userId, generation);
   await Promise.all([
-    writeClientResource(userId, clientReadKeys.membership, createMembershipOfflineSummary(membership)),
-    mergeHomeCache(userId, { membership_status: createHomeCacheSource(membership?.status ?? null) }),
+    writeClientResource(userId, clientReadKeys.membership, createMembershipOfflineSummary(membership), true, generation),
+    mergeHomeCache(userId, { membership_status: createHomeCacheSource(membership?.status ?? null) }, true),
   ]);
   return membership;
 }
 
 async function cachePayments(userId: string): Promise<MyPaymentOverview> {
+  const generation = getClientCacheGeneration(userId);
   const overview = await getMyPaymentOverview();
+  assertClientCacheGeneration(userId, generation);
   await Promise.all([
-    writeClientResource(userId, clientReadKeys.paymentSummary, createPaymentOfflineSummary(overview)),
+    writeClientResource(userId, clientReadKeys.paymentSummary, createPaymentOfflineSummary(overview), true, generation),
     mergeHomeCache(userId, {
       payments: createHomeCacheSource({
         attention_total: overview.attention_total,
         legacy_membership_pending: overview.legacy_membership_pending,
       }),
-    }),
+    }, true),
   ]);
   return overview;
 }
@@ -195,7 +211,8 @@ async function cachePracticeActivity(userId: string): Promise<void> {
   // `getMyPracticeActivity` mantiene su propia caché y mezcla cualquier práctica
   // pendiente durable. Se ejecuta después del flush para evitar dos reintentos
   // concurrentes sobre la misma cola.
-  await getMyPracticeActivity(userId);
+  const snapshot = await getMyPracticeActivity(userId);
+  if (snapshot.source !== 'remote') throw new Error('Practice activity refresh did not reach remote source.');
 }
 
 // The same one-shot worker entry point for foreground and a future native
@@ -268,8 +285,15 @@ async function flushClientWritesOnce(userId: string): Promise<OfflineWriteFlushR
  * La interfaz nunca debe esperar esta función: cada recurso se sincroniza de forma
  * independiente y conserva el último valor válido si una petición falla.
  */
-export async function warmClientOfflineData(userId: string): Promise<OfflineWarmResult> {
+const coalesceWarm = createKeyedInFlightCoalescer<OfflineWarmResult>();
+export function warmClientOfflineData(userId: string): Promise<OfflineWarmResult> {
+  return coalesceWarm(userId, () => warmClientOfflineDataOnce(userId));
+}
+
+async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmResult> {
+  const generation = getClientCacheGeneration(userId);
   const result: OfflineWarmResult = {
+    attendanceWork: 'retry',
     announcements: false,
     calendar: false,
     dogs: false,
@@ -284,6 +308,14 @@ export async function warmClientOfflineData(userId: string): Promise<OfflineWarm
     valueExposureOutbox: false,
   };
 
+  const auth = await supabase.auth.getSession();
+  if (auth.error) return result;
+  if (auth.data.session?.user.id !== userId) {
+    result.attendanceWork = 'awaiting_account';
+    return result;
+  }
+
+  assertClientCacheGeneration(userId, generation);
   const dogsTask = cacheDogs(userId);
 
   const tasks = [
@@ -291,14 +323,16 @@ export async function warmClientOfflineData(userId: string): Promise<OfflineWarm
     cacheCalendar(userId).then(() => { result.calendar = true; }),
     dogsTask.then(() => { result.dogs = true; }),
     dogsTask
-      .then((dogs) => cacheCompetition(userId, dogs))
+      .then((dogs) => { assertClientCacheGeneration(userId, generation); return cacheCompetition(userId, dogs); })
       .then(() => { result.competition = true; }),
     cacheMembership(userId).then(() => { result.membership = true; }),
     cachePayments(userId).then(() => { result.payments = true; }),
     flushPendingClientWrites(userId).then(async (flushResult) => {
+      result.attendanceWork = flushResult.attendanceWork;
       result.attendanceOutbox = flushResult.attendanceOutbox;
       result.practiceOutbox = flushResult.practiceOutbox;
       result.valueExposureOutbox = flushResult.valueExposureOutbox;
+      assertClientCacheGeneration(userId, generation);
       await Promise.allSettled([
         cachePrograms(userId).then(() => { result.programs = true; }),
         getMyMemberVisits(userId, 500).then(() => { result.memberVisits = true; }),

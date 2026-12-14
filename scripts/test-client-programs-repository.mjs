@@ -10,14 +10,15 @@ function load(file, modules={}) {
   return exports;
 }
 const disk=new Map();
-let diskFails=false, homeFails=false, account='A', calls=0, nextReads=[];
+let diskFails=false, homeFails=false, account='A', calls=0, nextReads=[], beforeWrite=null;
 const storage={
   getItem:async key=>disk.get(key)??null,
-  setItem:async(key,value)=>{if(diskFails)throw Error('disk failed');disk.set(key,value);},
+  setItem:async(key,value)=>{if(diskFails)throw Error('disk failed');if(beforeWrite)await beforeWrite(key);disk.set(key,value);},
   removeItem:async key=>disk.delete(key),
+  getAllKeys:async()=>[...disk.keys()],multiRemove:async keys=>keys.forEach(key=>disk.delete(key)),
 };
 const diag={devWarn(){}};
-const cache=load('src/services/client-read-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag});
+const cache=load('src/services/client-read-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag,'../utils/keyed-async.utils':load('src/utils/keyed-async.utils.ts')});
 const keyed=load('src/utils/keyed-async.utils.ts');
 const asynchronous=load('src/utils/async.utils.ts');
 const supabase={auth:{getSession:async()=>({data:{session:account?{user:{id:account},access_token:'token-'+account}:null},error:null})}};
@@ -66,7 +67,43 @@ assert.equal((await repository.readClientPrograms('A')).data[0].attendances.leng
 homeFails=false;nextReads.push(async()=>[]);
 await repository.refreshClientPrograms('A');
 assert.equal((await repository.readClientPrograms('A')).data.length,0,'authoritative empty snapshot replaces earlier history');
+// Logout while the actual disk mutation is in flight. The clear must wait for
+// the mutation, suppress its publication and leave no restored snapshot.
+let unblock, started;
+const entered=new Promise(resolve=>started=resolve);
+beforeWrite=async()=>{started();await new Promise(resolve=>unblock=resolve);};
+nextReads.push(async()=>[row(9)]);
+const inFlight=repository.refreshClientPrograms('A');
+await entered;
+const previousEvents=events.length, previousProjections=projections.length;
+account=null;
+const clear=cache.clearClientReadCache('A');
+beforeWrite=null;unblock();
+await assert.rejects(inFlight,/Local cache invalidated/);
+await clear;
+assert.equal(await repository.readClientPrograms('A'),null);
+assert.equal(events.length,previousEvents);
+assert.equal(projections.length,previousProjections);
+// Even logout + re-login of the same account cannot validate an old fetch.
+account='A';let resolveFetch;
+nextReads.push(()=>new Promise(resolve=>resolveFetch=resolve));
+const late=repository.refreshClientPrograms('A');await drain();
+await cache.clearClientReadCache('A');resolveFetch([row(8)]);
+await assert.rejects(late,/Local cache invalidated/);
+assert.equal(await repository.readClientPrograms('A'),null);
+nextReads.push(async()=>[row(1)]);await repository.refreshClientPrograms('A');
+assert.equal((await repository.readClientPrograms('A')).data[0].attendances.length,1);
 unsubscribe();stopB();assert.equal(other.length,0);
+const home=load('src/services/home-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag,'../utils/keyed-async.utils':keyed});
+let releaseHome, enterHome;const homeEntered=new Promise(resolve=>enterHome=resolve);
+beforeWrite=async()=>{enterHome();await new Promise(resolve=>releaseHome=resolve);};
+const pendingHome=home.mergeHomeCache('A',{programs:{saved_at:'now',data:[]}},true);
+await homeEntered;
+const clearHome=home.clearHomeCache('A');
+beforeWrite=null;releaseHome();
+await Promise.all([pendingHome,clearHome]);
+assert.equal(await home.readHomeCache('A'),null);
+console.log('PASS: logout waits for in-flight disk writes, suppresses stale publications, rejects old generations, preserves fresh login');
 // Guard against another screen adding a writer to the shared canonical key.
 const files=fs.readdirSync('src',{recursive:true});
 for(const file of files.filter(f=>/\.tsx?$/.test(f)&&!f.includes('client-programs.repository.ts'))) {

@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import type { ProgramEnrollmentWithDetails } from '../types/app.types';
 import {
-  clientReadKeys,
+  clientReadKeys, getClientCacheGeneration, assertClientCacheGeneration,
   readClientResource,
   subscribeClientResourceSnapshot,
   writeClientResource,
@@ -71,7 +71,9 @@ export async function getCachedMyClientActivityFacts(userId: string): Promise<Ca
 // so a read started before an acknowledgement cannot overwrite its repair.
 const serializeMemberVisitRefresh = createKeyedMutationSerializer();
 export async function getMyMemberVisits(userId: string, limit = 500, strict = true, accessToken?: string): Promise<MemberVisitOfflineSummary[]> {
+  const generation = getClientCacheGeneration(userId);
   return serializeMemberVisitRefresh(userId, async () => {
+    assertClientCacheGeneration(userId, generation);
     const auth = await supabase.auth.getSession();
     if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
     const token = accessToken ?? auth.data.session.access_token;
@@ -87,7 +89,7 @@ export async function getMyMemberVisits(userId: string, limit = 500, strict = tr
     if (current.error || current.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
 
     const visits = (data ?? []) as MemberVisitOfflineSummary[];
-    await writeClientResource(userId, clientReadKeys.memberVisits, visits, strict);
+    await writeClientResource(userId, clientReadKeys.memberVisits, visits, strict, generation);
     return visits;
   });
 }

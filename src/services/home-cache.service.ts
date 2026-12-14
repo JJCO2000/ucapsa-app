@@ -133,10 +133,12 @@ export async function mergeHomeCache(scope: string, updates: HomeCacheUpdates, s
 }
 
 export async function clearHomeCache(scope: string): Promise<void> {
-  try {
-    await AsyncStorage.removeItem(homeCacheKey(scope));
-  } catch (error) {
-    // No bloquear logout ni otros flujos por un fallo del almacenamiento local.
-    devWarn('Could not clear Home cache.', error);
-  }
+  return serializeHomeCache(scope, async () => {
+    try {
+      await AsyncStorage.removeItem(homeCacheKey(scope));
+    } catch (error) {
+      // No bloquear logout ni otros flujos por un fallo del almacenamiento local.
+      devWarn('Could not clear Home cache.', error);
+    }
+  });
 }

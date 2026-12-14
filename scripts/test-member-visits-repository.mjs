@@ -10,14 +10,15 @@ function load(file, modules={}) {
   return exports;
 }
 const disk=new Map();
-let diskFails=false, account='A', calls=0, nextReads=[];
+let diskFails=false, account='A', calls=0, nextReads=[], beforeWrite=null;
 const storage={
   getItem:async key=>disk.get(key)??null,
-  setItem:async(key,value)=>{if(diskFails)throw Error('disk failed');disk.set(key,value);},
+  setItem:async(key,value)=>{if(diskFails)throw Error('disk failed');if(beforeWrite)await beforeWrite();disk.set(key,value);},
   removeItem:async key=>disk.delete(key),
+  getAllKeys:async()=>[...disk.keys()],multiRemove:async keys=>keys.forEach(key=>disk.delete(key)),
 };
 const diag={devWarn(){}};
-const cache=load('src/services/client-read-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag});
+const cache=load('src/services/client-read-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag,'../utils/keyed-async.utils':load('src/utils/keyed-async.utils.ts')});
 const keyed=load('src/utils/keyed-async.utils.ts');
 const supabase={
   auth:{getSession:async()=>({data:{session:account?{user:{id:account},access_token:'token-'+account}:null},error:null})},
@@ -64,5 +65,14 @@ await assert.rejects(repository.refreshMyMemberVisits('A'),/account changed/);
 account='A';nextReads.push(async()=>({data:[],error:null}));
 await repository.refreshMyMemberVisits('A');
 assert.equal((await repository.getCachedMyMemberVisits('A')).data.length,0,'authoritative empty list replaces previous history');
+let enter,release;const entered=new Promise(resolve=>enter=resolve);
+beforeWrite=async()=>{enter();await new Promise(resolve=>release=resolve);};
+nextReads.push(async()=>({data:[row('late')],error:null}));
+const pending=repository.refreshMyMemberVisits('A');await entered;
+const eventCount=events.length;account=null;
+const clear=cache.clearClientReadCache('A');beforeWrite=null;release();
+await assert.rejects(pending,/Local cache invalidated/);await clear;
+assert.equal(await repository.getCachedMyMemberVisits('A'),null);
+assert.equal(events.length,eventCount);
 stop();stopB();assert.equal(other.length,0);
 console.log('PASS: member visits local snapshot, persist before publish, timestamp, account guard, serialized repair, authoritative empty history');

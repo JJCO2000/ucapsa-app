@@ -141,7 +141,7 @@ assert.equal((await outbox.readAttendanceOutboxStrict(A)).length,1);
 assert.equal(observedA,changesBeforeDiskFailure,'no event on failed persistence');
 unsubscribeA();unsubscribeB();
 failingDisk=false;
-const cache=load('src/services/client-read-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag});
+const cache=load('src/services/client-read-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag,'../utils/keyed-async.utils':load('src/utils/keyed-async.utils.ts')});
 let updated,otherEvents=0;
 const stopCache=cache.subscribeClientResource(A,cache.clientReadKeys.programs,data=>{updated=data});
 const stopOther=cache.subscribeClientResource(B,cache.clientReadKeys.programs,()=>{otherEvents++});
@@ -156,6 +156,7 @@ console.log('PASS: restricted native camera, class + visit, immediate local feed
 let failRead = true, repairReads = 0, failPractice = true, exposePending = 1;
 let addDuringRepair = false, lateId = 'later-ack';
 const dummy = {};
+let announcementsReads=0, warmReadFails=false;
 const programRepository = load('src/services/client-programs.repository.ts', {
   '../lib/supabase':{supabase:backend},'../utils/async.utils':asyncUtils,'../utils/keyed-async.utils':keyed,
   './client-read-cache.service':{...cache,sanitizeProgramRowsForCache:rows=>rows},
@@ -167,19 +168,19 @@ const coordinator = load('src/services/client-offline-sync.service.ts', {
   '../utils/keyed-async.utils':keyed, './attendance-outbox.service':outbox,
   './attendance-sync.service':sync, './practice-outbox.service':{readPendingPracticeSessionsStrict:async()=>failPractice?[{state:'pending'}]:[]},
   './client-programs.repository':programRepository,
-  './announcements.service':dummy, './client-activity.service':{getMyMemberVisits:async (id,limit,strict,token)=>{
-    assert.equal(id,A);assert.equal(strict,true);assert.equal(token,A);
+  './announcements.service':{getVisibleAnnouncements:async()=>{announcementsReads++;if(warmReadFails)throw Error('offline');return []}}, './client-activity.service':{getMyMemberVisits:async (id,limit,strict,token)=>{
+    assert.equal(id,A);assert.equal(strict,true);assert.ok(token===A||token===undefined);
     if(failRead)throw Error('remote read failed');
     repairReads++;
     if(addDuringRepair) {addDuringRepair=false;await outbox.acknowledgeAttendanceOperation(A,lateId);}
   }},
-  './client-competition.service':dummy, './client-read-cache.service':{...cache,sanitizeProgramRowsForCache:rows=>rows},
-  './dogs.service':dummy, './event-occurrence-cancellations.service':dummy, './events.service':dummy,
+  './client-competition.service':{refreshMyCompetitionAccount:async()=>({data:{seasons:[],dogs:[]}})}, './client-read-cache.service':{...cache,sanitizeProgramRowsForCache:rows=>rows},
+  './dogs.service':{getMyDogs:async()=>[]}, './event-occurrence-cancellations.service':{getVisibleEventOccurrenceCancellations:async()=>[]}, './events.service':{getVisibleEvents:async()=>[]},
   './home-cache.service':{createHomeCacheSource:data=>({data}),mergeHomeCache:async()=>{if(failingDisk)throw Error('disk full')}},
-  './memberships.service':dummy,'./payments.service':dummy,
-  './practice.service':{flushPendingPracticeSessions:async()=>0},
+  './memberships.service':{getMyMembership:async()=>null},'./payments.service':{getMyPaymentOverview:async()=>({})},
+  './practice.service':{flushPendingPracticeSessions:async()=>0,getMyPracticeActivity:async()=>({source:'remote'})},
   './value-exposure-outbox.service':{flushPendingValueExposures:async()=>({pending:exposePending})},
-  './programs.service':{getProgramEnrollmentsForUser:async (id,token)=>{assert.equal(id,A);assert.equal(token,A);return []}},
+  './programs.service':{getPrograms:async()=>[],getProgramScheduleTimeline:async()=>[],getProgramClassCancellations:async()=>[]},
 });
 account=A;failingDisk=false;
 let result=await coordinator.flushPendingClientWrites(A);
@@ -207,3 +208,17 @@ assert.equal((await outbox.readAttendanceRefreshIds(A)).length,0);
 account=null;const idleSends=sends;assert.equal(await coordinator.runAttendanceSyncWork(A),'success','no pending work needs no session');assert.equal(sends,idleSends);
 assert.equal((await outbox.readAttendanceOutboxStrict(A))[0].state,'rejected','repair must not remove business review');
 console.log('PASS: durable read repair, failed reads/disk, account guard, single flight, concurrent ack and precise queue status');
+
+// The lifecycle worker refreshes reads even when every outbox is already empty.
+account=A;const [warm1,warm2]=await Promise.all([coordinator.warmClientOfflineData(A),coordinator.warmClientOfflineData(A)]);
+assert.equal(warm1,warm2,'concurrent lifecycle events share one read refresh');
+assert.equal(warm1.announcements,true);assert.equal(warm1.calendar,true);assert.equal(warm1.programs,true);assert.equal(warm1.attendanceWork,'success');
+assert.equal(announcementsReads,1);
+warmReadFails=true;
+const failedWarm=await coordinator.warmClientOfflineData(A);
+assert.equal(failedWarm.announcements,false);assert.equal(failedWarm.programs,true);
+assert.ok(await cache.readClientResource(A,cache.clientReadKeys.announcements),'last local copy survives read failure');
+account=B;
+const mismatch=await coordinator.warmClientOfflineData(A);
+assert.equal(mismatch.attendanceWork,'awaiting_account');assert.equal(announcementsReads,2);
+console.log('PASS: lifecycle reads update with empty outbox, coalesced work, partial failure preserves local snapshot, account guard');

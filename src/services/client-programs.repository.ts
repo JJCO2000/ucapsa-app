@@ -4,6 +4,7 @@ import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../utils/async.ut
 import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import {
   clientReadKeys, readClientResource, sanitizeProgramRowsForCache,
+  getClientCacheGeneration, assertClientCacheGeneration,
   subscribeClientResourceSnapshot, writeClientResource, type CachedResource,
 } from './client-read-cache.service';
 import { mergeHomeCache, type HomeProgramSummary } from './home-cache.service';
@@ -48,7 +49,9 @@ function toHomeProgramSummary(rows: ProgramEnrollmentWithDetails[]): HomeProgram
 // cannot finish after and overwrite its repair. A repair must not join a
 // refresh that was already underway.
 export function refreshClientPrograms(userId: string): Promise<ProgramSnapshot> {
+  const generation = getClientCacheGeneration(userId);
   return serializeRefresh(userId, async () => {
+    assertClientCacheGeneration(userId, generation);
     const auth = await supabase.auth.getSession();
     if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
     const rows = await withOperationTimeout(getProgramEnrollmentsForUser(userId, auth.data.session.access_token), DEFAULT_READ_TIMEOUT_MS, 'client-programs-repository');
@@ -56,8 +59,10 @@ export function refreshClientPrograms(userId: string): Promise<ProgramSnapshot> 
     if (current.error || current.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
     if (!rows.every(row => row.enrollment.user_id === userId)) throw new Error('Unexpected program owner.');
     const sanitized = sanitizeProgramRowsForCache(rows);
-    const snapshot = await writeClientResource(userId, clientReadKeys.programs, sanitized, true);
+    const snapshot = await writeClientResource(userId, clientReadKeys.programs, sanitized, true, generation);
+    assertClientCacheGeneration(userId, generation);
     await mergeHomeCache(userId, { programs: { saved_at: snapshot.saved_at, data: toHomeProgramSummary(snapshot.data) } }, true);
+    assertClientCacheGeneration(userId, generation);
     return snapshot;
   });
 }

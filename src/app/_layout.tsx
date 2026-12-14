@@ -23,22 +23,8 @@ function RootNavigator() {
   const { loading, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback, localReadOnly, usingCachedProfile, signOut } = useSession();
   const [scannerAccount, setScannerAccount] = useState<string | null>(null);
   useEffect(() => { if (scannerAccount && (scannerAccount !== user?.id || isStaff)) setScannerAccount(null); }, [scannerAccount, user?.id, isStaff]);
-  const warmedUserRef = useRef<string | null>(null);
   const appStateRef = useRef(AppState.currentState);
   useNotificationNavigation(!loading && !startupError && !isOfflineFallback && Boolean(user) && !usingCachedProfile && !localReadOnly && (!isStaff || isTrainer));
-
-  useEffect(() => {
-    if (loading || startupError || isOfflineFallback || !user || isStaff || usingCachedProfile || localReadOnly) {
-      warmedUserRef.current = null;
-      return;
-    }
-    if (warmedUserRef.current === user.id) return;
-    warmedUserRef.current = user.id;
-
-    void warmClientOfflineData(user.id).catch((error) => {
-      devWarn('Could not warm UCAPSA offline data.', error);
-    });
-  }, [isOfflineFallback, isStaff, loading, startupError, user, usingCachedProfile, localReadOnly]);
 
   useEffect(() => {
     if (loading || startupError || isOfflineFallback || !user || isStaff || usingCachedProfile || localReadOnly) return;
@@ -51,10 +37,15 @@ function RootNavigator() {
         const network = await Network.getNetworkStateAsync();
         return network.isConnected === true && network.isInternetReachable !== false;
       },
-      flush: () => flushPendingClientWrites(user.id),
+      flush: async refreshReads => {
+        if (!refreshReads) return flushPendingClientWrites(user.id);
+        const result = await warmClientOfflineData(user.id);
+        const { attendanceWork, attendanceOutbox, practiceOutbox, valueExposureOutbox, ...reads } = result;
+        return { attendanceWork, practiceOutbox, valueExposureOutbox, retryReads: !Object.values(reads).every(Boolean) };
+      },
       reportClientDiagnostic: error => devWarn('Could not retry UCAPSA offline queues.', error),
     });
-    const retryPending = () => void scheduler.request();
+    const retryPending = () => void scheduler.request(true);
     const subscription = AppState.addEventListener('change', (nextState) => {
       const previousState = appStateRef.current;
       appStateRef.current = nextState;
@@ -67,7 +58,7 @@ function RootNavigator() {
       // Metadata updates from failed attempts are not new work.
       if (ids === lastPendingIds) return;
       lastPendingIds = ids;
-      void retryPending();
+      void scheduler.request(false);
     });
     void retryPending();
     return () => { scheduler.stop(); subscription.remove(); unsubscribeNetwork(); unsubscribeOutbox(); };

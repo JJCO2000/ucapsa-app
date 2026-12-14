@@ -187,7 +187,7 @@ must('src/app/client/payment-transfer.tsx', /isValidClabe\(settings\.clabe\)/, '
 
 // 6.4: el warm y las pantallas secundarias también siguen cache-first -> refresh -> fallback.
 must('src/services/client-activity.service.ts', /\.select\('id,visit_date,visited_at,source'\)/, 'Visitas volvió a cachear campos que no necesita para el uso offline.');
-must('src/services/client-activity.service.ts', /writeClientResource\(userId, clientReadKeys\.memberVisits, visits, strict\)/, 'Visitas dejó de actualizar su caché canónica tras una lectura remota correcta.');
+must('src/services/client-activity.service.ts', /writeClientResource\(userId, clientReadKeys\.memberVisits, visits, strict, generation\)/, 'Visitas dejó de actualizar su caché canónica tras una lectura remota correcta.');
 must('src/services/client-activity.service.ts', /Promise\.all\(\[[\s\S]*clientReadKeys\.programs[\s\S]*getCachedMyMemberVisits\(userId\)[\s\S]*getCachedMyPracticeActivity\(userId\)/, 'Insignias offline dejó de derivarse de programas, visitas y prácticas canónicas.');
 must('src/services/client-activity.service.ts', /if \(!programCache \|\| !visitCache \|\| !practice \|\| !practice\.savedAt\) return null;/, 'Insignias offline volvió a inventar ceros cuando falta una fuente canónica.');
 
@@ -227,7 +227,7 @@ must('src/app/(tabs)/announcements.tsx', /if \(localAnnouncements\)[\s\S]*setUsi
 must('src/app/client/attendance-history.tsx', /readClientPrograms\(userId\)[\s\S]*refreshClientPrograms\(userId\)/, 'Asistencias debe leer local antes de sincronizar.');
 must('src/app/client/attendance-history.tsx', /subscribeClientPrograms\(userId,[\s\S]*setRows\(snapshot.data\)/, 'Asistencias debe observar sólo snapshots persistidos.');
 must('src/app/client/attendance-history.tsx', /isOfflineDataStale\(savedAt\)/, 'Asistencias debe advertir sólo por antigüedad.');
-must('src/services/client-programs.repository.ts', /writeClientResource\(userId, clientReadKeys\.programs, sanitized, true\)/, 'El repositorio debe persistir programas antes de publicar.');
+must('src/services/client-programs.repository.ts', /writeClientResource\(userId, clientReadKeys\.programs, sanitized, true, generation\)/, 'El repositorio debe persistir programas antes de publicar.');
 must('src/app/client/membership.tsx', /membershipResult\.status === 'rejected' && membershipCache[\s\S]*setUsingSavedData\(true\)/, 'Membresía dejó de reservar el aviso offline para un fallo remoto real.');
 must('src/app/(tabs)/services.tsx', /catch[\s\S]*if \(cached\) setUsingSavedData\(true\)/, 'Servicios dejó de reservar el aviso offline para un fallo remoto real.');
 

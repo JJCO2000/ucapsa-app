@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
+import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 
 import type {
   MemberVisit,
@@ -12,6 +13,17 @@ import type {
   ProgramSchedule,
   UcapsaProgram,
 } from '../types/app.types';
+
+const serializeCacheMutation = createKeyedMutationSerializer();
+const cacheGenerations = new Map<string, number>();
+
+export function getClientCacheGeneration(scope: string): number {
+  return cacheGenerations.get(scope) ?? 0;
+}
+
+export function assertClientCacheGeneration(scope: string, generation: number): void {
+  if (getClientCacheGeneration(scope) !== generation) throw new Error('Local cache invalidated.');
+}
 
 export type CachedResource<T> = {
   version: 1;
@@ -107,35 +119,46 @@ export async function readClientResource<T>(scope: string, resource: string): Pr
   }
 }
 
-export async function writeClientResource<T>(scope: string, resource: string, data: T, strict = false): Promise<CachedResource<T>> {
-  const payload: CachedResource<T> = {
-    version: 1,
-    scope,
-    resource,
-    saved_at: new Date().toISOString(),
-    data,
-  };
-  try {
-    await AsyncStorage.setItem(key(scope, resource), JSON.stringify(payload));
-    publishResource(scope, resource, payload);
-  } catch (error) {
-    // La cache offline nunca debe convertir una lectura remota correcta en error.
-    devWarn('Could not persist client resource cache.', error);
-    if (strict) throw error;
-  }
-  return payload;
+export async function writeClientResource<T>(scope: string, resource: string, data: T, strict = false, generation = getClientCacheGeneration(scope)): Promise<CachedResource<T>> {
+  return serializeCacheMutation(scope, async () => {
+    assertClientCacheGeneration(scope, generation);
+    const payload: CachedResource<T> = {
+      version: 1,
+      scope,
+      resource,
+      saved_at: new Date().toISOString(),
+      data,
+    };
+    let persisted = false;
+    try {
+      await AsyncStorage.setItem(key(scope, resource), JSON.stringify(payload));
+      persisted = true;
+    } catch (error) {
+      // La cache offline nunca debe convertir una lectura remota correcta en error.
+      devWarn('Could not persist client resource cache.', error);
+      if (strict) throw error;
+    }
+    assertClientCacheGeneration(scope, generation);
+    // Invalidation must not publish an expired snapshot, even on a successful disk write.
+    // The queued clear removes it before logout completes.
+    if (persisted) publishResource(scope, resource, payload);
+    return payload;
+  });
 }
 
 export async function clearClientReadCache(scope: string): Promise<void> {
-  try {
-    const keys = await AsyncStorage.getAllKeys();
-    const prefix = `${CACHE_PREFIX}${scope}:`;
-    const matches = keys.filter((item) => item.startsWith(prefix));
-    if (matches.length > 0) await AsyncStorage.multiRemove(matches);
-  } catch (error) {
-    // No bloquear logout por un fallo del almacenamiento local.
-    devWarn('Could not clear client resource cache.', error);
-  }
+  cacheGenerations.set(scope, getClientCacheGeneration(scope) + 1);
+  return serializeCacheMutation(scope, async () => {
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const prefix = `${CACHE_PREFIX}${scope}:`;
+      const matches = keys.filter((item) => item.startsWith(prefix));
+      if (matches.length > 0) await AsyncStorage.multiRemove(matches);
+    } catch (error) {
+      // No bloquear logout por un fallo del almacenamiento local.
+      devWarn('Could not clear client resource cache.', error);
+    }
+  });
 }
 
 export function sanitizeProgramRowsForCache(rows: ProgramEnrollmentWithDetails[]): ProgramEnrollmentWithDetails[] {
