@@ -50,6 +50,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test backend readiness (before spending EAS quota)
+        run: node scripts/check-preview-backend.mjs
+
       - name: Release gates
         run: npm run verify:release
 

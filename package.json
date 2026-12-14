@@ -81,7 +81,7 @@
     "verify:release": "npm run verify && npm run check:release && npm run check:nanoid-security && npm run check:xmldom-security && npm run check:ci-policy && npm run check:transitive-security && npm run check:npm-advisory-baseline",
     "audit:critical": "npm audit --omit=dev --audit-level=critical",
     "check:build-env": "node scripts/check-build-env.mjs",
-    "eas-build-post-install": "npm run verify:release && npm run check:build-env",
+    "eas-build-post-install": "npm run verify:release && node scripts/check-expo-validated-deps.mjs && npm run check:build-env",
     "check:nanoid-security": "node scripts/check-nanoid-security.mjs",
     "check:rango-1-admin-adjustments": "node scripts/check-rango-1-admin-adjustments.mjs",
     "check:rango-1-dog-awards": "node scripts/check-rango-1-dog-awards.mjs",

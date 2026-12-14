@@ -18,7 +18,10 @@
       },
       "env": {
         "EXPO_PUBLIC_UCAPSA_REVIEW_BUILD": "true",
-        "EXPO_PUBLIC_UCAPSA_OFFLINE_TEST": "true"
+        "EXPO_PUBLIC_UCAPSA_OFFLINE_TEST": "true",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://wolfqldljqpqouowebpb.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndvbGZxbGRsanFwcW91b3dlYnBiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyNzczMjMsImV4cCI6MjExMjg1MzMyM30.l9e_ZrgKBf4qU8y4eb5R_J4N8g49O7OcBntxW4DAXw4",
+        "EXPO_DOCTOR_SKIP_DEPENDENCY_VERSION_CHECK": "1"
       }
     },
     "production": {

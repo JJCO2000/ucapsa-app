@@ -21,6 +21,12 @@ if (process.env.EXPO_PUBLIC_UCAPSA_REVIEW_BUILD === 'true' &&
   throw new Error('Build de revision sin entorno de demostracion aislado.');
 }
 
+// This Android test binary must never contact a different Supabase project.
+if (process.env.EXPO_PUBLIC_UCAPSA_OFFLINE_TEST === 'true' &&
+    supabaseUrl.replace(/\/$/, '') !== 'https://wolfqldljqpqouowebpb.supabase.co') {
+  throw new Error('UCAPSA TEST requiere su proyecto de prueba dedicado.');
+}
+
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
     // Native keeps AsyncStorage; the browser uses supabase-js web session storage.

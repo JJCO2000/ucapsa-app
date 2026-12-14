@@ -1,38 +1,30 @@
-const required = [
-  'EXPO_PUBLIC_SUPABASE_URL',
-  'EXPO_PUBLIC_SUPABASE_ANON_KEY',
-];
-
-const missing = required.filter((name) => !String(process.env[name] ?? '').trim());
-
-if (missing.length) {
-  console.error('BUILD ENV FAIL: faltan variables requeridas por UCAPSA en el entorno EAS:');
-  for (const name of missing) console.error(`- ${name}`);
+// This branch can build only the dedicated Android test application.
+const required = ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY'];
+const missing = required.filter(name => !String(process.env[name] ?? '').trim());
+function fail(message) {
+  console.error('BUILD ENV FAIL: ' + message);
   process.exit(1);
 }
+if (missing.length) fail('faltan variables requeridas: ' + missing.join(', '));
+if (process.env.EXPO_PUBLIC_UCAPSA_OFFLINE_TEST !== 'true' ||
+    process.env.EXPO_PUBLIC_UCAPSA_REVIEW_BUILD !== 'true') {
+  fail('UCAPSA TEST requiere el perfil preview aislado.');
+}
 
-const url = String(process.env.EXPO_PUBLIC_SUPABASE_URL);
+const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(url)) {
-  console.error('BUILD ENV FAIL: EXPO_PUBLIC_SUPABASE_URL no tiene el formato esperado.');
-  process.exit(1);
+  fail('EXPO_PUBLIC_SUPABASE_URL no tiene el formato esperado.');
 }
+const host = new URL(url).hostname;
+if (host === 'hrfecmviyiluubymsoeq.supabase.co') fail('el build de revision no puede conectarse a produccion.');
+if (host !== 'wolfqldljqpqouowebpb.supabase.co') fail('UCAPSA TEST requiere su proyecto de prueba exacto.');
 
-// An isolated Google Play review build must NEVER target production.
-if (process.env.EXPO_PUBLIC_UCAPSA_REVIEW_BUILD === 'true') {
-  if (new URL(url).hostname === 'hrfecmviyiluubymsoeq.supabase.co') {
-    console.error('BUILD ENV FAIL: el build de revision no puede conectarse a produccion.');
-    process.exit(1);
-  }
-  if (process.env.EXPO_PUBLIC_UCAPSA_REVIEW_BUILD !== 'true') {
-    console.error('BUILD ENV FAIL: revision no configurada.');
-    process.exit(1);
-  }
-  console.log('BUILD ENV OK: revision aislada, URL distinta de produccion.');
+// The preview profile uses a public legacy anon JWT, never a privileged key.
+// Decoding is only a configuration check; Supabase validates its signature.
+try {
+  const claims = JSON.parse(Buffer.from(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY.split('.')[1], 'base64url').toString('utf8'));
+  if (claims.ref !== 'wolfqldljqpqouowebpb' || claims.role !== 'anon') throw Error('wrong project or role');
+} catch {
+  fail('la clave publica anon no corresponde a ucapsa-test.');
 }
-console.log('BUILD ENV OK: Supabase URL y anon key estan disponibles para el bundle.');
-
-// This branch is exclusively the isolated Android test binary.
-if (process.env.EXPO_PUBLIC_UCAPSA_OFFLINE_TEST !== 'true' || process.env.EXPO_PUBLIC_UCAPSA_REVIEW_BUILD !== 'true') {
-  console.error('BUILD ENV FAIL: UCAPSA TEST requiere el perfil preview aislado.');
-  process.exit(1);
-}
+console.log('BUILD ENV OK: UCAPSA TEST aislado, destino y clave anon verificados.');
