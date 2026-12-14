@@ -39,7 +39,7 @@ function harness(userId='A'){
     getCachedMyMemberVisits:()=>{
       const d=defer();cache.push(d);return d.promise;
     },
-    getMyMemberVisits:()=>{
+    refreshMyMemberVisits:()=>{
       const d=defer();remote.push(d);return d.promise;
     },
     devWarn:(...args)=>warnings.push(args),
@@ -62,7 +62,7 @@ async function tests(){
   {
     const h=harness();const slow=h.load(),fast=h.load();
     h.cache[1].resolve(null);await spin();
-    h.remote[0].resolve([{id:'new'}]);await fast;
+    h.remote[0].resolve();await spin();h.cache[2].resolve({data:[{id:'new'}],saved_at:'new'});await fast;
     h.cache[0].resolve({data:[{id:'old'}],saved_at:'old'});await slow;
     assert.equal(h.state.visits[0].id,'new');
     assert.equal(h.state.loadedFor,'A');
@@ -75,14 +75,14 @@ async function tests(){
     assert.equal(h.state.loadedFor,'A');
     h.remote[0].reject(new Error('offline'));await p;
     assert.equal(h.state.visits[0].id,'cached-A');
-    assert.equal(h.state.usingSaved,true);
+    assert.equal(h.state.savedAt,'yesterday');
   }
   // Cache read failure should not block remote recovery.
   {
     const h=harness();const p=h.load();
     h.cache[0].reject(new Error('cache failure'));await spin();
     assert.equal(h.remote.length,1);
-    h.remote[0].resolve([{id:'remote'}]);await p;
+    h.remote[0].resolve();await spin();h.cache[1].resolve({data:[{id:'remote'}],saved_at:'new'});await p;
     assert.equal(h.state.visits[0].id,'remote');
     assert.equal(h.warnings.length,1);
   }
@@ -105,16 +105,26 @@ async function tests(){
     assert.equal(h.state.visits.length,0);
     assert.equal(h.state.loadedFor,null);
   }
+  // Never show speculative remote data, or clear a visible snapshot during refresh.
+  {
+    const h=harness();h.state.visits=[{id:'saved'}];h.state.loadedFor='A';
+    const p=h.load();assert.equal(h.state.visits[0].id,'saved');
+    h.cache[0].resolve({data:[{id:'saved'}],saved_at:'old'});await spin();
+    h.remote[0].resolve([{id:'speculative'}]);await spin();
+    assert.equal(h.state.visits[0].id,'saved');
+    h.cache[1].resolve({data:[{id:'committed'}],saved_at:'new'});await p;
+    assert.equal(h.state.visits[0].id,'committed');
+  }
   for(const token of [
     'const visits = loadedForUserId === userId ? storedVisits : []',
     'activeUserIdRef.current === userId',
-    'setStoredVisits([])',
-    'setLoadedForUserId(null)',
     'setLoadedForUserId(userId)',
     'if (!isCurrentRun()) return;',
-    'return () => { loadRunRef.current += 1; }',
+    'loadRunRef.current += 1; unsubscribe();',
     "getCachedMyMemberVisits(userId)",
-    "getMyMemberVisits(userId)",
+    "refreshMyMemberVisits(userId)",
+    "subscribeMyMemberVisits(userId,",
+    "isOfflineDataStale(savedAt)",
   ]) assert.ok(source.includes(token),'Member visit account guard missing: '+token);
 }
 await tests();

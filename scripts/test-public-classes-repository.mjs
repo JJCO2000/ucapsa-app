@@ -9,6 +9,8 @@ function load(file, dependencies={}, globals={}) {
 }
 const common=load('src/services/offline/public-snapshot-repository.core.ts');
 const domain=load('src/services/programs.domain.ts');
+const complete=load('src/utils/complete-snapshot.utils.ts');
+const transport=load('src/services/offline/classes-bundle-transport.ts',{'../../utils/complete-snapshot.utils':complete});
 const core=load('src/services/offline/public-classes-repository.core.ts',{'./public-snapshot-repository.core':common,'../programs.domain':domain});
 const program={id:'p',code:'puppy',name:'Puppy',is_active:true,secret:'must not persist'};
 const base={id:'s',program_id:'p',name:'Base',day_of_week:0,start_time:'10:00',repeat_type:'weekly',cycle_start_date:null,sequence_order:1,is_active:true,change_note:'private'};
@@ -50,7 +52,7 @@ next={programs:[],schedules:[],versions:[],cancellations:[]};await repo.refresh(
 // versions and cancellations by permitted base IDs and exclude private columns.
 let queries=[];
 const rows={programs:[program,{...program,id:'inactive',is_active:false}],program_schedules:[base,{...base,id:'hidden',program_id:'inactive'}],program_schedule_versions:[old,current,future,{...old,id:'hidden-v',schedule_id:'hidden'}],program_class_cancellations:[cancellation,{...cancellation,id:'hidden-c',schedule_id:'hidden'}]};
-const client={from(table){const q={table,filters:[],cols:'',select(cols){this.cols=cols;return this},eq(k,v){this.filters.push([k,x=>x===v]);return this},in(k,vs){this.filters.push([k,x=>vs.includes(x)]);return this},is(k,v){return this.eq(k,v)},order(){return this},range(from,to){this.fromIndex=from;this.toIndex=to;return this},abortSignal(){return this},then(resolve){queries.push(this);return Promise.resolve({error:null,data:rows[table].filter(r=>this.filters.every(([k,f])=>f(r[k]))).slice(this.fromIndex,this.toIndex+1).map(r=>Object.fromEntries(this.cols.split(',').map(k=>[k,r[k]])))}).then(resolve)}};return q}};
+const client={from(table){const q={table,filters:[],cols:'',select(cols){this.cols=cols;return this},eq(k,v){this.filters.push([k,x=>x===v]);return this},in(k,vs){this.filters.push([k,x=>vs.includes(x)]);return this},is(k,v){return this.eq(k,v)},order(){return this},range(from,to){this.fromIndex=from;this.toIndex=to;return this},abortSignal(){return this},then(resolve){queries.push(this);const filtered=rows[table].filter(r=>this.filters.every(([k,f])=>f(r[k])));return Promise.resolve({error:null,count:filtered.length,data:filtered.slice(this.fromIndex,Math.min(this.toIndex+1,this.fromIndex+2)).map(r=>Object.fromEntries(this.cols.split(',').map(k=>[k,r[k]])))}).then(resolve)}};return q}};
 let transportStore=null;
 const real=load('src/services/offline/public-classes-repository.ts',{
   '@supabase/supabase-js':{createClient:(url,key,options)=>{assert.equal(options.auth.persistSession,false);return client}},
@@ -59,9 +61,10 @@ const real=load('src/services/offline/public-classes-repository.ts',{
   './public-announcement-store':{createPublicSnapshotStore:()=>({read:async()=>transportStore,replace:async x=>{transportStore=x}})},
   './public-announcement-store.types':{PUBLIC_CLASSES_SNAPSHOT_ID:'classes'},
   './public-classes-repository.core':core,
+  './classes-bundle-transport':transport,
 },{process:{env:{}},AbortController,setTimeout,clearTimeout});
 assert.equal((await real.refreshPublicClasses()).data.schedules.length,3);
-assert.equal(queries.length,4);
+assert.equal(queries.length,5);
 for(const q of queries.filter(q=>q.table==='program_schedule_versions'||q.table==='program_class_cancellations')){
   assert.ok(q.filters.some(([k,f])=>k==='schedule_id'&&f('s')&&!f('hidden')));
   assert.ok(!/created_by|change_note|restored_by|announcement_id|\*/.test(q.cols));

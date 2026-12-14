@@ -8,7 +8,7 @@ import {
 } from '../utils/async.utils';
 import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import {
-  discardAttendanceOperation,
+  acknowledgeAttendanceOperation,
   readAttendanceOutboxStrict,
   replaceAttendanceOperation,
   type AttendanceOutboxState,
@@ -31,6 +31,7 @@ const coalesceAttendanceSync = createKeyedInFlightCoalescer<AttendanceSyncResult
 
 async function registerQueuedClass(
   operation: PendingClassAttendanceOperation,
+  accessToken: string,
 ): Promise<RegisterAttendanceFromQrResult> {
   const response = await withOperationTimeout(
     supabase.rpc('register_program_attendance_from_qr', {
@@ -39,7 +40,7 @@ async function registerQueuedClass(
       p_confirm_outside_window: operation.confirmOutsideWindow,
       p_client_event_id: operation.id,
       p_captured_at: operation.capturedAt,
-    }),
+    }).setHeader('Authorization', `Bearer ${accessToken}`),
     DEFAULT_WRITE_TIMEOUT_MS,
     'attendance-outbox-class',
   );
@@ -56,11 +57,19 @@ async function syncOperationOnce(
   operation: PendingAttendanceOperation,
 ): Promise<AttendanceSyncResult> {
   try {
+    // Pin the actual Auth session to this queue's owner. A cached identity
+    // cannot send writes, and an account switch cannot send a visit as B.
+    const auth = await withOperationTimeout(supabase.auth.getSession(), DEFAULT_WRITE_TIMEOUT_MS, 'attendance-auth');
+    if (auth.error) throw auth.error;
+    const session = auth.data.session;
+    if (!session || session.user.id !== operation.userId) {
+      return { operationId: operation.id, status: 'pending', message: 'Pendiente de recuperar la cuenta original.' };
+    }
     if (operation.kind === 'class') {
-      const result = await registerQueuedClass(operation);
+      const result = await registerQueuedClass(operation, session.access_token);
 
       if (result.result === 'registered' || result.result === 'already_registered') {
-        await discardAttendanceOperation(operation.userId, operation.id);
+        await acknowledgeAttendanceOperation(operation.userId, operation.id);
         return {
           operationId: operation.id,
           status: 'synced',
@@ -102,13 +111,14 @@ async function syncOperationOnce(
         operation.token,
         operation.id,
         operation.capturedAt,
+        session.access_token,
       ),
       DEFAULT_WRITE_TIMEOUT_MS,
       'attendance-outbox-member-visit',
     );
 
     if (result.result === 'registered' || result.result === 'already_registered') {
-      await discardAttendanceOperation(operation.userId, operation.id);
+      await acknowledgeAttendanceOperation(operation.userId, operation.id);
       return {
         operationId: operation.id,
         status: 'synced',
@@ -196,12 +206,19 @@ export async function confirmPendingClassAttendance(
   return syncOperation(confirmed);
 }
 
-export async function flushPendingAttendanceOperations(userId: string): Promise<{
+type AttendanceFlushResult = {
   synced: number;
   pending: number;
   needsConfirmation: number;
   rejected: number;
-}> {
+};
+const coalesceAttendanceBatch = createKeyedInFlightCoalescer<AttendanceFlushResult>();
+
+export function flushPendingAttendanceOperations(userId: string): Promise<AttendanceFlushResult> {
+  return coalesceAttendanceBatch(userId, () => flushAttendanceBatch(userId));
+}
+
+async function flushAttendanceBatch(userId: string): Promise<AttendanceFlushResult> {
   const current = await readAttendanceOutboxStrict(userId);
   let synced = 0;
 

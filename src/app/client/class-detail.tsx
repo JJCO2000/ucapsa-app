@@ -1,3 +1,4 @@
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -11,7 +12,6 @@ import { ucapsaBrand, withAlpha } from '../../constants/brand';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
 import {
-  getMyProgramEnrollments,
   getProgramCodeLabel,
   getProgramEnrollmentDogName,
   getProgramLevelDisplayLabel,
@@ -19,9 +19,11 @@ import {
 } from '../../services/programs.service';
 import {
   getCanonicalNextProgramSessions,
+  readLocalNextProgramSessions,
   type ProgramNextSession,
 } from '../../services/program-next-session.service';
-import { clientReadKeys, readClientResource, sanitizeProgramRowsForCache, writeClientResource } from '../../services/client-read-cache.service';
+import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
+import { refreshClientPrograms } from '../../services/client-programs.repository';
 import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
 import type { ProgramEnrollmentWithDetails } from '../../types/app.types';
 
@@ -64,6 +66,7 @@ export default function ClientClassDetailScreen() {
   const item = loadedForKey === detailKey ? storedItem : null;
   const [nextSession, setNextSession] = useState<ProgramNextSession | null>(null);
   const [sessionWarning, setSessionWarning] = useState(false);
+  const [scheduleStale, setScheduleStale] = useState(false);
   const [loadingState, setLoading] = useState(true);
   const loading = loadingState || loadedForKey !== detailKey;
   const [refreshing, setRefreshing] = useState(false);
@@ -79,6 +82,7 @@ export default function ClientClassDetailScreen() {
     setError(null);
     setUsingSavedData(false);
     setNextSession(null);
+    setScheduleStale(false);
     setSessionWarning(false);
 
     if (!enrollmentId) {
@@ -103,22 +107,21 @@ export default function ClientClassDetailScreen() {
       setLoadedForKey(detailKey);
       setSavedAt(cached?.saved_at ?? null);
       setLoading(false);
+      const local = await readLocalNextProgramSessions(userId, [cachedItem]);
+      if (!isCurrentRun()) return;
+      if (local) setNextSession(local.sessions[enrollmentId] ?? null);
+      setScheduleStale(isOfflineDataStale(local?.savedAt));
     }
 
     try {
-      const rows = await withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'class-detail');
+      const stored = await refreshClientPrograms(userId);
+      const rows = stored.data;
       if (!isCurrentRun()) return;
       resolvedItem = rows.find((row) => row.enrollment.id === enrollmentId) ?? null;
       setItem(resolvedItem);
       setLoadedForKey(detailKey);
       setUsingSavedData(false);
-      try {
-        const stored = await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(rows));
-        if (!isCurrentRun()) return;
-        setSavedAt(stored.saved_at);
-      } catch (cause) {
-        devWarn('class-detail: could not write program cache.', cause);
-      }
+      setSavedAt(stored.saved_at);
     } catch {
       if (!isCurrentRun()) return;
       if (cachedItem) setUsingSavedData(true);
@@ -131,21 +134,29 @@ export default function ClientClassDetailScreen() {
 
     if (!isCurrentRun()) return;
     if (resolvedItem?.enrollment.status === 'active') {
+      const latestLocal = await readLocalNextProgramSessions(userId, [resolvedItem]);
+      if (!isCurrentRun()) return;
+      setNextSession(latestLocal?.sessions[enrollmentId] ?? null);
+      setScheduleStale(isOfflineDataStale(latestLocal?.savedAt));
       try {
         const sessions = await withOperationTimeout(
-          getCanonicalNextProgramSessions([resolvedItem]),
+          getCanonicalNextProgramSessions([resolvedItem], userId),
           DEFAULT_READ_TIMEOUT_MS,
           'class-next-session',
         );
         if (!isCurrentRun()) return;
         setNextSession(sessions[resolvedItem.enrollment.id] ?? null);
+        setScheduleStale(false);
         setSessionWarning(false);
       } catch {
         if (!isCurrentRun()) return;
-        setNextSession(null);
-        setSessionWarning(true);
+        const local = await readLocalNextProgramSessions(userId, [resolvedItem]);
+        if (!isCurrentRun()) return;
+        setNextSession(local?.sessions[enrollmentId] ?? null);
+        setScheduleStale(isOfflineDataStale(local?.savedAt));
+        setSessionWarning(!local);
       }
-    }
+    } else setNextSession(null);
     if (isCurrentRun()) setLoading(false);
   }, [detailKey, enrollmentId, isAdmin, userId]);
 
@@ -184,6 +195,7 @@ export default function ClientClassDetailScreen() {
       contentContainerStyle={premium ? styles.premiumContent : undefined}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={format.accent} />}
     >
+      {scheduleStale && item && !loading ? <OfflineDataNotice label="Actualiza los horarios: llevan más de 72 horas sin sincronizar" onRetry={() => void refresh()} premium={premium} /> : null}
       {usingSavedData && item && !loading ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} /> : null}
       {loading ? <View style={styles.loading}><ActivityIndicator color={format.accent} /><Text style={[styles.muted, { color: format.muted }]}>Cargando clase...</Text></View> : null}
       {error ? <View style={[styles.errorBox, premium && styles.errorBoxPremium]}><Text style={[styles.errorTitle, premium && styles.errorTitlePremium]}>No se pudo cargar</Text><Text style={[styles.muted, { color: premium ? ucapsaBrand.colors.premiumMuted : format.muted }]}>{error}</Text><Pressable style={[styles.secondaryButton, { borderColor: format.cardBorder, backgroundColor: format.secondaryButton }]} onPress={() => void refresh()}><Text style={[styles.secondaryButtonText, { color: format.secondaryButtonText }]}>Reintentar</Text></Pressable></View> : null}

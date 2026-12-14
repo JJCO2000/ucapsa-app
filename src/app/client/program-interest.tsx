@@ -1,3 +1,4 @@
+import { readClientDogs, syncClientDogRows } from '../../services/client-dogs.repository';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,8 +9,8 @@ import { ucapsaBrand } from '../../constants/brand';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
 import { showPlatformDialog } from '../../utils/staff-dialog';
-import { getMyDogs, type BasicDog } from '../../services/dogs.service';
-import { getMyProgramEnrollments } from '../../services/programs.service';
+import { type BasicDog } from '../../services/dogs.service';
+import { readClientPrograms, syncClientProgramRows } from '../../services/client-programs.repository';
 import {
   getMyProgramInterestRequests,
   requestProgramInterest,
@@ -38,14 +39,16 @@ export default function ProgramInterestScreen() {
   const [storedRequests, setOpenRequests] = useState<ProgramInterestRequest[]>([]);
   const [storedActiveByProgram, setActiveByProgram] = useState<string[]>([]);
   const [loadedForUserId, setLoadedForUserId] = useState<string | null>(null);
+  const [localForUserId, setLocalForUserId] = useState<string | null>(null);
   const [savedForUserId, setSavedForUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [sendingForUserId, setSendingForUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const verifiedForUser = Boolean(userId && loadedForUserId === userId);
-  const dogs = verifiedForUser ? storedDogs : [];
+  const visibleForUser = verifiedForUser || Boolean(userId && localForUserId === userId);
+  const dogs = visibleForUser ? storedDogs : [];
   const openRequests = verifiedForUser ? storedRequests : [];
-  const activeByProgram = verifiedForUser ? storedActiveByProgram : [];
+  const activeByProgram = visibleForUser ? storedActiveByProgram : [];
   const saved = Boolean(userId && savedForUserId === userId);
   const sending = Boolean(userId && sendingForUserId === userId);
   const activeSelectionRef = useRef('');
@@ -58,13 +61,29 @@ export default function ProgramInterestScreen() {
     setLoading(true);
     setError(null);
     setLoadedForUserId(null);
+    setLocalForUserId(null);
     setDogs([]);
     setDogId(null);
     setOpenRequests([]);
     setActiveByProgram([]);
     try {
+      const [cachedDogs, cachedPrograms] = await Promise.all([
+        readClientDogs(userId),
+        readClientPrograms(userId),
+      ]);
+      if (!isCurrentRun()) return;
+      if (cachedDogs) {
+        setDogs(cachedDogs.data);
+        setDogId(cachedDogs.data[0]?.id ?? null);
+        setLocalForUserId(userId);
+      }
+      if (cachedPrograms) {
+        setActiveByProgram(cachedPrograms.data.filter(e => e.enrollment.status === 'active')
+          .map(e => e.enrollment.dog_id + ':' + e.program.code));
+        setLocalForUserId(userId);
+      }
       const [dogResult, requestResult, enrollmentResult] = await Promise.allSettled([
-        getMyDogs(), getMyProgramInterestRequests(userId), getMyProgramEnrollments(),
+        syncClientDogRows(userId), getMyProgramInterestRequests(userId), syncClientProgramRows(userId),
       ]);
       if (!isCurrentRun()) return;
       if (dogResult.status === 'fulfilled'
@@ -200,7 +219,7 @@ export default function ProgramInterestScreen() {
           <Text style={{ color: ucapsaBrand.colors.text, fontSize: 16, fontWeight: '800' }}>{dog.name}</Text>
         </Pressable>
       ))}
-      {alreadyEnrolled ? <Text accessibilityLiveRegion="polite" style={{ fontSize: 15, marginBottom: 14 }}>Tu perro ya está inscrito en este programa. Revisa sus clases.</Text> : null}
+      {alreadyEnrolled ? <Text accessibilityLiveRegion="polite" style={{ fontSize: 15, marginBottom: 14 }}>{verifiedForUser ? 'Tu perro ya está inscrito en este programa. Revisa sus clases.' : 'Tu perro aparece inscrito en la información guardada.'}</Text> : null}
       {current ? <Text accessibilityLiveRegion="polite" style={{ fontSize: 15, marginBottom: 14 }}>Ya pediste que te contacten. Estado: {current.status === 'pending' ? 'solicitud recibida' : 'en seguimiento'}.</Text> : null}
       {!loading && !error && !current && !alreadyEnrolled && dogId ? (
         <Text style={{ color: ucapsaBrand.colors.muted, fontSize: 13, lineHeight: 19, marginTop: 10 }}>

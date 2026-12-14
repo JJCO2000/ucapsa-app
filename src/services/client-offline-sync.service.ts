@@ -1,36 +1,44 @@
+import { syncClientDogDetails } from './client-dog-details.repository';
+import { syncLocalDogPhoto, pruneLocalDogPhotos } from './local-dog-photos.service';
+import { syncClientAchievements } from './client-achievements.repository';
+import { syncClientDogRows } from './client-dogs.repository';
 import { devWarn } from '../lib/client-diagnostics';
-import type { Announcement, Membership, MyPaymentOverview, ProgramEnrollmentWithDetails } from '../types/app.types';
-import { getVisibleAnnouncements } from './announcements.service';
+import { supabase } from '../lib/supabase';
+import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
+import { clearAttendanceRefreshIds, readAttendanceRefreshIds, readAttendanceOutboxStrict } from './attendance-outbox.service';
+import { readPendingPracticeSessionsStrict } from './practice-outbox.service';
+import type { Announcement, Membership, MyPaymentOverview } from '../types/app.types';
+import { warmNextClientClassRsvps } from './client-rsvp-warm.service';
+import { syncClientIntroAgenda } from './client-intro-agenda.repository';
+import { syncClientAnnouncements } from './client-announcements.repository';
 import { flushPendingAttendanceOperations } from './attendance-sync.service';
 import { getMyMemberVisits } from './client-activity.service';
+import { refreshClientProgramRows, syncClientProgramRows } from './client-programs.repository';
 import { refreshCompetitionLeaderboard, refreshMyCompetitionAccount, refreshMyDogCompetition } from './client-competition.service';
 import {
   clientReadKeys,
+  getClientCacheGeneration, assertClientCacheGeneration,
   createMembershipOfflineSummary,
   createPaymentOfflineSummary,
-  sanitizeProgramRowsForCache,
   writeClientResource,
-  type CalendarClassesOfflineSnapshot,
 } from './client-read-cache.service';
-import { getMyDogs, type BasicDog } from './dogs.service';
-import { getVisibleEventOccurrenceCancellations } from './event-occurrence-cancellations.service';
-import { getVisibleEvents } from './events.service';
-import { createHomeCacheSource, mergeHomeCache, type HomeProgramSummary } from './home-cache.service';
+import { type BasicDog } from './dogs.service';
+import { syncClientCalendar } from './client-calendar.repository';
+import { mergeHomeCache } from './home-cache.service';
 import { getMyMembership } from './memberships.service';
 import { getMyPaymentOverview } from './payments.service';
 import { flushPendingPracticeSessions, getMyPracticeActivity } from './practice.service';
 import { flushPendingValueExposures } from './value-exposure-outbox.service';
-import {
-  getMyProgramEnrollments,
-  getProgramClassCancellations,
-  getProgramScheduleTimeline,
-  getPrograms,
-} from './programs.service';
+import { syncClientClassSchedules } from './client-class-schedules.repository';
 
 export type OfflineWarmResult = {
+  attendanceWork: AttendanceWorkResult;
   announcements: boolean;
   calendar: boolean;
   dogs: boolean;
+  dogDetails: boolean;
+  dogPhotos: boolean;
+  achievements: boolean;
   competition: boolean;
   programs: boolean;
   membership: boolean;
@@ -42,68 +50,27 @@ export type OfflineWarmResult = {
   valueExposureOutbox: boolean;
 };
 
-export type OfflineWriteFlushResult = Pick<OfflineWarmResult, 'attendanceOutbox' | 'practiceOutbox' | 'valueExposureOutbox'>;
-
-function toHomeProgramSummary(rows: ProgramEnrollmentWithDetails[]): HomeProgramSummary[] {
-  return rows.map((item) => ({
-    enrollment_id: item.enrollment.id,
-    enrollment_status: item.enrollment.status,
-    program_code: item.program.code,
-    program_name: item.program.name,
-    required_attendances: item.program.required_attendances,
-    attendances_count: item.attendances.length,
-    dog_id: item.enrollment.dog_id,
-    dog_name: item.enrollment.dog_name,
-    schedule: item.schedule,
-  }));
-}
+export type AttendanceWorkResult = 'success' | 'retry' | 'awaiting_account';
+export type OfflineWriteFlushResult = Pick<OfflineWarmResult, 'attendanceOutbox' | 'practiceOutbox' | 'valueExposureOutbox'> & {
+  attendanceWork: AttendanceWorkResult;
+};
 
 async function cacheAnnouncements(userId: string): Promise<Announcement[]> {
-  const rows = await getVisibleAnnouncements();
-  await Promise.all([
-    writeClientResource(userId, clientReadKeys.announcements, rows),
-    mergeHomeCache(userId, { announcements: createHomeCacheSource(rows) }),
-  ]);
-  return rows;
+  return (await syncClientAnnouncements(userId)).data;
 }
 
 async function cacheCalendar(userId: string): Promise<void> {
-  const [events, programs, schedules, cancellations] = await Promise.all([
-    getVisibleEvents(),
-    getPrograms(),
-    getProgramScheduleTimeline(),
-    getProgramClassCancellations(),
+  const results = await Promise.allSettled([
+    syncClientCalendar(userId),
+    syncClientClassSchedules(userId),
+    syncClientIntroAgenda(userId),
   ]);
-  const classes: CalendarClassesOfflineSnapshot = { programs, schedules, cancellations };
-  const eventCancellationResult = await Promise.allSettled([
-    getVisibleEventOccurrenceCancellations(),
-  ]);
-
-  const writes: Promise<unknown>[] = [
-    writeClientResource(userId, clientReadKeys.calendarEvents, events),
-    writeClientResource(userId, clientReadKeys.calendarClasses, classes),
-  ];
-
-  const eventCancellation = eventCancellationResult[0];
-  if (eventCancellation.status === 'fulfilled') {
-    writes.push(
-      writeClientResource(
-        userId,
-        clientReadKeys.calendarEventCancellations,
-        eventCancellation.value,
-      ),
-    );
-  } else {
-    devWarn('Could not warm event occurrence cancellations for offline calendar.', eventCancellation.reason);
-  }
-
-  await Promise.all(writes);
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure?.status === 'rejected') throw failure.reason;
 }
 
 async function cacheDogs(userId: string): Promise<BasicDog[]> {
-  const rows = await getMyDogs();
-  await writeClientResource(userId, clientReadKeys.dogs, rows);
-  return rows;
+  return syncClientDogRows(userId);
 }
 
 async function cacheCompetition(userId: string, dogs: BasicDog[]): Promise<void> {
@@ -149,36 +116,59 @@ async function cacheCompetition(userId: string, dogs: BasicDog[]): Promise<void>
   if (failedLeaderboard?.status === 'rejected') throw failedLeaderboard.reason;
 }
 
-async function cachePrograms(userId: string): Promise<ProgramEnrollmentWithDetails[]> {
-  const rows = await getMyProgramEnrollments();
-  const sanitized = sanitizeProgramRowsForCache(rows);
-  await Promise.all([
-    writeClientResource(userId, clientReadKeys.programs, sanitized),
-    mergeHomeCache(userId, { programs: createHomeCacheSource(toHomeProgramSummary(sanitized)) }),
-  ]);
-  return sanitized;
+// Programs and their Home projection share the same local repository.
+function cachePrograms(userId: string) {
+  return refreshClientProgramRows(userId);
+}
+
+const coalesceAttendanceRefresh = createKeyedInFlightCoalescer<boolean>();
+export function refreshAttendanceReads(userId: string): Promise<boolean> {
+  return coalesceAttendanceRefresh(userId, async () => {
+    const ids = await readAttendanceRefreshIds(userId);
+    if (!ids.length) return true;
+    const sameAccount = async () => {
+      const auth = await supabase.auth.getSession();
+      return !auth.error && auth.data.session?.user.id === userId;
+    };
+    const auth = await supabase.auth.getSession();
+    if (auth.error || auth.data.session?.user.id !== userId) return false;
+    const token = auth.data.session.access_token;
+    const reads = await Promise.allSettled([cachePrograms(userId), getMyMemberVisits(userId, true, token)]);
+    const failure = reads.find(read => read.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+    if (!await sameAccount()) return false;
+    await clearAttendanceRefreshIds(userId, ids);
+    // A new acknowledgement may have arrived while the reads were running.
+    return (await readAttendanceRefreshIds(userId)).length === 0;
+  });
 }
 
 async function cacheMembership(userId: string): Promise<Membership | null> {
-  const membership = await getMyMembership();
-  await Promise.all([
-    writeClientResource(userId, clientReadKeys.membership, createMembershipOfflineSummary(membership)),
-    mergeHomeCache(userId, { membership_status: createHomeCacheSource(membership?.status ?? null) }),
-  ]);
+  const generation = getClientCacheGeneration(userId);
+  const membership = await getMyMembership(userId);
+  const auth = await supabase.auth.getSession();
+  if (auth.error || auth.data.session?.user.id !== userId || (membership && membership.user_id !== userId)) throw new Error('Membership account changed.');
+  assertClientCacheGeneration(userId, generation);
+  const snapshot = await writeClientResource(userId, clientReadKeys.membership, createMembershipOfflineSummary(membership), true, generation);
+  assertClientCacheGeneration(userId, generation);
+  await mergeHomeCache(userId, { membership_status: { saved_at: snapshot.saved_at, data: snapshot.data.status } }, true);
   return membership;
 }
 
 async function cachePayments(userId: string): Promise<MyPaymentOverview> {
-  const overview = await getMyPaymentOverview();
-  await Promise.all([
-    writeClientResource(userId, clientReadKeys.paymentSummary, createPaymentOfflineSummary(overview)),
-    mergeHomeCache(userId, {
-      payments: createHomeCacheSource({
-        attention_total: overview.attention_total,
-        legacy_membership_pending: overview.legacy_membership_pending,
-      }),
-    }),
-  ]);
+  const generation = getClientCacheGeneration(userId);
+  const overview = await getMyPaymentOverview(userId);
+  const auth = await supabase.auth.getSession();
+  if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Payment account changed.');
+  assertClientCacheGeneration(userId, generation);
+  const snapshot = await writeClientResource(userId, clientReadKeys.paymentSummary, createPaymentOfflineSummary(overview), true, generation);
+  assertClientCacheGeneration(userId, generation);
+  await mergeHomeCache(userId, {
+    payments: { saved_at: snapshot.saved_at, data: {
+      attention_total: snapshot.data.attention_total,
+      legacy_membership_pending: snapshot.data.legacy_membership_pending,
+    } },
+  }, true);
   return overview;
 }
 
@@ -186,24 +176,68 @@ async function cachePracticeActivity(userId: string): Promise<void> {
   // `getMyPracticeActivity` mantiene su propia caché y mezcla cualquier práctica
   // pendiente durable. Se ejecuta después del flush para evitar dos reintentos
   // concurrentes sobre la misma cola.
-  await getMyPracticeActivity(userId);
+  const snapshot = await getMyPracticeActivity(userId);
+  if (snapshot.source !== 'remote') throw new Error('Practice activity refresh did not reach remote source.');
+}
+
+// The same one-shot worker entry point for foreground and a future native
+// WorkManager adapter. No React lifecycle, polling or independent auth store.
+const coalesceAttendanceWork = createKeyedInFlightCoalescer<AttendanceWorkResult>();
+export function runAttendanceSyncWork(userId: string): Promise<AttendanceWorkResult> {
+  return coalesceAttendanceWork(userId, async () => {
+    try {
+      const [operations, repairs] = await Promise.all([
+        readAttendanceOutboxStrict(userId), readAttendanceRefreshIds(userId),
+      ]);
+      if (!operations.some(operation => operation.state === 'pending') && !repairs.length) return 'success';
+      const auth = await supabase.auth.getSession();
+      if (auth.error) return 'retry';
+      if (auth.data.session?.user.id !== userId) return 'awaiting_account';
+
+      const batch = await flushPendingAttendanceOperations(userId);
+      const repaired = await refreshAttendanceReads(userId);
+      // Do not retry a signed-out or switched account indefinitely.
+      const current = await supabase.auth.getSession();
+      if (current.error) return 'retry';
+      if (current.data.session?.user.id !== userId) return 'awaiting_account';
+      const [remaining, remainingRepairs] = await Promise.all([
+        readAttendanceOutboxStrict(userId), readAttendanceRefreshIds(userId),
+      ]);
+      return batch.pending === 0 && repaired && remainingRepairs.length === 0 && !remaining.some(operation => operation.state === 'pending')
+        ? 'success' : 'retry';
+    } catch (error) {
+      devWarn('Attendance sync work remains pending.', error);
+      return 'retry';
+    }
+  });
 }
 
 /**
  * Reintenta todas las escrituras locales durables. Cada cola es independiente:
  * un fallo de red o servidor en una no impide intentar la otra.
  */
-export async function flushPendingClientWrites(userId: string): Promise<OfflineWriteFlushResult> {
+const coalesceClientWrites = createKeyedInFlightCoalescer<OfflineWriteFlushResult>();
+export function flushPendingClientWrites(userId: string): Promise<OfflineWriteFlushResult> {
+  return coalesceClientWrites(userId, () => flushClientWritesOnce(userId));
+}
+
+async function flushClientWritesOnce(userId: string): Promise<OfflineWriteFlushResult> {
   const result: OfflineWriteFlushResult = {
     attendanceOutbox: false,
     practiceOutbox: false,
     valueExposureOutbox: false,
+    attendanceWork: 'retry',
   };
 
   await Promise.allSettled([
-    flushPendingAttendanceOperations(userId).then(() => { result.attendanceOutbox = true; }),
-    flushPendingPracticeSessions(userId).then(() => { result.practiceOutbox = true; }),
-    flushPendingValueExposures(userId).then(() => { result.valueExposureOutbox = true; }),
+    runAttendanceSyncWork(userId).then(status => {
+      result.attendanceWork = status;
+      result.attendanceOutbox = status === 'success';
+    }),
+    flushPendingPracticeSessions(userId).then(async () => {
+      result.practiceOutbox = !(await readPendingPracticeSessionsStrict(userId)).some(item => item.state !== 'rejected' && !item.serverId);
+    }),
+    flushPendingValueExposures(userId).then(batch => { result.valueExposureOutbox = batch.pending === 0; }),
   ]);
 
   return result;
@@ -216,11 +250,21 @@ export async function flushPendingClientWrites(userId: string): Promise<OfflineW
  * La interfaz nunca debe esperar esta función: cada recurso se sincroniza de forma
  * independiente y conserva el último valor válido si una petición falla.
  */
-export async function warmClientOfflineData(userId: string): Promise<OfflineWarmResult> {
+const coalesceWarm = createKeyedInFlightCoalescer<OfflineWarmResult>();
+export function warmClientOfflineData(userId: string): Promise<OfflineWarmResult> {
+  return coalesceWarm(userId, () => warmClientOfflineDataOnce(userId));
+}
+
+async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmResult> {
+  const generation = getClientCacheGeneration(userId);
   const result: OfflineWarmResult = {
+    attendanceWork: 'retry',
     announcements: false,
     calendar: false,
     dogs: false,
+    dogDetails: false,
+    dogPhotos: false,
+    achievements: false,
     competition: false,
     programs: false,
     membership: false,
@@ -232,28 +276,52 @@ export async function warmClientOfflineData(userId: string): Promise<OfflineWarm
     valueExposureOutbox: false,
   };
 
+  const auth = await supabase.auth.getSession();
+  if (auth.error) return result;
+  if (auth.data.session?.user.id !== userId) {
+    result.attendanceWork = 'awaiting_account';
+    return result;
+  }
+
+  assertClientCacheGeneration(userId, generation);
   const dogsTask = cacheDogs(userId);
 
   const tasks = [
     cacheAnnouncements(userId).then(() => { result.announcements = true; }),
     cacheCalendar(userId).then(() => { result.calendar = true; }),
     dogsTask.then(() => { result.dogs = true; }),
+    dogsTask.then(async dogs=>{
+      assertClientCacheGeneration(userId,generation);
+      const details=await Promise.allSettled(dogs.map(dog=>syncClientDogDetails(userId,dog.id)));
+      result.dogDetails=details.every(row=>row.status==='fulfilled');
+    }),
+    dogsTask.then(async dogs=>{
+      assertClientCacheGeneration(userId,generation);
+      const photos=await Promise.allSettled(dogs.map(dog=>syncLocalDogPhoto(userId,dog)));
+      await pruneLocalDogPhotos(userId);
+      result.dogPhotos=photos.every((row,index)=>row.status==='fulfilled'&&(!dogs[index].photo_path||Boolean(row.value)));
+    }),
+    syncClientAchievements(userId).then(() => { result.achievements = true; }),
     dogsTask
-      .then((dogs) => cacheCompetition(userId, dogs))
+      .then((dogs) => { assertClientCacheGeneration(userId, generation); return cacheCompetition(userId, dogs); })
       .then(() => { result.competition = true; }),
-    cachePrograms(userId).then(() => { result.programs = true; }),
     cacheMembership(userId).then(() => { result.membership = true; }),
     cachePayments(userId).then(() => { result.payments = true; }),
-    getMyMemberVisits(userId, 500).then(() => { result.memberVisits = true; }),
     flushPendingClientWrites(userId).then(async (flushResult) => {
+      result.attendanceWork = flushResult.attendanceWork;
       result.attendanceOutbox = flushResult.attendanceOutbox;
       result.practiceOutbox = flushResult.practiceOutbox;
       result.valueExposureOutbox = flushResult.valueExposureOutbox;
-      await cachePracticeActivity(userId);
-      result.practiceActivity = true;
+      assertClientCacheGeneration(userId, generation);
+      await Promise.allSettled([
+        syncClientProgramRows(userId).then(() => { result.programs = true; }),
+        getMyMemberVisits(userId).then(() => { result.memberVisits = true; }),
+        cachePracticeActivity(userId).then(() => { result.practiceActivity = true; }),
+      ]);
     }),
   ];
 
   await Promise.allSettled(tasks);
+  await Promise.allSettled([warmNextClientClassRsvps(userId)]);
   return result;
 }

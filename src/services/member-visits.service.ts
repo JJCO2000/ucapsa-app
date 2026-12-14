@@ -29,23 +29,25 @@ export async function registerMyMemberVisitFromQr(
   token: string,
   clientEventId?: string | null,
   capturedAt?: string | null,
+  accessToken?: string,
 ): Promise<RegisterMemberVisitFromQrResult> {
   const normalized = token.trim();
   if (!normalized) throw new Error('QR de socio vacio.');
 
-  const response = clientEventId && capturedAt
-    ? await supabase.rpc('register_member_visit_from_qr', {
+  const request = clientEventId && capturedAt
+    ? supabase.rpc('register_member_visit_from_qr', {
         p_qr_token: normalized,
         p_client_event_id: clientEventId,
         p_captured_at: capturedAt,
       })
     : clientEventId
-      ? await supabase.rpc('register_member_visit_from_qr', {
+      ? supabase.rpc('register_member_visit_from_qr', {
           p_qr_token: normalized,
           p_client_event_id: clientEventId,
         })
-      : await supabase.rpc('register_member_visit_from_qr', { p_qr_token: normalized });
+      : supabase.rpc('register_member_visit_from_qr', { p_qr_token: normalized });
 
+  const response = await (accessToken ? request.setHeader('Authorization', `Bearer ${accessToken}`) : request);
   if (response.error) throw response.error;
   const first = Array.isArray(response.data) ? response.data[0] : response.data;
   if (!first) throw new Error('Supabase no devolvio resultado del registro de visita.');

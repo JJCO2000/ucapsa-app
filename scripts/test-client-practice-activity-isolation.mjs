@@ -53,7 +53,7 @@ function harness(userId='A') {
     readClientResource:()=>{const d=deferred();programCache.push(d);return d.promise;},
     getPracticeTargetDays:()=>{const d=deferred();savedGoals.push(d);return d.promise;},
     getMyPracticeActivity:()=>{const d=deferred();remote.push(d);return d.promise;},
-    getMyProgramEnrollments:()=>{const d=deferred();remote.push(d);return d.promise;},
+    refreshClientProgramRows:()=>{const d=deferred();remote.push(d);return d.promise;},
     withOperationTimeout:p=>p,
     writeClientResource:(...args)=>{writes.push(args);return Promise.resolve({saved_at:'now'});},
     sanitizeProgramRowsForCache:rows=>rows,
@@ -97,7 +97,7 @@ async function runTests() {
     assert.equal(h.state.program.enrollment.id,'new');
     assert.equal(h.state.loadedFor,'A');
     assert.equal(h.state.loading,false);
-    assert.equal(h.writes.length,1);
+    assert.equal(h.writes.length,0);
   }
   // Corrupt cache/goal preference must not block remote, nor reuse private old data.
   {

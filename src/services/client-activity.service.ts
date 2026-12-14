@@ -1,14 +1,18 @@
+import { readClientDogs, syncClientDogRows } from './client-dogs.repository';
 import { supabase } from '../lib/supabase';
+import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
+import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../utils/async.utils';
 import type { ProgramEnrollmentWithDetails } from '../types/app.types';
 import {
-  clientReadKeys,
+  clientReadKeys, getClientCacheGeneration, assertClientCacheGeneration,
   readClientResource,
-  sanitizeProgramRowsForCache,
+  subscribeClientResourceSnapshot,
   writeClientResource,
   type MemberVisitOfflineSummary,
+  type CachedResource,
 } from './client-read-cache.service';
-import { getMyProgramEnrollments } from './programs.service';
-import { getMyDogs, type BasicDog } from './dogs.service';
+import { refreshClientProgramRows } from './client-programs.repository';
 import { buildPracticeEngagementStats } from './practice.domain';
 import {
   getCachedMyPracticeActivity,
@@ -37,7 +41,7 @@ function buildClientActivityFacts(
   return {
     attendanceTotal: programs.reduce((sum, item) => sum + item.attendances.length, 0),
     memberVisitsTotal: visits.length,
-    practiceTotal: practice.entries.length,
+    practiceTotal: practice.entries.filter(item => item.syncStatus !== 'rejected').length,
     currentPracticeStreak: practice.stats.currentStreak,
     longestPracticeStreak: practice.stats.longestStreak,
   };
@@ -65,28 +69,51 @@ export async function getCachedMyClientActivityFacts(userId: string): Promise<Ca
   };
 }
 
-export async function getMyMemberVisits(userId: string, limit = 200): Promise<MemberVisitOfflineSummary[]> {
-  const { data, error } = await supabase
-    .from('member_visits')
-    .select('id,visit_date,visited_at,source')
-    .eq('user_id', userId)
-    .order('visited_at', { ascending: false })
-    .limit(Math.max(1, Math.min(500, Math.round(limit))));
-  if (error) throw error;
+// All callers update the same local history. Serialize fetch + persistence
+// so a read started before an acknowledgement cannot overwrite its repair.
+const serializeMemberVisitRefresh = createKeyedMutationSerializer();
+export async function getMyMemberVisits(userId: string, strict = true, accessToken?: string): Promise<MemberVisitOfflineSummary[]> {
+  const generation = getClientCacheGeneration(userId);
+  return serializeMemberVisitRefresh(userId, async () => {
+    assertClientCacheGeneration(userId, generation);
+    const auth = await supabase.auth.getSession();
+    if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
+    const token = accessToken ?? auth.data.session.access_token;
+    const visits = await readCompleteSnapshot<MemberVisitOfflineSummary>((from, to) => {
+      assertClientCacheGeneration(userId, generation);
+      return withOperationTimeout(supabase
+        .from('member_visits')
+        .select('id,visit_date,visited_at,source', { count: 'exact' })
+        .eq('user_id', userId)
+        .order('visited_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to)
+        .setHeader('Authorization', `Bearer ${token}`), DEFAULT_READ_TIMEOUT_MS, 'member-visits-page');
+    });
+    const current = await supabase.auth.getSession();
+    if (current.error || current.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
 
-  const visits = (data ?? []) as MemberVisitOfflineSummary[];
-  await writeClientResource(userId, clientReadKeys.memberVisits, visits);
-  return visits;
+    await writeClientResource(userId, clientReadKeys.memberVisits, visits, strict, generation);
+    return visits;
+  });
+}
+
+export function subscribeMyMemberVisits(userId: string, listener: (snapshot: CachedResource<MemberVisitOfflineSummary[]>) => void) {
+  return subscribeClientResourceSnapshot<MemberVisitOfflineSummary[]>(userId, clientReadKeys.memberVisits, listener);
+}
+
+/** Refresh only the local source; the screen reads or observes that source. */
+export async function refreshMyMemberVisits(userId: string): Promise<void> {
+  await getMyMemberVisits(userId, true);
 }
 
 export async function getMyClientActivityFacts(userId: string): Promise<ClientActivityFacts> {
   const [programs, visits, practice] = await Promise.all([
-    getMyProgramEnrollments(),
-    getMyMemberVisits(userId, 500),
+    refreshClientProgramRows(userId),
+    getMyMemberVisits(userId),
     getMyPracticeActivity(userId, 3650),
   ]);
 
-  await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(programs));
   return buildClientActivityFacts(programs, visits, practice);
 }
 
@@ -110,7 +137,7 @@ export function buildDogActivityFacts(
   return {
     attendanceTotal: dogPrograms.reduce((sum, item) => sum + item.attendances.length, 0),
     memberVisitsTotal: 0, // Las visitas se atribuyen al socio, no a un perro específico.
-    practiceTotal: dogPractices.length,
+    practiceTotal: dogPractices.filter(item => item.syncStatus !== 'rejected').length,
     currentPracticeStreak: stats.currentStreak,
     longestPracticeStreak: stats.longestStreak,
   };
@@ -119,7 +146,7 @@ export function buildDogActivityFacts(
 export async function getCachedDogActivityFacts(userId: string, dogId: string): Promise<CachedClientActivityFacts | null> {
   const [programCache, dogCache, practice] = await Promise.all([
     readClientResource<ProgramEnrollmentWithDetails[]>(userId, clientReadKeys.programs),
-    readClientResource<BasicDog[]>(userId, clientReadKeys.dogs),
+    readClientDogs(userId),
     getCachedMyPracticeActivity(userId),
   ]);
   const dog = dogCache?.data.find((item) => item.id === dogId);
@@ -132,12 +159,11 @@ export async function getCachedDogActivityFacts(userId: string, dogId: string): 
 
 export async function getMyDogActivityFacts(userId: string, dogId: string): Promise<ClientActivityFacts> {
   const [programs, practice, dogs] = await Promise.all([
-    getMyProgramEnrollments(),
+    refreshClientProgramRows(userId),
     getMyPracticeActivity(userId, 3650),
-    getMyDogs(),
+    syncClientDogRows(userId),
   ]);
   const dog = dogs.find((item) => item.id === dogId);
   if (!dog) throw new Error('Este perro no está disponible en tu cuenta.');
-  await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(programs));
   return buildDogActivityFacts(dogId, dog.name, programs, practice);
 }

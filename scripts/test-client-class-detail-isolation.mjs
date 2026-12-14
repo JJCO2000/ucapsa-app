@@ -38,12 +38,18 @@ function harness({userId='A',enrollmentId='class-A',writeFail=false}={}) {
     setLoadedForKey:v=>state.loadedForKey=v,
     setNextSession:v=>state.nextSession=v,
     setSessionWarning:v=>state.warning=v,
+    setScheduleStale:()=>{},isOfflineDataStale:()=>false,
     setLoading:v=>state.loading=v,
     setError:v=>state.error=v,
     setSavedAt:v=>state.savedAt=v,
     setUsingSavedData:v=>state.offline=v,
     readClientResource:()=>{const d=deferred();caches.push(d);return d.promise;},
-    getMyProgramEnrollments:()=>{const d=deferred();remotes.push(d);return d.promise;},
+    refreshClientPrograms:()=>{const d=deferred();remotes.push(d);return d.promise.then(rows=>{
+      if(activeDetailKeyRef.current!==detailKey)throw Error('account changed');
+      if(writeFail)throw Error('cache-write');
+      writes.push({userId,key:'programs',rows});return {data:rows,saved_at:'recent'};
+    });},
+    readLocalNextProgramSessions:async()=>null,
     getCanonicalNextProgramSessions:()=>{const d=deferred();sessions.push(d);return d.promise;},
     writeClientResource:async(userId,key,rows)=>{
       writes.push({userId,key,rows});
@@ -100,9 +106,8 @@ async function tick(){for(let i=0;i<5;i++)await Promise.resolve();}
   const h=harness({writeFail:true}),pending=h.load();
   h.caches[0].resolve(null);await tick();
   h.remotes[0].resolve([entry('class-A')]);await pending;
-  assert.equal(h.state.item.enrollment.id,'class-A');
-  assert.equal(h.state.error,null,'Cache write failure must not invalidate official result');
-  assert.equal(h.warnings.length,1);
+  assert.equal(h.state.item,null,'Unpersisted remote result cannot be displayed');
+  assert.equal(h.state.error,'No se pudo cargar la clase.');
 }
 {
   const h=harness(),pending=h.load();

@@ -132,6 +132,11 @@ export function selectVisibleAnnouncements(rows: Announcement[], now = new Date(
   return sortVisibleAnnouncements(filterCurrentVisibleAnnouncements(rows, now));
 }
 
+export function selectAnnouncementView(rows: Announcement[], view: 'list' | 'home') {
+  return view === 'home'
+    ? rankHomeAnnouncements([...rows].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100), 1)
+    : selectVisibleAnnouncements(rows);
+}
 export async function getVisibleAnnouncements(limit?: number): Promise<Announcement[]> {
   let query = supabase
     .from('announcements')

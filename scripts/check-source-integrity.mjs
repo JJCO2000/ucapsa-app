@@ -61,8 +61,8 @@ must('src/services/memberships-eligibility.service.ts', /getMyMembershipEligibil
 must('src/services/memberships-eligibility.service.ts', /program_completion_achievement/, 'Membresía perdió el fallback de evidencia histórica por logro de programa.');
 must('src/app/client/membership.tsx', /getMyMembershipEligibility/, 'Pantalla de membresía no usa la elegibilidad canónica.');
 mustNot('src/app/client/membership.tsx', /isMembershipEligibleFromPrograms\(programs\)/, 'Pantalla de membresía volvió a decidir elegibilidad desde una lista local de programas.');
-mustNot('src/app/attendance.tsx', /isMembershipActiveToday/, 'Escáner volvió a expirar socios activos por fecha.');
-must('src/app/attendance.tsx', /cachedMembership\?\.data\.status === 'active'/, 'Escáner no permite usar la membresía activa guardada sin conexión.');
+mustNot('src/components/attendance/AttendanceScanner.tsx', /isMembershipActiveToday/, 'Escáner volvió a expirar socios activos por fecha.');
+must('src/components/attendance/AttendanceScanner.tsx', /cachedMembership\?\.data\.status === 'active'/, 'Escáner no permite usar la membresía activa guardada sin conexión.');
 mustNot('src/app/client/attendance-history.tsx', /!enrollmentId\)\s*return/, 'Historial de asistencias volvió a exigir enrollmentId y rompe APROVECHASTE desde Home.');
 must('src/app/client/attendance-history.tsx', /Historial de asistencias/, 'Falta la vista agregada de asistencias desde APROVECHASTE.');
 must('supabase/sql/ucapsa-membership-lifetime-and-comandos-progression.sql', /new\.end_date := null/, 'Backend perdió la regla de membresía activa sin vencimiento por fecha.');
@@ -100,9 +100,9 @@ must('src/services/attendance-sync.service.ts', /createKeyedInFlightCoalescer/, 
 must('src/services/value-exposure-outbox.service.ts', /createKeyedMutationSerializer/, 'La cola de exposición de valor perdió la serialización canónica.');
 must('src/services/value-exposure-outbox.service.ts', /createKeyedInFlightCoalescer/, 'La cola de exposición de valor perdió la deduplicación canónica.');
 must('src/app/_layout.tsx', /AppState\.addEventListener\('change'/, 'La app dejó de escuchar el regreso a primer plano para reintentar la cola offline.');
-must('src/app/_layout.tsx', /flushPendingAttendanceOperations\(user\.id\)/, 'La app dejó de reintentar la cola offline al volver a primer plano.');
-must('src/app/attendance.tsx', /queueClassAttendance/, 'El escáner de clases volvió a escribir solo en red.');
-must('src/app/attendance.tsx', /queueMemberVisit/, 'El escáner de socios volvió a escribir solo en red.');
+must('src/app/_layout.tsx', /flushPendingClientWrites\(user\.id\)/, 'La app dejó de reintentar la cola offline al volver a primer plano.');
+must('src/components/attendance/AttendanceScanner.tsx', /queueClassAttendance/, 'El escáner de clases volvió a escribir solo en red.');
+must('src/components/attendance/AttendanceScanner.tsx', /queueMemberVisit/, 'El escáner de socios volvió a escribir solo en red.');
 must('supabase/sql/ucapsa-offline-attendance-outbox.sql', /program_attendances_enrollment_client_event_unique_idx/, 'Backend perdió idempotencia de asistencias offline.');
 must('supabase/sql/ucapsa-offline-attendance-outbox.sql', /member_visits_user_client_event_unique_idx/, 'Backend perdió idempotencia de visitas offline.');
 must('supabase/sql/ucapsa-offline-attendance-outbox.sql', /interval '7 days'/, 'Backend perdió el límite de antigüedad para capturas offline.');
@@ -120,7 +120,7 @@ must('src/app/(tabs)/classes.tsx', /cacheScopeRef/, 'Clases dejó de limpiar el 
 mustNot('src/app/(tabs)/classes.tsx', /courseStages|CompactRouteCard|RUTA DE|>Tu ruta</, 'Clases volvió a duplicar la ruta de progreso que pertenece a Mi perro.');
 
 must('src/services/program-next-session.service.ts', /getProgramScheduleFromTimeline/, 'La próxima sesión dejó de respetar versiones de horario.');
-must('src/services/program-next-session.service.ts', /getProgramClassCancellations/, 'La próxima sesión dejó de consultar cancelaciones activas.');
+must('src/services/program-next-session.service.ts', /syncClientClassSchedules/, 'La próxima sesión debe consultar horarios y cancelaciones persistidos en el mismo repositorio.');
 must('src/services/program-next-session.service.ts', /resolveNextProgramSessionAcrossEnrollments/, 'Falta el selector canónico de próxima sesión entre inscripciones.');
 must('src/app/(tabs)/classes.tsx', /getCanonicalNextProgramSessions/, 'Clases dejó de usar el selector canónico de próxima sesión.');
 must('src/app/client/class-detail.tsx', /getCanonicalNextProgramSessions/, 'Detalle de clase dejó de usar el selector canónico de próxima sesión.');

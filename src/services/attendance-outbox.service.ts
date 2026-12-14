@@ -35,6 +35,21 @@ export type PendingAttendanceOperation =
 const ATTENDANCE_OUTBOX_PREFIX = 'ucapsa:attendance-outbox:v1:';
 const serializeOutboxMutation = createKeyedMutationSerializer();
 
+const listeners = new Map<string, Set<(items: PendingAttendanceOperation[]) => void>>();
+
+export function subscribeAttendanceOutbox(userId: string, listener: (items: PendingAttendanceOperation[]) => void): () => void {
+  const group = listeners.get(userId) ?? new Set();
+  group.add(listener);
+  listeners.set(userId, group);
+  return () => { group.delete(listener); if (group.size === 0) listeners.delete(userId); };
+}
+
+function publishOutbox(userId: string, items: PendingAttendanceOperation[]) {
+  for (const listener of listeners.get(userId) ?? []) {
+    try { listener(items); } catch (error) { devWarn('Could not notify attendance observer.', error); }
+  }
+}
+
 function outboxKey(userId: string) {
   return `${ATTENDANCE_OUTBOX_PREFIX}${userId}`;
 }
@@ -110,9 +125,11 @@ async function writeOutbox(
   try {
     if (items.length === 0) {
       await AsyncStorage.removeItem(outboxKey(userId));
+      publishOutbox(userId, []);
       return;
     }
     await AsyncStorage.setItem(outboxKey(userId), JSON.stringify(items));
+    publishOutbox(userId, items);
   } catch (error) {
     throw new Error(
       `No se pudo guardar el registro pendiente en este dispositivo: ${getErrorMessage(error)}`,
@@ -146,10 +163,43 @@ export async function discardAttendanceOperation(
   });
 }
 
+// Acknowledgement and local read repair are separate durable steps. A crash
+// between them must not lose the obligation to refresh the local projections.
+const refreshKey = (userId: string) => `ucapsa:attendance-refresh:v1:${userId}`;
+
+export async function readAttendanceRefreshIds(userId: string): Promise<string[]> {
+  const raw = await AsyncStorage.getItem(refreshKey(userId));
+  if (raw === null) return [];
+  const ids: unknown = JSON.parse(raw);
+  if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) {
+    throw new Error('Invalid attendance refresh marker.');
+  }
+  return ids;
+}
+
+export async function acknowledgeAttendanceOperation(userId: string, operationId: string): Promise<void> {
+  await serializeOutboxMutation(userId, async () => {
+    const current = await readAttendanceOutboxStrict(userId);
+    const ids = await readAttendanceRefreshIds(userId);
+    await AsyncStorage.setItem(refreshKey(userId), JSON.stringify([...new Set([...ids, operationId])]));
+    // Never remove the original durable capture until the repair intent exists.
+    await writeOutbox(userId, current.filter(item => item.id !== operationId));
+  });
+}
+
+export async function clearAttendanceRefreshIds(userId: string, completed: string[]): Promise<void> {
+  await serializeOutboxMutation(userId, async () => {
+    const remaining = (await readAttendanceRefreshIds(userId)).filter(id => !completed.includes(id));
+    if (remaining.length) await AsyncStorage.setItem(refreshKey(userId), JSON.stringify(remaining));
+    else await AsyncStorage.removeItem(refreshKey(userId));
+  });
+}
+
 export async function clearAttendanceOutbox(userId: string): Promise<void> {
   await serializeOutboxMutation(userId, async () => {
     try {
       await AsyncStorage.removeItem(outboxKey(userId));
+      publishOutbox(userId, []);
     } catch (error) {
       devWarn('Could not clear attendance outbox.', error);
     }

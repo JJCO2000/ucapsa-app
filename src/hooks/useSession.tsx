@@ -7,8 +7,9 @@ import { getRoleCapabilities, type UcapsaCapabilities } from '../constants/roleC
 import { preregistrationEnabled } from '../constants/preregistrationFeature';
 import { devWarn } from '../lib/client-diagnostics';
 import { clearAchievementCacheForUser } from '../services/achievements.service';
-import { getCurrentSession, signOutLocal, subscribeToAuthState } from '../services/auth.service';
+import { getCurrentSession, getVerifiedCurrentUser, signOutLocal, subscribeToAuthState } from '../services/auth.service';
 import { clearHomeCache } from '../services/home-cache.service';
+import { clearLocalDogPhotos } from '../services/local-dog-photos.service';
 import { clearClientReadCache } from '../services/client-read-cache.service';
 import { clearPracticeActivityCache } from '../services/practice.service';
 import { disableStoredExpoPushToken } from '../services/notifications.service';
@@ -17,13 +18,14 @@ import { claimMyFirstPreregisteredDogs, claimMyPreregisteredDogs, previewMyPrere
 import { requestMyPreregistrationLinkReview } from '../services/preregistration-link-requests.service';
 import {
   clearVerifiedLocalUser,
-  isBackendUnreachable,
+  isCustomerRole,
   readVerifiedLocalUser,
   rememberVerifiedLocalUser,
 } from '../services/offline-identity.service';
 import { readCachedProfile, removeCachedProfile, writeCachedProfile } from '../services/profile-cache.service';
 import type { AppRole, UserProfile } from '../types/app.types';
-import { withOperationTimeout } from '../utils/async.utils';
+import { subscribeToNetworkRecovery } from '../services/network-recovery.service';
+import { withOperationTimeout, isLikelyNetworkError } from '../utils/async.utils';
 
 const SESSION_BOOT_TIMEOUT_MS = 4_000;
 const FIRST_PROFILE_TIMEOUT_MS = 3_500;
@@ -41,6 +43,7 @@ type SessionContextValue = {
   usingCachedProfile: boolean;
   lastProfileSyncAt: string | null;
   isOfflineFallback: boolean;
+  localReadOnly: boolean;
   preregistrationSyncVersion: number;
   preregistrationLinkOffer: number | null;
   preregistrationLinkedNotice: number | null;
@@ -86,33 +89,59 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const [startupAttempt, setStartupAttempt] = useState(0);
   const startupRunRef = useRef(0);
   const authEventAttemptRef = useRef(0);
+  const activeAccountRef = useRef<string | null>(null);
+  const profileGenerationRef = useRef(0);
+  const signingOutRef = useRef(false);
+  const logoutAccountRef = useRef<string | null>(null);
 
   // The local identity only enables cached read-only views; all server requests
   // still rely on Supabase Auth's real session and RLS.
   const user = session?.user ?? (isOfflineFallback ? offlineUser : null);
-  // Web admin permissions are never inferred from offline or cached profiles.
-  // Native retains the previously approved read-only offline experience.
-  const role = Platform.OS === 'web' && (usingCachedProfile || isOfflineFallback || !session)
-    ? null
-    : profile?.role ?? null;
+  // Cached profile is presentation-only and must belong to the active identity.
+  const matchingProfile = profile?.user_id === user?.id ? profile : null;
+  const role = (usingCachedProfile || isOfflineFallback || !session)
+    ? (Platform.OS !== 'web' && isCustomerRole(matchingProfile?.role) ? matchingProfile.role : null)
+    : matchingProfile?.role ?? null;
+  const localReadOnly = Boolean(offlineUser && user?.id === offlineUser.id && isCustomerRole(role));
   const isAdmin = role === 'admin' || role === 'super_admin';
   const isTrainer = role === 'trainer';
   const isStaff = isAdmin || isTrainer;
   const capabilities = useMemo(() => getRoleCapabilities(role), [role]);
 
   async function applyFreshProfile(userId: string, nextProfile: UserProfile | null) {
+    if (signingOutRef.current || activeAccountRef.current !== userId || (nextProfile && nextProfile.user_id !== userId)) return;
+    const generation = authEventAttemptRef.current;
+    const profileGeneration = ++profileGenerationRef.current;
+    const current = () => profileGenerationRef.current === profileGeneration && !signingOutRef.current && activeAccountRef.current === userId && authEventAttemptRef.current === generation;
+    if (!current() || (nextProfile && nextProfile.user_id !== userId)) return;
     if (nextProfile) {
       const syncedAt = await writeCachedProfile(nextProfile);
+      if (!current()) return;
       setProfile(nextProfile);
       setLastProfileSyncAt(syncedAt);
     } else {
       await removeCachedProfile(userId);
+      if (!current()) return;
       setProfile(null);
       setLastProfileSyncAt(null);
     }
-
     setUsingCachedProfile(false);
     setIsOfflineFallback(false);
+    setOfflineUser(null);
+    // getSession may return a locally cached user; only getUser verifies it
+    // against Auth before issuing a device-local customer read grant.
+    if (Platform.OS !== 'web') {
+      if (!nextProfile || !isCustomerRole(nextProfile.role)) {
+        void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate local customer grant.', error));
+      } else {
+        const verifiedRole = nextProfile.role;
+        void withOperationTimeout(getVerifiedCurrentUser(), PROFILE_REFRESH_TIMEOUT_MS, 'offline identity verification')
+          .then(async ({ data, error }) => {
+            if (error || data.user?.id !== userId || !current()) return;
+            await rememberVerifiedLocalUser(data.user, verifiedRole);
+          }).catch(error => devWarn('Could not verify local customer grant.', error));
+      }
+    }
   }
 
 
@@ -133,46 +162,80 @@ export function SessionProvider({ children }: SessionProviderProps) {
       return;
     }
 
+    const userId = user.id;
+    const eventGeneration = authEventAttemptRef.current;
+    const profileGeneration = profileGenerationRef.current;
+    const current = () => activeAccountRef.current === userId && !signingOutRef.current
+      && authEventAttemptRef.current === eventGeneration && profileGenerationRef.current === profileGeneration;
     try {
       const nextProfile = await withOperationTimeout(
         getProfileByUserId(user.id),
         PROFILE_REFRESH_TIMEOUT_MS,
         'profile refresh',
       );
-      await applyFreshProfile(user.id, nextProfile);
+      if (current()) await applyFreshProfile(userId, nextProfile);
     } catch (error) {
-      setIsOfflineFallback(true);
+      if (current()) {
+        // A verified customer who loses connectivity during a running session
+        // can return to the same restricted local shell as a cold launch.
+        // Never derive the grant from the cached profile alone.
+        if (Platform.OS !== 'web' && isCustomerRole(matchingProfile?.role) && isLikelyNetworkError(error)) {
+          const grant = await readVerifiedLocalUser();
+          if (current() && grant?.user.id === userId && grant.role === matchingProfile?.role) {
+            const cached = await readCachedProfile(userId);
+            if (current() && cached?.profile.user_id === userId && cached.profile.role === grant.role) {
+              setOfflineUser(grant.user);
+              setProfile(cached.profile);
+              setUsingCachedProfile(true);
+              setLastProfileSyncAt(cached.cachedAt);
+            }
+          }
+        }
+        if (current()) setIsOfflineFallback(true);
+      }
       devWarn('Could not refresh profile; keeping local data.', error);
       throw error;
     }
   }
 
   function retryStartup() {
+    if (signingOutRef.current) { void signOut().catch(error => devWarn('Logout retry failed.', error)); return; }
     authEventAttemptRef.current += 1;
     setStartupError(null);
-    setLoading(true);
+    if (!isOfflineFallback) setLoading(true);
     setStartupAttempt((value) => value + 1);
   }
 
   async function signOut() {
+    const currentUserId = user?.id ?? logoutAccountRef.current;
+    logoutAccountRef.current = currentUserId;
+    signingOutRef.current = true;
+    authEventAttemptRef.current += 1;
+    startupRunRef.current += 1;
+    activeAccountRef.current = null;
+    setOfflineUser(null);
+    setSession(null);
+    setProfile(null);
+    setIsOfflineFallback(false);
+    setUsingCachedProfile(false);
+    setLoading(true);
+    try { await clearVerifiedLocalUser(); } catch (error) { setStartupError('No se pudo cerrar la cuenta local. Reintenta.'); throw error; }
     try {
       await disableStoredExpoPushToken();
     } catch (error) {
       devWarn('Could not disable push token before sign out.', error);
     }
 
-    const currentUserId = session?.user.id ?? null;
-    const { error: signOutError } = await signOutLocal();
-    if (signOutError) throw signOutError;
-
-    await clearVerifiedLocalUser();
+    const { error: signOutError } = await signOutLocal().catch(error => { devWarn('Local sign out failed.', error); return { error }; });
+    if (signOutError) { setStartupError('No se pudo cerrar la cuenta. Reintenta.'); throw signOutError; }
     setOfflineUser(null);
     if (currentUserId) {
-      await Promise.all([
+      await Promise.allSettled([
         removeCachedProfile(currentUserId),
         clearHomeCache(currentUserId),
         clearAchievementCacheForUser(currentUserId),
         clearClientReadCache(currentUserId),
+        clearLocalDogPhotos(currentUserId),
         clearPracticeActivityCache(currentUserId),
       ]);
     }
@@ -183,6 +246,9 @@ export function SessionProvider({ children }: SessionProviderProps) {
     setUsingCachedProfile(false);
     setLastProfileSyncAt(null);
     setIsOfflineFallback(false);
+    signingOutRef.current = false;
+    logoutAccountRef.current = null;
+    setLoading(false);
   }
 
   useEffect(() => {
@@ -191,26 +257,18 @@ export function SessionProvider({ children }: SessionProviderProps) {
     startupRunRef.current = runId;
 
     async function loadInitialSession() {
-      setLoading(true);
       setStartupError(null);
-      setIsOfflineFallback(false);
 
+      const eventGeneration = authEventAttemptRef.current;
+      const current = () => isMounted && startupRunRef.current === runId && authEventAttemptRef.current === eventGeneration && !signingOutRef.current;
       async function restoreReadOnlyOfflineShell(): Promise<boolean> {
-        // Browser sessions must be validated online; do not unlock staff screens
-        // using cached identities from shared/public computers.
         if (Platform.OS === 'web') return false;
-        const stored = await readVerifiedLocalUser();
-        if (!stored) return false;
+        const grant = await readVerifiedLocalUser();
+        if (!grant || !current()) return false;
+        const stored = grant.user;
         const cached = await readCachedProfile(stored.id);
-        if (!cached) return false;
-        // Do not delay first-time users with a network probe: only previously
-        // verified profiles may enter the offline shell.
-        const unreachable = await isBackendUnreachable().catch((error) => {
-          devWarn('Could not probe backend; offline identity fallback unavailable.', error);
-          return false;
-        });
-        if (!unreachable) return false;
-        if (!isMounted || startupRunRef.current !== runId) return false;
+        if (!cached || cached.profile.role !== grant.role || !current()) return false;
+        activeAccountRef.current = stored.id;
         setSession(null);
         setOfflineUser(stored);
         setProfile(cached.profile);
@@ -220,6 +278,9 @@ export function SessionProvider({ children }: SessionProviderProps) {
         setLoading(false);
         return true;
       }
+      const openedLocally = await restoreReadOnlyOfflineShell();
+      if (!current()) return;
+      if (!openedLocally) { setOfflineUser(null); setProfile(null); setUsingCachedProfile(true); setIsOfflineFallback(false); }
 
       try {
         const { data, error } = await withOperationTimeout(
@@ -229,17 +290,30 @@ export function SessionProvider({ children }: SessionProviderProps) {
         );
 
         if (error) throw error;
-        if (!isMounted || startupRunRef.current !== runId) return;
+        if (!current()) return;
 
         const nextSession = data.session ?? null;
         if (nextSession?.user) {
-          setOfflineUser(null);
-          void rememberVerifiedLocalUser(nextSession.user).catch((err) => devWarn('Could not persist verified offline identity.', err));
+          if (activeAccountRef.current && activeAccountRef.current !== nextSession.user.id) {
+            await clearVerifiedLocalUser();
+            if (!current()) return;
+            setProfile(null);
+            setOfflineUser(null);
+          }
+          activeAccountRef.current = nextSession.user.id;
+          setUsingCachedProfile(true);
         }
         setSession(nextSession);
 
         if (!nextSession?.user) {
-          if (await restoreReadOnlyOfflineShell()) return;
+          // An empty local session is not itself evidence of an explicit logout
+          // or remote revocation. Keep the verified read-only copy.
+          if (openedLocally) return;
+          if (!current()) return;
+          await clearVerifiedLocalUser();
+          if (!current()) return;
+          activeAccountRef.current = null;
+          setIsOfflineFallback(false);
           setOfflineUser(null);
           setProfile(null);
           setUsingCachedProfile(false);
@@ -251,7 +325,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         const userId = nextSession.user.id;
         const cached = await readCachedProfile(userId);
 
-        if (!isMounted || startupRunRef.current !== runId) return;
+        if (!current()) return;
 
         if (cached) {
           setProfile(cached.profile);
@@ -261,11 +335,11 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
           void withOperationTimeout(getProfileByUserId(userId), PROFILE_REFRESH_TIMEOUT_MS, 'background profile refresh')
             .then(async (nextProfile) => {
-              if (!isMounted || startupRunRef.current !== runId) return;
+              if (!current()) return;
               await applyFreshProfile(userId, nextProfile);
             })
             .catch((error) => {
-              if (!isMounted || startupRunRef.current !== runId) return;
+              if (!current()) return;
               setIsOfflineFallback(true);
               devWarn('UCAPSA started with cached profile.', error);
             });
@@ -280,30 +354,38 @@ export function SessionProvider({ children }: SessionProviderProps) {
             'first profile load',
           );
 
-          if (!isMounted || startupRunRef.current !== runId) return;
+          if (!current()) return;
           await applyFreshProfile(userId, nextProfile);
         } catch (error) {
-          if (!isMounted || startupRunRef.current !== runId) return;
+          if (!current()) return;
 
           // There is already a persisted auth session. Do not block the whole app just
           // because the profile endpoint is unreachable; keep the authenticated shell.
-          setProfile(null);
-          setUsingCachedProfile(false);
-          setLastProfileSyncAt(null);
+          if (!openedLocally) {
+            setProfile(null);
+            setUsingCachedProfile(false);
+            setLastProfileSyncAt(null);
+          }
           setIsOfflineFallback(true);
           devWarn('UCAPSA opened without a remote profile; offline fallback active.', error);
         } finally {
-          if (isMounted && startupRunRef.current === runId) setLoading(false);
+          if (current()) setLoading(false);
         }
       } catch (error) {
-        if (!isMounted || startupRunRef.current !== runId) return;
+        if (!current()) return;
 
         // Supabase getSession reads local storage and only needs the network when the
         // stored session requires a refresh. Do not pretend we can safely recover an
         // authenticated identity here when no valid session snapshot was returned.
         devWarn('UCAPSA could not recover the local session.', error);
-        if (await restoreReadOnlyOfflineShell()) return;
-        setIsOfflineFallback(true);
+        if (openedLocally && (isLikelyNetworkError(error) || (error instanceof Error && error.name === 'AuthRetryableFetchError'))) return;
+        if (!current()) return;
+        await clearVerifiedLocalUser().catch(cause => devWarn('Could not invalidate offline grant.', cause));
+        if (!current()) return;
+        activeAccountRef.current = null;
+        setOfflineUser(null);
+        setProfile(null);
+        setIsOfflineFallback(false);
         setStartupError(STARTUP_ERROR_MESSAGE);
         setLoading(false);
       }
@@ -320,37 +402,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
     let isMounted = true;
 
     const { data: listener } = subscribeToAuthState((event, nextSession) => {
-      if (!isMounted || event === 'INITIAL_SESSION') return;
+      if (!isMounted || event === 'INITIAL_SESSION' || signingOutRef.current) return;
 
       if (!nextSession?.user) {
-        const eventAttempt = authEventAttemptRef.current + 1;
-        authEventAttemptRef.current = eventAttempt;
-        if (event === 'SIGNED_OUT' && Platform.OS !== 'web') {
-          // A refresh that fails offline can emit SIGNED_OUT. Preserve only
-          // locally verified, cached read-only state; never mint a JWT.
-          void (async () => {
-            const unreachable = await isBackendUnreachable().catch((error) => {
-              devWarn('Could not probe backend; offline identity fallback unavailable.', error);
-              return false;
-            });
-            if (!unreachable) {
-              await clearVerifiedLocalUser().catch((error) => {
-                devWarn('Could not clear offline identity after server-side sign-out.', error);
-              });
-              return;
-            }
-            const stored = await readVerifiedLocalUser();
-            const cached = stored ? await readCachedProfile(stored.id) : null;
-            if (!isMounted || authEventAttemptRef.current !== eventAttempt || !stored || !cached) return;
-            setOfflineUser(stored);
-            setProfile(cached.profile);
-            setUsingCachedProfile(true);
-            setLastProfileSyncAt(cached.cachedAt);
-            setIsOfflineFallback(true);
-            setStartupError(null);
-            setLoading(false);
-          })();
-        }
+        authEventAttemptRef.current += 1;
+        startupRunRef.current += 1;
+        activeAccountRef.current = null;
+        void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate local identity after sign-out.', error));
         setSession(null);
         setProfile(null);
         setStartupError(null);
@@ -362,15 +420,26 @@ export function SessionProvider({ children }: SessionProviderProps) {
         return;
       }
 
-      setOfflineUser(null);
-      void rememberVerifiedLocalUser(nextSession.user).catch((err) => devWarn('Could not persist verified offline identity.', err));
+      const switched = activeAccountRef.current !== nextSession.user.id;
+      if (switched) {
+        authEventAttemptRef.current += 1;
+        startupRunRef.current += 1;
+        activeAccountRef.current = nextSession.user.id;
+        void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate previous local identity.', error));
+        setProfile(null);
+        setOfflineUser(null);
+        setLastProfileSyncAt(null);
+      }
       setSession(nextSession);
       setStartupError(null);
+      setLoading(false);
 
-      if (!shouldReloadProfile(event)) return;
+      if (!switched && !shouldReloadProfile(event)) return;
+      setUsingCachedProfile(true);
 
       const eventAttempt = authEventAttemptRef.current + 1;
       authEventAttemptRef.current = eventAttempt;
+      startupRunRef.current += 1;
       const userId = nextSession.user.id;
 
       void (async () => {
@@ -444,7 +513,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         if (claimed.status === 'linked' && claimed.linkedDogs > 0) {
           // Vincular una preinscripción también puede activar una membresía
           // autorizada: volver a cargar el rol del backend en esta misma sesión.
-          await Promise.all([clearClientReadCache(userId), clearHomeCache(userId)]);
+          await Promise.all([clearClientReadCache(userId), clearHomeCache(userId), clearLocalDogPhotos(userId), clearAchievementCacheForUser(userId)]);
           const nextProfile = await getProfileByUserId(userId);
           if (!active || claimAttemptKeyRef.current !== attemptKey) return;
           await applyFreshProfile(userId, nextProfile);
@@ -494,7 +563,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       }
       setPreregistrationLinkOffer(null);
       if (result.linkedDogs > 0) {
-        await Promise.all([clearClientReadCache(offer.userId), clearHomeCache(offer.userId)]);
+        await Promise.all([clearClientReadCache(offer.userId), clearHomeCache(offer.userId), clearLocalDogPhotos(offer.userId), clearAchievementCacheForUser(offer.userId)]);
         setPreregistrationLinkedNotice({ userId: offer.userId, count: result.linkedDogs });
         setPreregistrationSyncVersion((value) => value + 1);
         // El claim ya fue confirmado; un fallo al refrescar no debe parecer un fallo de vinculación.
@@ -535,7 +604,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     if (result.status === 'available' && result.count > 0 && result.autoFirst) {
       const claimed = await claimMyFirstPreregisteredDogs();
       if (claimed.status === 'linked' && claimed.linkedDogs > 0) {
-        await Promise.all([clearClientReadCache(userId), clearHomeCache(userId)]);
+        await Promise.all([clearClientReadCache(userId), clearHomeCache(userId), clearLocalDogPhotos(userId), clearAchievementCacheForUser(userId)]);
         setPreregistrationLinkOffer(null);
         setPreregistrationLinkedNotice({ userId, count: claimed.linkedDogs });
         setPreregistrationSyncVersion((value) => value + 1);
@@ -560,78 +629,34 @@ export function SessionProvider({ children }: SessionProviderProps) {
     return result.status;
   }
 
-  // On returning to the foreground, try to replace read-only identity with a
-  // genuine Supabase session. No login re-prompt is necessary after a transient
-  // network outage if the persisted refresh token is still accepted.
+  // Listen throughout the provider lifetime, including the first offline boot.
+  // The grant still opens immediately; this only requests the existing Auth path.
+  const recoveryRef = useRef(() => {});
+  recoveryRef.current = () => {
+    if ((isOfflineFallback || usingCachedProfile) && !loading && !signingOutRef.current) retryStartup();
+  };
   useEffect(() => {
-    if (!isOfflineFallback || !offlineUser || session) return;
-    let active = true;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') return;
-      void (async () => {
-        if (await isBackendUnreachable().catch((error) => {
-          devWarn('Backend reachability unknown; keep offline read-only state.', error);
-          return true;
-        })) return;
-        const { data, error } = await withOperationTimeout(
-          getCurrentSession(), SESSION_BOOT_TIMEOUT_MS, 'offline session recovery',
-        ).catch((error) => {
-          devWarn('Could not restore a Supabase session on foreground.', error);
-          return { data: { session: null }, error: new Error('Session still unavailable') };
-        });
-        if (!active || error) return;
-        if (!data.session?.user) {
-          // Backend is reachable but there is no valid remotely restorable
-          // session. Do not remain indefinitely authenticated via local cache.
-          await clearVerifiedLocalUser().catch((cause) => {
-            devWarn('Could not clear stale offline identity after reconnect.', cause);
-          });
-          if (!active) return;
-          setOfflineUser(null);
-          setProfile(null);
-          setLastProfileSyncAt(null);
-          setUsingCachedProfile(false);
-          setIsOfflineFallback(false);
-          return;
-        }
-        if (data.session.user.id !== offlineUser.id) {
-          // Never continue displaying a cached account after a different user
-          // authenticates on the device.
-          setProfile(null);
-          setUsingCachedProfile(false);
-          setLastProfileSyncAt(null);
-        }
-        setOfflineUser(null);
-        setSession(data.session);
-        setIsOfflineFallback(false);
-        void rememberVerifiedLocalUser(data.session.user).catch((error) => {
-          devWarn('Could not store identity after reconnection.', error);
-        });
-        const recoveredUserId = data.session.user.id;
-        const recoveryAttempt = authEventAttemptRef.current + 1;
-        authEventAttemptRef.current = recoveryAttempt;
-        void getProfileByUserId(recoveredUserId).then(async (nextProfile) => {
-          if (authEventAttemptRef.current !== recoveryAttempt) return;
-          await applyFreshProfile(recoveredUserId, nextProfile);
-        }).catch((error) => {
-          devWarn('Could not refresh the revalidated user profile; retaining only safe cache.', error);
-        });
-      })();
+      if (state === 'active') recoveryRef.current();
     });
-    return () => { active = false; subscription.remove(); };
-  }, [isOfflineFallback, offlineUser, session]);
+    const unsubscribeNetwork = subscribeToNetworkRecovery(() => {
+      if (AppState.currentState === 'active') recoveryRef.current();
+    });
+    return () => { subscription.remove(); unsubscribeNetwork(); };
+  }, []);
 
   const value = useMemo<SessionContextValue>(
     () => ({
       session,
       user,
-      profile,
+      profile: matchingProfile,
       role,
       loading,
       startupError,
       usingCachedProfile,
       lastProfileSyncAt,
       isOfflineFallback,
+      localReadOnly,
       preregistrationSyncVersion,
       preregistrationLinkOffer: preregistrationLinkOffer && preregistrationLinkOffer.userId === user?.id
         ? preregistrationLinkOffer.count : null,
@@ -661,6 +686,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       usingCachedProfile,
       lastProfileSyncAt,
       isOfflineFallback,
+      localReadOnly,
       preregistrationSyncVersion,
       preregistrationLinkOffer,
       preregistrationLinkBusy,

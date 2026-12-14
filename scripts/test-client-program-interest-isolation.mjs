@@ -28,11 +28,11 @@ const transpiled=ts.transpileModule(combined,{compilerOptions:{
   module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
 }}).outputText;
 function defer(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};}
-function harness(){
+function harness(local=null){
   const calls={dogs:[],requests:[],enrollments:[],writes:[],alerts:[],warnings:[]};
   const state={dogs:[{id:'old-dog'}],dogId:'old-dog',requests:[{id:'private-old'}],
     programs:['old-dog:puppy'],loadedFor:'old',loading:true,error:null,
-    savedFor:null,sendingFor:null};
+    savedFor:null,sendingFor:null,localFor:null};
   const userId='A',dogId='dog1',program='puppy';
   const loadRunRef={current:0},activeUserIdRef={current:userId};
   const activeSelectionRef={current:[userId,dogId,program].join(':')};
@@ -44,15 +44,17 @@ function harness(){
     setError:v=>state.error=v,
     setLoading:v=>state.loading=v,
     setLoadedForUserId:v=>state.loadedFor=v,
+    setLocalForUserId:v=>state.localFor=v,
+    readClientDogs:async()=>local?.dogs??null,readClientPrograms:async()=>local?.programs??null,clientReadKeys:{dogs:"dogs"},
     setDogs:v=>state.dogs=v,
     setDogId:v=>state.dogId=typeof v==='function'?v(state.dogId):v,
     setOpenRequests:v=>state.requests=typeof v==='function'?v(state.requests):v,
     setActiveByProgram:v=>state.programs=v,
     setSavedForUserId:v=>state.savedFor=v,
     setSendingForUserId:v=>state.sendingFor=typeof v==='function'?v(state.sendingFor):v,
-    getMyDogs:()=>{const d=defer();calls.dogs.push(d);return d.promise;},
+    syncClientDogRows:()=>{const d=defer();calls.dogs.push(d);return d.promise;},
     getMyProgramInterestRequests:()=>{const d=defer();calls.requests.push(d);return d.promise;},
-    getMyProgramEnrollments:()=>{const d=defer();calls.enrollments.push(d);return d.promise;},
+    syncClientProgramRows:()=>{const d=defer();calls.enrollments.push(d);return d.promise;},
     requestProgramInterest:(...args)=>{const d=defer();calls.writes.push({args,...d});return d.promise;},
     devWarn:(...args)=>calls.warnings.push(args),
     showPlatformDialog:(...args)=>calls.alerts.push(args),
@@ -68,7 +70,17 @@ function finish(h,i,values={}){
 async function spin(){for(let i=0;i<8;i++)await Promise.resolve();}
 async function tests(){
   {
-    const h=harness(),pending=h.load();
+    const h=harness({dogs:{data:[{id:'cached-dog'}]},programs:{data:[{enrollment:{status:'active',dog_id:'cached-dog'},program:{code:'puppy'}}]}});
+    const pending=h.load();await spin();
+    assert.equal(h.state.localFor,'A');assert.equal(h.state.loadedFor,null);
+    assert.equal(h.state.dogs[0].id,'cached-dog');assert.equal(h.state.programs[0],'cached-dog:puppy');
+    h.calls.dogs[0].reject(new Error('offline'));h.calls.requests[0].reject(new Error('offline'));h.calls.enrollments[0].reject(new Error('offline'));
+    await pending;
+    assert.equal(h.state.dogs[0].id,'cached-dog');assert.equal(h.state.loadedFor,null);
+    assert.ok(h.state.error);
+  }
+  {
+    const h=harness(),pending=h.load();await spin();
     h.activeUserIdRef.current='B';
     h.loadRunRef.current++;
     finish(h,0,{dogs:[{id:'private-A'}]});
@@ -78,7 +90,7 @@ async function tests(){
     assert.equal(h.state.loading,true);
   }
   {
-    const h=harness(),old=h.load(),fresh=h.load();
+    const h=harness(),old=h.load();await spin();const fresh=h.load();await spin();
     finish(h,1,{dogs:[{id:'latest-dog'}],requests:[{id:'latest-request'}],
       enrollments:[{enrollment:{status:'active',dog_id:'latest-dog'},program:{code:'puppy'}}]});
     await fresh;
@@ -91,7 +103,7 @@ async function tests(){
     assert.equal(h.state.loading,false);
   }
   {
-    const h=harness(),pending=h.load();
+    const h=harness(),pending=h.load();await spin();
     h.calls.dogs[0].resolve([{id:'dog1'}]);
     h.calls.requests[0].reject(new Error('offline'));
     h.calls.enrollments[0].resolve([]);
@@ -145,9 +157,10 @@ async function tests(){
   assert.ok(!source.includes('Alert.alert('), 'Native-only alerts must not hide web feedback.');
   for (const token of [
     'const verifiedForUser = Boolean(userId && loadedForUserId === userId)',
-    'const dogs = verifiedForUser ? storedDogs : []',
+    'const visibleForUser = verifiedForUser || Boolean(userId && localForUserId === userId)',
+    'const dogs = visibleForUser ? storedDogs : []',
     'const openRequests = verifiedForUser ? storedRequests : []',
-    'const activeByProgram = verifiedForUser ? storedActiveByProgram : []',
+    'const activeByProgram = visibleForUser ? storedActiveByProgram : []',
     'activeUserIdRef.current === userId',
     'setLoadedForUserId(null)',
     'setLoadedForUserId(userId)',

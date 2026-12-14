@@ -109,7 +109,7 @@ export default function PaymentsTab() {
     setLocalReady(true);
 
     const [overviewResult, settingsResult] = await Promise.allSettled([
-      withOperationTimeout(getMyPaymentOverview(), DEFAULT_READ_TIMEOUT_MS, 'payments-overview'),
+      withOperationTimeout(getMyPaymentOverview(user.id), DEFAULT_READ_TIMEOUT_MS, 'payments-overview'),
       withOperationTimeout(getPaymentSettings(), DEFAULT_READ_TIMEOUT_MS, 'payments-bank-settings'),
     ]);
     if (!isCurrentRun()) return;

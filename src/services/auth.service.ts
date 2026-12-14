@@ -210,6 +210,10 @@ export async function getCurrentSession() {
   return supabase.auth.getSession();
 }
 
+export async function getVerifiedCurrentUser() {
+  return supabase.auth.getUser();
+}
+
 export function subscribeToAuthState(
   callback: (event: AuthChangeEvent, session: Session | null) => void,
 ) {

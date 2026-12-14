@@ -137,19 +137,20 @@ for (const [month, first, last] of [
 if (!calendar.includes('calendarMonthDateKeys(visibleMonth, selectedDate)')
   || !calendar.includes('onMonthChange=')
   || !calendar.includes('getProgramScheduleTimeline')
-  || !calendar.includes('isProgramScheduleActiveOnDate')) {
+  || !calendar.includes('expandClassOccurrences')
+  || !fs.readFileSync('src/utils/calendar-occurrences.utils.ts','utf8').includes('isProgramScheduleActiveOnDate')) {
   throw new Error('Calendar no longer derives availability from canonical versioned schedules in visible month.');
 }
 for (const token of [
   'calendarDataIncomplete',
   'calendarSources',
   'dataIncomplete={calendarDataIncomplete}',
-  'eventCancellations: Boolean(eventCancellationCache)',
-  'classes: Boolean(classCache)',
-  'announcements: Boolean(announcementCache)',
+  "eventCancellations: agendaPublication.current !== revision || Boolean(eventCache && !('legacy' in eventCache && eventCache.legacy))",
+  "classes: classPublication.current !== classRevision || Boolean(classCache && !('legacy' in classCache && classCache.legacy))",
+  'Boolean(announcementCache &&',
   'announcements: true',
   '!calendarSources.announcements',
-  'events: Boolean(eventCache)',
+  'events: agendaPublication.current !== revision || Boolean(eventCache)',
   'Disponibilidad sin verificar',
   'Agenda sin confirmar',
   'AccessibilityInfo.isReduceMotionEnabled()',

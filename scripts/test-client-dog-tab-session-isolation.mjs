@@ -26,10 +26,10 @@ const sensitive=['dogs','rows','practiceSnapshot','dogAchievements','photoUrls',
 const expression='const scopeReady='+declarations.get('scopeReady')+';\n'
   + sensitive.map(name=>'const '+name+'='+declarations.get(name)+';').join('\n')
   + '\nexports.result={scopeReady,'+sensitive.join(',')+'};';
-function readView({userId,loadedForUserId,admin=false}) {
+function readView({userId,loadedForUserId,admin=false,platform='web'}) {
   const exports={};
   vm.runInNewContext(compile(expression),{
-    exports,Boolean,user:userId?{id:userId}:null,isAdmin:admin,loadedForUserId,
+    exports,Boolean,Platform:{OS:platform},readLocalDogPhoto:(id,dog)=>id==='A'&&dog.id==='A-private'?'file://private-A':null,user:userId?{id:userId}:null,isAdmin:admin,loadedForUserId,
     storedDogs:[{id:'A-private'}],storedRows:[{id:'A-enrollment'}],
     storedPracticeSnapshot:{entries:[{id:'A-practice'}]},
     storedDogAchievements:[{id:'A-medal'}],storedPhotoUrls:{'A-private':'private-url'},
@@ -53,6 +53,8 @@ function readView({userId,loadedForUserId,admin=false}) {
   assert.equal(v.dogs[0].id,'A-private');
   assert.equal(v.rows[0].id,'A-enrollment');
   assert.equal(v.photoUrls['A-private'],'private-url');
+  assert.equal(readView({userId:'A',loadedForUserId:'A',platform:'android'}).photoUrls['A-private'],'file://private-A');
+  assert.deepEqual(readView({userId:'B',loadedForUserId:'A',platform:'android'}).photoUrls,{});
 }
 {
   assert.equal(readView({userId:null,loadedForUserId:'A'}).scopeReady,false);
@@ -87,8 +89,9 @@ function saveHarness(){
     setEditorMode:v=>state.modal=v,
     setDraftName:v=>state.draft=v,
     setSelectedDogId:v=>state.selected=v,
-    createMyDog:()=>created.promise,
-    writeClientResource:()=>{state.writes++;return write.promise;},
+    createClientDog:()=>created.promise,
+    refreshClientDogs:()=>{state.writes++;return write.promise;},
+    devWarn:()=>{},
     clientReadKeys:{dogs:'dogs'},
     load:()=>{},
     Alert:{alert:(...args)=>state.alerts.push(args)},
@@ -100,7 +103,7 @@ function saveHarness(){
   const h=saveHarness();
   const pending=h.save();
   h.activeUserIdRef.current='B';
-  h.created.resolve({id:'new-A',name:'Bongo'});
+  h.created.resolve({created:{id:'new-A',name:'Bongo'}, snapshot:{data:[{id:'new-A',name:'Bongo'}]}});
   await pending;
   assert.equal(h.state.dogs,null,'Old session response cannot paint another user dog');
   assert.equal(h.state.writes,0,'Old session result cannot trigger subsequent cache writes');
@@ -109,14 +112,11 @@ function saveHarness(){
 {
   const h=saveHarness();
   const pending=h.save();
-  h.created.resolve({id:'new-A',name:'Bongo'});
-  for(let i=0;i<5;i++)await Promise.resolve();
-  assert.equal(h.state.writes,1);
-  h.activeUserIdRef.current='B';
-  h.write.resolve({saved_at:'now'});
+  h.created.resolve({created:{id:'new-A',name:'Bongo'},snapshot:{data:[{id:'new-A',name:'Bongo'}]}});
   await pending;
-  assert.equal(h.state.selected,null,'Post-write continuation cannot switch another account selected dog');
-  assert.equal(h.state.modal,null);
+  assert.equal(h.state.writes,1,'Confirmed creation schedules refresh');
+  assert.equal(h.state.selected,'new-A');
+  assert.equal(h.state.dogs,null,'Only repository publication updates the dog list');
   assert.equal(h.state.alerts.length,0);
 }
 console.log('UCAPSA Dog tab account isolation: render, private photos and achievements, delayed saves and account-switch responses PASS');

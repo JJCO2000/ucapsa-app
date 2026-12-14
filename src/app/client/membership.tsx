@@ -1,3 +1,4 @@
+import { refreshClientProgramRows } from '../../services/client-programs.repository';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -15,8 +16,7 @@ import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { devWarn } from '../../lib/client-diagnostics';
 import { getMembershipEffectiveStatus, getMembershipStatusLabel, getMyMembership, getMyMembershipEligibility, requestMembership, type MembershipEligibility } from '../../services/memberships.service';
-import { clientReadKeys, createMembershipOfflineSummary, readClientResource, sanitizeProgramRowsForCache, writeClientResource, type MembershipOfflineSummary } from '../../services/client-read-cache.service';
-import { getMyProgramEnrollments } from '../../services/programs.service';
+import { clientReadKeys, createMembershipOfflineSummary, readClientResource, writeClientResource, type MembershipOfflineSummary } from '../../services/client-read-cache.service';
 import type { Membership, ProgramEnrollmentWithDetails } from '../../types/app.types';
 import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
 
@@ -115,8 +115,8 @@ export default function ClientMembershipScreen() {
     }
 
     const [membershipResult, programResult, eligibilityResult] = await Promise.allSettled([
-      withOperationTimeout(getMyMembership(), DEFAULT_READ_TIMEOUT_MS, 'membership'),
-      withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'membership-programs'),
+      withOperationTimeout(getMyMembership(userId), DEFAULT_READ_TIMEOUT_MS, 'membership'),
+      refreshClientProgramRows(userId),
       withOperationTimeout(getMyMembershipEligibility(), DEFAULT_READ_TIMEOUT_MS, 'membership-eligibility'),
     ]);
     if (!isCurrentRun()) return;
@@ -143,11 +143,6 @@ export default function ClientMembershipScreen() {
 
     if (programResult.status === 'fulfilled') {
       setPrograms(programResult.value);
-      try {
-        await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(programResult.value));
-      } catch (cause) {
-        devWarn('membership: could not save offline programs.', cause);
-      }
     }
     if (!isCurrentRun()) return;
 

@@ -1,5 +1,29 @@
 import type { PracticeDifficulty } from '../types/app.types';
 
+// One canonical operation shape for normal and restricted capture.
+export function buildPracticeOperation(input: {
+  userId: string; clientEventId: string; enrollmentId: string;
+  dogId?: string | null; dogName?: string | null; startedAt: string;
+  completedAt: string; difficulty: PracticeDifficulty; note?: string | null;
+}) {
+  const start = Date.parse(input.startedAt), end = Date.parse(input.completedAt);
+  if (!input.userId || !input.clientEventId || !input.enrollmentId ||
+      !Number.isFinite(start) || !Number.isFinite(end) || end < start ||
+      !['easy','good','hard'].includes(input.difficulty) || (input.note?.length ?? 0) > 500) {
+    throw new Error('Los datos de la práctica no son válidos.');
+  }
+  return {
+    version: 1 as const, userId: input.userId, clientEventId: input.clientEventId,
+    enrollmentId: input.enrollmentId, dogId: input.dogId ?? null,
+    dogName: input.dogName?.trim() || null, startedAt: new Date(start).toISOString(),
+    completedAt: new Date(end).toISOString(), difficulty: input.difficulty,
+    note: input.note?.trim() || null, durationSeconds: Math.round((end-start)/1000),
+    state: 'pending' as const, message: null,
+  };
+}
+
+
+
 export type PracticeActivityEntry = {
   id: string;
   clientEventId: string | null;
@@ -29,6 +53,8 @@ export type PracticeActivitySnapshot = {
   stats: PracticeEngagementStats;
   source: 'remote' | 'cached' | 'local';
   savedAt: string | null;
+  complete?: boolean;
+  queueUnavailable?: boolean;
 };
 
 export function localDateKey(date: Date) {
@@ -66,6 +92,7 @@ export function buildPracticeEngagementStats(
   entries: PracticeActivityEntry[],
   reference = new Date(),
 ): PracticeEngagementStats {
+  entries = entries.filter(item => item.syncStatus !== 'rejected');
   const practicedDays = new Set(
     entries
       .map((item) => dateKeyFromIso(item.completedAt))

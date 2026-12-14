@@ -1,3 +1,4 @@
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -13,7 +14,6 @@ import { ucapsaBrand } from '../../constants/brand';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import {
-  getMyProgramEnrollments,
   getProgramCodeLabel,
   getProgramEnrollmentDogName,
   getProgramLevelDisplayLabel,
@@ -21,9 +21,11 @@ import {
 } from '../../services/programs.service';
 import {
   getCanonicalNextProgramSessions,
+  readLocalNextProgramSessions,
   type ProgramNextSession,
 } from '../../services/program-next-session.service';
-import { clientReadKeys, readClientResource, sanitizeProgramRowsForCache, writeClientResource } from '../../services/client-read-cache.service';
+import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
+import { refreshClientPrograms } from '../../services/client-programs.repository';
 import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
 import type { ProgramEnrollmentWithDetails } from '../../types/app.types';
 
@@ -57,6 +59,7 @@ export default function ClassesTab() {
   const [rows, setRows] = useState<ProgramEnrollmentWithDetails[]>([]);
   const [nextSessions, setNextSessions] = useState<Record<string, ProgramNextSession>>({});
   const [sessionWarning, setSessionWarning] = useState(false);
+  const [scheduleStale, setScheduleStale] = useState(false);
   const [localReady, setLocalReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [usingSavedData, setUsingSavedData] = useState(false);
@@ -75,6 +78,7 @@ export default function ClassesTab() {
       cacheScopeRef.current = scope;
       setRows([]);
       setNextSessions({});
+      setScheduleStale(false);
       setSessionWarning(false);
       setLocalReady(false);
       setUsingSavedData(false);
@@ -96,17 +100,25 @@ export default function ClassesTab() {
       setSavedAt(cached.saved_at);
     }
     setLocalReady(true);
+    const localSessions = await readLocalNextProgramSessions(user.id, nextRows);
+    if (!isCurrentRun()) return;
+    setNextSessions(localSessions?.sessions ?? {});
+    setScheduleStale(isOfflineDataStale(localSessions?.savedAt));
 
     try {
-      const fresh = await withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'programs');
+      const stored = await refreshClientPrograms(user.id);
+      const fresh = stored.data;
       if (!isCurrentRun()) return;
       nextRows = fresh;
       setRows(fresh);
-      const stored = await writeClientResource(user.id, clientReadKeys.programs, sanitizeProgramRowsForCache(fresh));
       if (!isCurrentRun()) return;
       setSavedAt(stored.saved_at);
       setUsingSavedData(false);
       setOfflineEmpty(false);
+      const latestLocal = await readLocalNextProgramSessions(user.id, fresh);
+      if (!isCurrentRun()) return;
+      setNextSessions(latestLocal?.sessions ?? {});
+      setScheduleStale(isOfflineDataStale(latestLocal?.savedAt));
     } catch {
       if (!isCurrentRun()) return;
       if (cached) setUsingSavedData(true);
@@ -115,17 +127,21 @@ export default function ClassesTab() {
 
     try {
       const sessions = await withOperationTimeout(
-        getCanonicalNextProgramSessions(nextRows),
+        getCanonicalNextProgramSessions(nextRows, user.id),
         DEFAULT_READ_TIMEOUT_MS,
         'program-next-sessions',
       );
       if (!isCurrentRun()) return;
       setNextSessions(sessions);
+      setScheduleStale(false);
       setSessionWarning(false);
     } catch {
       if (!isCurrentRun()) return;
-      setNextSessions({});
-      setSessionWarning(nextRows.some((item) => item.enrollment.status === 'active'));
+      const latestLocal = await readLocalNextProgramSessions(user.id, nextRows);
+      if (!isCurrentRun()) return;
+      setNextSessions(latestLocal?.sessions ?? {});
+      setScheduleStale(isOfflineDataStale(latestLocal?.savedAt));
+      setSessionWarning(!latestLocal && nextRows.some((item) => item.enrollment.status === 'active'));
     }
   }, [isAdmin, user]);
 
@@ -161,6 +177,7 @@ export default function ClassesTab() {
       <CompactClassesHeader premium={premium} format={format} />
       <ContextualHelpTip tab="classes" userId={user.id} format={format} />
 
+      {scheduleStale ? <OfflineDataNotice label="Actualiza los horarios: llevan más de 72 horas sin sincronizar" onRetry={() => void refresh()} premium={premium} /> : null}
       {usingSavedData ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} label="Mostrando clases guardadas" /> : null}
 
       {localReady && rows.length === 0 ? (

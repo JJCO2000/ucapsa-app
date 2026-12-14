@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
+import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+const serializeHomeCache = createKeyedMutationSerializer();
 
 import type {
   Announcement,
@@ -108,30 +110,35 @@ export async function readHomeCache(scope: string): Promise<HomeReadCache | null
   }
 }
 
-export async function mergeHomeCache(scope: string, updates: HomeCacheUpdates): Promise<HomeReadCache> {
-  const previous = await readHomeCache(scope);
-  const next: HomeReadCache = {
-    version: 1,
-    scope,
-    ...(previous ?? {}),
-    ...updates,
-  };
+export async function mergeHomeCache(scope: string, updates: HomeCacheUpdates, strict = false): Promise<HomeReadCache> {
+  return serializeHomeCache(scope, async () => {
+    const previous = await readHomeCache(scope);
+    const next: HomeReadCache = {
+      version: 1,
+      scope,
+      ...(previous ?? {}),
+      ...updates,
+    };
 
-  try {
-    await AsyncStorage.setItem(homeCacheKey(scope), JSON.stringify(next));
-  } catch (error) {
-    // La cache offline es una mejora. Nunca debe convertir una lectura remota correcta en error.
-    devWarn('Could not persist Home cache.', error);
-  }
+    try {
+      await AsyncStorage.setItem(homeCacheKey(scope), JSON.stringify(next));
+    } catch (error) {
+      // La cache offline es una mejora. Nunca debe convertir una lectura remota correcta en error.
+      devWarn('Could not persist Home cache.', error);
+      if (strict) throw error;
+    }
 
-  return next;
+    return next;
+  });
 }
 
 export async function clearHomeCache(scope: string): Promise<void> {
-  try {
-    await AsyncStorage.removeItem(homeCacheKey(scope));
-  } catch (error) {
-    // No bloquear logout ni otros flujos por un fallo del almacenamiento local.
-    devWarn('Could not clear Home cache.', error);
-  }
+  return serializeHomeCache(scope, async () => {
+    try {
+      await AsyncStorage.removeItem(homeCacheKey(scope));
+    } catch (error) {
+      // No bloquear logout ni otros flujos por un fallo del almacenamiento local.
+      devWarn('Could not clear Home cache.', error);
+    }
+  });
 }

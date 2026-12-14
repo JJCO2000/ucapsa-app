@@ -8,9 +8,10 @@ import { Screen } from '../ui/Screen';
 
 // This shell deliberately has no session, router, storage or network dependencies.
 // An unresolved identity must never mount private routes or query data as a guest.
-export function PublicStartupShell({ startupError, onRetry }: {
+export function PublicStartupShell({ startupError, onRetry, onSignOut }: {
   startupError: string | null;
   onRetry: () => void;
+  onSignOut?: () => void;
 }) {
   const [selected, setSelected] = useState<GuestServiceKey | null>(null);
   const keys = Object.keys(guestServices) as GuestServiceKey[];
@@ -28,6 +29,7 @@ export function PublicStartupShell({ startupError, onRetry }: {
             <Text style={styles.retryText}>Reintentar acceso a mi cuenta</Text>
           </Pressable>
         ) : null}
+        {onSignOut ? <Pressable accessibilityRole="button" style={styles.retry} onPress={onSignOut}><Text style={styles.retryText}>Cerrar sesión</Text></Pressable> : null}
       </View>
       <Text style={styles.sectionTitle}>Servicios</Text>
       {keys.map((key) => {

@@ -9,13 +9,13 @@ import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { ucapsaBrand, withAlpha } from '../../constants/brand';
 import { useSession } from '../../hooks/useSession';
 import {
-  getMyProgramEnrollments,
   getProgramCodeLabel,
   getProgramEnrollmentDogName,
   getProgramLevelDisplayLabel,
 } from '../../services/programs.service';
-import { clientReadKeys, readClientResource, sanitizeProgramRowsForCache, writeClientResource } from '../../services/client-read-cache.service';
-import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
+import { readClientPrograms, refreshClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
+import { friendlyReadError } from '../../utils/async.utils';
 import type { ProgramAttendance, ProgramEnrollmentWithDetails } from '../../types/app.types';
 
 const monthNames = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -51,7 +51,6 @@ export default function AttendanceHistoryScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [usingSavedData, setUsingSavedData] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
 
   const item = useMemo(
@@ -72,9 +71,9 @@ export default function AttendanceHistoryScreen() {
     const isCurrentRun = () => loadRunRef.current === runId
       && activeUserIdRef.current === userId;
     setError(null);
-    setUsingSavedData(false);
+    setLoading(true);
 
-    const cached = await readClientResource<ProgramEnrollmentWithDetails[]>(userId, clientReadKeys.programs);
+    const cached = await readClientPrograms(userId);
     if (!isCurrentRun()) return;
     if (cached) {
       setRows(cached.data);
@@ -84,32 +83,35 @@ export default function AttendanceHistoryScreen() {
     }
 
     try {
-      const freshRows = await withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'attendance-history');
+      const snapshot = await refreshClientPrograms(userId);
       if (!isCurrentRun()) return;
-      setRows(freshRows);
+      setRows(snapshot.data);
       setLoadedForUserId(userId);
-      const stored = await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(freshRows));
-      if (!isCurrentRun()) return;
-      setSavedAt(stored.saved_at);
+      setSavedAt(snapshot.saved_at);
     } catch {
       if (!isCurrentRun()) return;
-      if (cached) setUsingSavedData(true);
-      else setError(friendlyReadError('No se pudieron cargar tus asistencias.'));
+      if (!cached) setError(friendlyReadError('No se pudieron cargar tus asistencias.'));
     } finally {
       if (isCurrentRun()) setLoading(false);
     }
   }, [isAdmin, user?.id]);
 
   useFocusEffect(useCallback(() => {
-    setLoading(true);
-    setError(null);
-    setUsingSavedData(false);
-    setRows([]);
-    setLoadedForUserId(null);
-    setSavedAt(null);
+    const userId = user?.id;
+    if (!userId || isAdmin) return;
+    let active = true;
+    const stop = subscribeClientPrograms(userId, snapshot => {
+      if (!active || activeUserIdRef.current !== userId) return;
+      loadRunRef.current += 1; // committed publication wins over older local reads
+      setRows(snapshot.data);
+      setLoadedForUserId(userId);
+      setSavedAt(snapshot.saved_at);
+      setLoading(false);
+      setError(null);
+    });
     void load();
-    return () => { loadRunRef.current += 1; };
-  }, [load]));
+    return () => { active = false; loadRunRef.current += 1; stop(); };
+  }, [load, isAdmin, user?.id]));
 
   const attendances = useMemo<AttendanceEntry[]>(() => {
     const sourceRows = enrollmentId ? (item ? [item] : []) : rows;
@@ -135,13 +137,13 @@ export default function AttendanceHistoryScreen() {
       contentContainerStyle={premium ? styles.premiumContent : undefined}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={format.accent} />}
     >
-      {usingSavedData ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} /> : null}
-      {loading ? <View style={styles.loading}><ActivityIndicator color={format.accent} /><Text style={[styles.muted, { color: format.muted }]}>Cargando...</Text></View> : null}
-      {error ? <View style={[styles.errorBox, { borderColor: premium ? withAlpha(ucapsaBrand.colors.gold, 0.35) : ucapsaBrand.colors.dangerBorder, backgroundColor: premium ? ucapsaBrand.colors.premiumSurface : ucapsaBrand.colors.dangerSoft }]}><Text style={[styles.errorTitle, { color: premium ? ucapsaBrand.colors.premiumAction : ucapsaBrand.colors.danger }]}>No se pudo cargar</Text><Text style={[styles.muted, { color: format.muted }]}>{error}</Text><Pressable style={[styles.retryButton, { borderColor: format.cardBorder, backgroundColor: format.secondaryButton }]} onPress={() => void refresh()}><Text style={[styles.retryText, { color: format.secondaryButtonText }]}>Reintentar</Text></Pressable></View> : null}
+      {loadedForUserId === user.id && isOfflineDataStale(savedAt) ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} label="Asistencias sin actualizar durante 72 horas o más" /> : null}
+      {loading && loadedForUserId !== user.id ? <View style={styles.loading}><ActivityIndicator color={format.accent} /><Text style={[styles.muted, { color: format.muted }]}>Cargando...</Text></View> : null}
+      {error && loadedForUserId !== user.id ? <View style={[styles.errorBox, { borderColor: premium ? withAlpha(ucapsaBrand.colors.gold, 0.35) : ucapsaBrand.colors.dangerBorder, backgroundColor: premium ? ucapsaBrand.colors.premiumSurface : ucapsaBrand.colors.dangerSoft }]}><Text style={[styles.errorTitle, { color: premium ? ucapsaBrand.colors.premiumAction : ucapsaBrand.colors.danger }]}>No se pudo cargar</Text><Text style={[styles.muted, { color: format.muted }]}>{error}</Text><Pressable style={[styles.retryButton, { borderColor: format.cardBorder, backgroundColor: format.secondaryButton }]} onPress={() => void refresh()}><Text style={[styles.retryText, { color: format.secondaryButtonText }]}>Reintentar</Text></Pressable></View> : null}
 
-      {!loading && !error && enrollmentId && !item ? <View style={styles.empty}><Text style={[styles.title, { color: format.text }]}>Clase no encontrada</Text></View> : null}
+      {loadedForUserId === user.id && enrollmentId && !item ? <View style={styles.empty}><Text style={[styles.title, { color: format.text }]}>Clase no encontrada</Text></View> : null}
 
-      {!loading && !error && (aggregate || item) ? (
+      {loadedForUserId === user.id && (aggregate || item) ? (
         <>
           <Text style={[styles.kicker, { color: premium ? ucapsaBrand.colors.premiumAction : format.accentDark }]}>{aggregate ? 'TU UCAPSA' : getProgramCodeLabel(item?.program.code ?? 'puppy')}</Text>
           <Text style={[styles.title, { color: format.text }]}>{aggregate ? 'Historial de asistencias' : 'Asistencias'}</Text>

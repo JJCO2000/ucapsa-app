@@ -2,7 +2,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { DogAvatar } from '../../components/domain/DogAvatar';
 import { UcapsaAmbientBackground } from '../../components/layout/UcapsaAmbientBackground';
@@ -14,8 +14,13 @@ import { DOG_AVATAR_OPTIONS, DOG_AVATAR_COLORS, DEFAULT_DOG_AVATAR_KEY, DEFAULT_
 import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { getPrivateDogPhotoUrl, removeMyDogPhoto, uploadMyDogPhoto } from '../../services/dog-photos.service';
-import { getMyDogProfile, updateMyDogAvatar, updateMyDogProfile, type DogProfile } from '../../services/dogs.service';
-import { DEFAULT_READ_TIMEOUT_MS, DEFAULT_WRITE_TIMEOUT_MS, friendlyWriteError, withOperationTimeout } from '../../utils/async.utils';
+import { devWarn } from '../../lib/client-diagnostics';
+import { readClientDogs, refreshClientDogs } from '../../services/client-dogs.repository';
+import { readClientDogProfile, syncClientDogProfile, refreshClientDogDetails } from '../../services/client-dog-details.repository';
+import { readLocalDogPhoto, syncLocalDogPhoto, pruneLocalDogPhotos } from '../../services/local-dog-photos.service';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
+import { updateMyDogAvatar, updateMyDogProfile, type DogProfile } from '../../services/dogs.service';
+import { DEFAULT_WRITE_TIMEOUT_MS, friendlyWriteError, withOperationTimeout } from '../../utils/async.utils';
 
 type DogSex = DogProfile['sex'];
 
@@ -86,6 +91,8 @@ export default function DogProfileScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [savedAt,setSavedAt]=useState<string|null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photoSaving, setPhotoSaving] = useState(false);
@@ -106,11 +113,9 @@ export default function DogProfileScreen() {
     setCameraOpen(false);
     setAvatarError(null);
     if (!user?.id || isAdmin || !dogId) return;
-    try {
-      const nextProfile = await withOperationTimeout(getMyDogProfile(dogId), DEFAULT_READ_TIMEOUT_MS, 'dog-profile');
-      if (!isCurrentRun()) return;
-      const signedPhoto = await getPrivateDogPhotoUrl(nextProfile.photo_path);
-      if (!isCurrentRun()) return;
+    setVerified(false);
+    setSavedAt(null);
+    const apply=(nextProfile:DogProfile,savedAt:string)=>{
       setProfile(nextProfile);
       setLoadedProfileKey(requestedKey);
       setDraft(draftFromProfile(nextProfile));
@@ -118,11 +123,36 @@ export default function DogProfileScreen() {
       setAvatarColor(nextProfile.avatar_color);
       desiredAvatar.current = { key: nextProfile.avatar_key, color: nextProfile.avatar_color };
       persistedAvatar.current = { ...desiredAvatar.current };
-      setPhotoUrl(signedPhoto);
-    } catch {
-      if (isCurrentRun()) setLoadError(true);
+      setSavedAt(savedAt);
+      setPhotoUrl(readLocalDogPhoto(user.id,nextProfile));
+      setLoading(false);
+    };
+    let cached=false;
+    try {
+      const snapshot=await readClientDogProfile(user.id,dogId);
+      if(!isCurrentRun())return;
+      if(snapshot){apply(snapshot.data,snapshot.saved_at);cached=true;}
+    } catch(error){devWarn('Could not read saved dog profile.',error);}
+    if(!isCurrentRun())return;
+    try {
+      const snapshot=await syncClientDogProfile(user.id,dogId);
+      if(!isCurrentRun())return;
+      apply(snapshot.data,snapshot.saved_at);
+      setVerified(true);
+      const nextProfile=snapshot.data;
+      // Image failure never blocks access to a successfully persisted profile.
+      try {
+        const photo=Platform.OS==='web'?await getPrivateDogPhotoUrl(nextProfile.photo_path):await syncLocalDogPhoto(user.id,nextProfile);
+        if(isCurrentRun()&&photo)setPhotoUrl(photo);
+      } catch(error){devWarn('Dog photo unavailable; showing saved photo or avatar.',error);}
+    } catch(error) {
+      devWarn('Dog profile refresh unavailable.',error);
+      const dogs=await readClientDogs(user.id);
+      if(isCurrentRun()&&dogs&&!dogs.data.some(d=>d.id===dogId&&d.is_active)){
+        setProfile(null);setLoadedProfileKey(null);setPhotoUrl(null);setLoadError(true);
+      }else if(isCurrentRun()&&!cached)setLoadError(true);
     } finally {
-      if (isCurrentRun()) setLoading(false);
+      if(isCurrentRun())setLoading(false);
     }
   }, [dogId, isAdmin, profileKey, user?.id]);
 
@@ -131,12 +161,22 @@ export default function DogProfileScreen() {
     return () => { loadRunRef.current += 1; };
   }, [load]);
 
+  function repairLocalProfile() {
+    if(!user?.id||!dogId)return;
+    void refreshClientDogs(user.id).then(async dogs=>{
+      await refreshClientDogDetails(user.id,dogId);
+      const dog=dogs.data.find(row=>row.id===dogId);
+      if(dog)await syncLocalDogPhoto(user.id,dog);
+      await pruneLocalDogPhotos(user.id);
+    }).catch(error=>devWarn('Confirmed profile change awaits local refresh.',error));
+  }
+
   function setField<K extends keyof ProfileDraft>(key: K, value: ProfileDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
   async function persistAvatar() {
-    if (avatarWriteBusy.current || !profile || !dogId || !user || isAdmin) return;
+    if (!verified || avatarWriteBusy.current || !profile || !dogId || !user || isAdmin) return;
     const requestedKey = profileKey;
     avatarWriteBusy.current = true;
     setAvatarSaving(true);
@@ -148,6 +188,7 @@ export default function DogProfileScreen() {
         const saved = await updateMyDogAvatar(dogId, requested.key, requested.color);
         if (activeProfileKeyRef.current !== requestedKey) return;
         persistedAvatar.current = { key: saved.avatar_key, color: saved.avatar_color };
+        repairLocalProfile();
         setProfile((current) => current
           ? { ...current, avatar_key: saved.avatar_key, avatar_color: saved.avatar_color }
           : current);
@@ -167,7 +208,7 @@ export default function DogProfileScreen() {
   }
 
   function selectAvatar(next: { key?: DogAvatarKey; color?: DogAvatarColor }) {
-    if (saving || !profile) return;
+    if (!verified || saving || !profile) return;
     const updated = { ...desiredAvatar.current, ...next };
     desiredAvatar.current = updated;
     setAvatarKey(updated.key);
@@ -177,7 +218,7 @@ export default function DogProfileScreen() {
   }
 
   async function openCamera() {
-    if (!profile) return;
+    if (!verified || !profile) return;
     const requestedKey = profileKey;
     if (!cameraPermission?.granted) {
       const nextPermission = await requestCameraPermission();
@@ -191,7 +232,7 @@ export default function DogProfileScreen() {
   }
 
   async function takeDogPhoto() {
-    if (!cameraRef.current || photoSaving || !profile) return;
+    if (!verified || !cameraRef.current || photoSaving || !profile) return;
     const requestedKey = profileKey;
     setPhotoSaving(true);
     try {
@@ -201,6 +242,7 @@ export default function DogProfileScreen() {
       const uploaded = await uploadMyDogPhoto(dogId, picture.uri);
       if (activeProfileKeyRef.current !== requestedKey) return;
       setPhotoUrl(uploaded.signedUrl);
+      repairLocalProfile();
       setProfile((current) => current ? { ...current, photo_path: uploaded.photoPath } : current);
       setCameraOpen(false);
     } catch (cause) {
@@ -212,11 +254,12 @@ export default function DogProfileScreen() {
   }
 
   async function deleteDogPhoto() {
-    if (!dogId || photoSaving || !profile) return;
+    if (!verified || !dogId || photoSaving || !profile) return;
     const requestedKey = profileKey;
     setPhotoSaving(true);
     try {
       await removeMyDogPhoto(dogId);
+      repairLocalProfile();
       if (activeProfileKeyRef.current !== requestedKey) return;
       setPhotoUrl(null);
       setProfile((current) => current ? { ...current, photo_path: null } : current);
@@ -229,7 +272,7 @@ export default function DogProfileScreen() {
   }
 
   async function save() {
-    if (!dogId || !user || !profile || isAdmin) return;
+    if (!verified || !dogId || !user || !profile || isAdmin) return;
     const requestedKey = profileKey;
     const name = draft.name.trim();
     if (!name) {
@@ -271,6 +314,7 @@ export default function DogProfileScreen() {
       setDraft(draftFromProfile(saved));
       persistedAvatar.current = { key: saved.avatar_key, color: saved.avatar_color };
       desiredAvatar.current = { ...persistedAvatar.current };
+      repairLocalProfile();
       Alert.alert('Datos guardados', `El perfil de ${saved.name} se actualizó correctamente.`);
     } catch (cause) {
       if (activeProfileKeyRef.current !== requestedKey) return;
@@ -333,6 +377,18 @@ export default function DogProfileScreen() {
               <Text style={[styles.primaryButtonText, { color: format.primaryButtonText }]}>Reintentar</Text>
             </Pressable>
           </View>
+        </View>
+      ) : !verified && profile ? (
+        <View style={[styles.card,{backgroundColor:format.cardBackground,borderColor:format.cardBorder}]}>
+          {photoUrl?<Image source={{uri:photoUrl}} style={styles.dogPhoto}/>:<DogAvatar avatarKey={profile.avatar_key} avatarColor={profile.avatar_color} size={86}/>}
+          <Text style={[styles.sectionTitle,{color:format.cardText}]}>{profile.name}</Text>
+          <Text style={[styles.helper,{color:format.muted}]}>Raza: {profile.breed??'No indicada'}</Text>
+          <Text style={[styles.helper,{color:format.muted}]}>Nacimiento: {profile.birth_date??'No indicado'}</Text>
+          <Text style={[styles.helper,{color:format.muted}]}>Sexo: {profile.sex==='female'?'Hembra':profile.sex==='male'?'Macho':'No indicado'}</Text>
+          <Text style={[styles.helper,{color:format.muted}]}>Peso: {profile.weight_kg===null?'No indicado':profile.weight_kg+' kg'}</Text>
+          {isOfflineDataStale(savedAt)?<Text style={[styles.helper,{color:format.muted}]}>Sin actualizar durante 72 horas o más.</Text>:null}
+          <Text style={[styles.helper,{color:format.muted}]}>Para editar, verifica tu conexión.</Text>
+          <Pressable style={[styles.primaryButton,{backgroundColor:format.primaryButton}]} onPress={()=>void load()}><Text style={[styles.primaryButtonText,{color:format.primaryButtonText}]}>Actualizar</Text></Pressable>
         </View>
       ) : (
         <>

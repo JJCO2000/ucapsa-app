@@ -2,6 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { isProgramCompletionAchievementCode } from '../constants/programCompletion';
 import { devWarn } from '../lib/client-diagnostics';
+import { readClientAchievementCatalog, projectClientAchievements } from './client-achievements-local';
+import { readClientPrograms } from './client-programs.repository';
+import { readClientDogs } from './client-dogs.repository';
+import { getClientCacheGeneration } from './client-read-cache.service';
 import type { AchievementWithState } from './achievements.domain';
 
 type AchievementCachePayload = {
@@ -65,6 +69,7 @@ async function getCachedAchievements(
   userId: string,
   dogId: string | null,
 ): Promise<AchievementWithState[] | null> {
+  const generation=getClientCacheGeneration(userId);
   const scopeKey = achievementScopeKey(userId, dogId);
   const inMemory = memoryCache.get(scopeKey);
   if (inMemory) return inMemory;
@@ -72,7 +77,7 @@ async function getCachedAchievements(
   const key = achievementCacheKey(userId, dogId);
   try {
     const raw = await AsyncStorage.getItem(key);
-    if (!raw) return null;
+    if (!raw || getClientCacheGeneration(userId)!==generation) return null;
 
     const parsed = JSON.parse(raw) as Partial<AchievementCachePayload>;
     if (
@@ -80,6 +85,7 @@ async function getCachedAchievements(
       || parsed.user_id !== userId
       || parsed.dog_id !== dogId
       || !isCachedAchievementArray(parsed.items)
+      || parsed.items.some(item=>item.achievement && (item.achievement.user_id!==userId || (dogId!==null && item.achievement.dog_id!==dogId)))
     ) {
       await AsyncStorage.removeItem(key);
       return null;
@@ -100,14 +106,22 @@ async function getCachedAchievements(
 export async function getCachedAchievementsForUser(
   userId: string,
 ): Promise<AchievementWithState[] | null> {
-  return getCachedAchievements(userId, null);
+  const generation = getClientCacheGeneration(userId);
+  const catalog = await readClientAchievementCatalog(userId);
+  const rows = catalog ? projectClientAchievements(catalog.data,null) : await getCachedAchievements(userId, null);
+  return getClientCacheGeneration(userId)===generation ? rows : null;
 }
 
 export async function getCachedAchievementsForDog(
   userId: string,
   dogId: string,
 ): Promise<AchievementWithState[] | null> {
+  const generation=getClientCacheGeneration(userId);
+  const [catalog,dogs,programs]=await Promise.all([readClientAchievementCatalog(userId),readClientDogs(userId),readClientPrograms(userId)]);
+  if(getClientCacheGeneration(userId)!==generation || (dogs && !dogs.data.some(d=>d.id===dogId)))return null;
+  if(catalog)return dogs ? projectClientAchievements(catalog.data,dogId,programs?.data) : null;
   const cached = await getCachedAchievements(userId, dogId);
+  if(getClientCacheGeneration(userId)!==generation)return null;
   if (!cached) return null;
   return cached
     .filter((item) => (

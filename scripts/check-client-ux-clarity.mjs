@@ -102,10 +102,11 @@ for (const token of [
   "'Otras actividades'",
   'Día libre',
   'useLocalSearchParams',
-  'if (announcement.announcement_date) return toDateKey(announcement.announcement_date);',
+  'announcementDateKey(announcement)',
 ]) {
   if (!calendar.includes(token)) throw new Error('Agenda UX missing: ' + token);
 }
+if (!read('src/utils/calendar-occurrences.utils.ts').includes('if (announcement.announcement_date) return toDateKey(announcement.announcement_date);')) throw new Error('Shared announcement date projection changed.');
 for (const token of ['AgendaFilter', 'agendaFilters', '<Legend', 'legendRow', 'monthExpanded ?']) {
   if (calendar.includes(token)) throw new Error('Agenda volvió a saturarse con controles redundantes: ' + token);
 }
@@ -227,8 +228,8 @@ for (const token of ['public.is_ucapsa_staff()', 'get_staff_intro_class_agenda',
 }
 if (!introService.includes("supabase.rpc('get_staff_intro_class_agenda'") ||
     introService.includes("supabase.from('profiles')")) throw new Error('Staff no debe leer perfiles de forma general.');
-for (const token of ['isSaturdayIntroClass', 'getMyProgramEnrollments', 'saveMyIntroAgendaPlan',
-  'setMyClassRsvp', 'confirmEnrolledClass', 'Agendar visita', 'Quitar de mi agenda',
+for (const token of ['isSaturdayIntroClass', 'syncClientPrograms', 'saveClientIntroAgenda',
+  'rsvp.save', 'confirmEnrolledClass', 'Agendar visita', 'Quitar de mi agenda',
   'Sin inscripción: no disponible para agendar', 'Sí asistiré', 'No asistiré']) {
   if (!calendar.includes(token)) throw new Error('Calendario perdió las acciones diferenciadas: ' + token);
 }

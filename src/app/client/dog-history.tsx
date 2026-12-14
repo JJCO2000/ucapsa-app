@@ -10,10 +10,11 @@ import { ucapsaBrand } from '../../constants/brand';
 import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
-import { clientReadKeys, readClientResource, sanitizeProgramRowsForCache, writeClientResource } from '../../services/client-read-cache.service';
-import { getMyProgramEnrollments, getProgramCodeLabel, getProgramEnrollmentDogName, getProgramLevelDisplayLabel } from '../../services/programs.service';
+import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
+import { refreshClientPrograms } from '../../services/client-programs.repository';
+import { getProgramCodeLabel, getProgramEnrollmentDogName, getProgramLevelDisplayLabel } from '../../services/programs.service';
 import type { ProgramEnrollmentWithDetails } from '../../types/app.types';
-import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
+import { friendlyReadError } from '../../utils/async.utils';
 
 function getParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] ?? '' : value ?? '';
@@ -62,12 +63,12 @@ export default function DogHistoryScreen() {
     }
 
     try {
-      const fresh = await withOperationTimeout(getMyProgramEnrollments(), DEFAULT_READ_TIMEOUT_MS, 'dog-history');
+      const stored = await refreshClientPrograms(userId);
+      const fresh = stored.data;
       if (!isCurrentRun()) return;
       setRows(fresh);
       setLoadedForUserId(userId);
       setUsingSavedData(false);
-      const stored = await writeClientResource(userId, clientReadKeys.programs, sanitizeProgramRowsForCache(fresh));
       if (!isCurrentRun()) return;
       setSavedAt(stored.saved_at);
     } catch (cause) {

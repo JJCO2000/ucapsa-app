@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 const outbox = fs.readFileSync('src/services/attendance-outbox.service.ts', 'utf8');
 const sync = fs.readFileSync('src/services/attendance-sync.service.ts', 'utf8');
-const attendanceUi = fs.readFileSync('src/app/attendance.tsx', 'utf8');
+const attendanceUi = fs.readFileSync('src/components/attendance/AttendanceScanner.tsx', 'utf8');
 const rootLayout = fs.readFileSync('src/app/_layout.tsx', 'utf8');
 const offlineSync = fs.readFileSync('src/services/client-offline-sync.service.ts', 'utf8');
 const pkg = fs.readFileSync('package.json', 'utf8');
@@ -52,11 +52,11 @@ if (/from ['"]\.\/attendance-sync\.service['"]/.test(outbox)) {
   throw new Error('Attendance outbox created a reverse dependency on attendance sync.');
 }
 
-if (!/from ['"]\.\.\/services\/attendance-outbox\.service['"]/.test(attendanceUi)
-    || !/from ['"]\.\.\/services\/attendance-sync\.service['"]/.test(attendanceUi)) {
+if (!/from ['"]\.\.\/\.\.\/services\/attendance-outbox\.service['"]/.test(attendanceUi)
+    || !/from ['"]\.\.\/\.\.\/services\/attendance-sync\.service['"]/.test(attendanceUi)) {
   throw new Error('Attendance UI must consume persistence and sync through their focused boundaries.');
 }
-if (!/from ['"]\.\.\/services\/attendance-sync\.service['"]/.test(rootLayout)) {
+if (!/from ['"]\.\.\/services\/client-offline-sync\.service['"]/.test(rootLayout)) {
   throw new Error('Foreground retry must consume the canonical attendance sync service.');
 }
 if (!/from ['"]\.\/attendance-sync\.service['"]/.test(offlineSync)) {

@@ -3,22 +3,29 @@ import type { Membership } from '../types/app.types';
 import { getMembershipEligibilityForUser } from './memberships-eligibility.service';
 import { isMembershipActiveToday } from './memberships.domain';
 
-export async function getMyMembership(): Promise<Membership | null> {
-  const { data: authData, error: authError } = await supabase.auth.getUser();
+export async function getMyMembership(expectedUserId?: string): Promise<Membership | null> {
+  // Pin the transport to the expected account for cache-producing reads.
+  const session = expectedUserId === undefined ? null : await supabase.auth.getSession();
+  if (expectedUserId !== undefined && (session?.error || session?.data.session?.user.id !== expectedUserId)) throw new Error('Account changed.');
+  const token = session?.data.session?.access_token;
+  const { data: authData, error: authError } = await supabase.auth.getUser(token);
   if (authError) throw authError;
 
   const userId = authData.user?.id;
+  if (expectedUserId !== undefined && userId !== expectedUserId) throw new Error('Account changed.');
   if (!userId) return null;
 
-  const { data, error } = await supabase
+  const request = supabase
     .from('memberships')
     .select('*')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+  const { data, error } = await (token ? request.setHeader('Authorization', 'Bearer ' + token) : request);
 
   if (error) throw error;
+  if (data && data.user_id !== userId) throw new Error('Account changed.');
   return (data as Membership | null) ?? null;
 }
 

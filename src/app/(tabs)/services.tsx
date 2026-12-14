@@ -80,7 +80,7 @@ export default function ServicesTab() {
     }
 
     try {
-      const membership = await withOperationTimeout(getMyMembership(), DEFAULT_READ_TIMEOUT_MS, 'services-membership');
+      const membership = await withOperationTimeout(getMyMembership(user.id), DEFAULT_READ_TIMEOUT_MS, 'services-membership');
       if (!isCurrentRun()) return;
       setMembershipStatus(getMembershipEffectiveStatus(membership));
       const stored = await writeClientResource(user.id, clientReadKeys.membership, createMembershipOfflineSummary(membership));

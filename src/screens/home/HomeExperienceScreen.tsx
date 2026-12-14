@@ -13,10 +13,13 @@ import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { devWarn } from '../../lib/client-diagnostics';
-import { getMyDogs } from '../../services/dogs.service';
-import { getHomeAnnouncements, rankHomeAnnouncements } from '../../services/announcements.service';
+import { readClientDogs, subscribeClientDogs, syncClientDogRows } from '../../services/client-dogs.repository';
+import { readClientAnnouncements, subscribeClientAnnouncements, syncClientAnnouncements } from '../../services/client-announcements.repository';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
-import { getMyClassRsvp, setMyClassRsvp, tomorrowDateKey, type ClassRsvpResponse } from '../../services/class-rsvp.service';
+import { useClientClassRsvp } from '../../hooks/useClientClassRsvp';
+import { tomorrowDateKey, type ClassRsvpResponse } from '../../services/class-rsvp.service';
 import { readCustomerValueSnapshotCache, writeCustomerValueSnapshotCache } from '../../services/customer-value-cache.service';
 import { mergeCustomerValueSnapshotWithCache } from '../../services/customer-value-merge.service';
 import {
@@ -25,7 +28,6 @@ import {
   type CustomerValuePrimaryNextAction,
   type CustomerValueSnapshot,
 } from '../../services/customer-value.service';
-import { createHomeCacheSource, mergeHomeCache, readHomeCache } from '../../services/home-cache.service';
 import {
   getPracticeGoalProgress,
   getPracticeTargetDays,
@@ -56,11 +58,13 @@ export default function HomeExperienceScreen() {
   const [snapshotState, setSnapshotState] = useState<SnapshotState>('idle');
   const [practice, setPractice] = useState<PracticeActivitySnapshot | null>(null);
   const [targetDays, setTargetDays] = useState<PracticeTargetDay[]>(DEFAULT_PRACTICE_TARGET_DAYS);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [announcementSnapshot, setAnnouncementSnapshot] = useState<{ scope:string; rows:Announcement[]; savedAt:string } | null>(null);
+  const announcements = announcementSnapshot?.scope === (user?.id ?? 'public') && !isStaff ? announcementSnapshot.rows : [];
+  const announcementSavedAt = announcementSnapshot?.scope === (user?.id ?? 'public') && !isStaff ? announcementSnapshot.savedAt : null;
+  const announcementPublication = useRef(0);
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
-  const [classRsvp, setClassRsvp] = useState<ClassRsvpResponse | null>(null);
-  const [classRsvpSaving, setClassRsvpSaving] = useState(false);
-  const [dogCount, setDogCount] = useState<number | null>(null);
+  const [dogCountSnapshot, setDogCountSnapshot] = useState<{ userId: string; count: number } | null>(null);
+  const dogCount = dogCountSnapshot?.userId === user?.id ? dogCountSnapshot?.count ?? null : null;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const cacheScopeRef = useRef<string | null>(null);
@@ -84,16 +88,16 @@ export default function HomeExperienceScreen() {
       setSnapshotState('idle');
       setPractice(null);
       setTargetDays(DEFAULT_PRACTICE_TARGET_DAYS);
-      setAnnouncements([]);
+      setAnnouncementSnapshot(null);
       setSelectedAnnouncement(null);
     }
 
-    const cachedHome = user ? await readHomeCache(scope) : null;
-    const publicAnnouncements = user ? null : await readPublicAnnouncements('home');
+    const revision = announcementPublication.current;
+    const cachedAnnouncements = user ? await readClientAnnouncements(scope,'home') : await readPublicAnnouncements('home');
     if (!isCurrentRun()) return;
-
-    const cachedAnnouncements = user ? rankHomeAnnouncements(cachedHome?.announcements?.data ?? [], 1) : publicAnnouncements?.data ?? [];
-    if (cachedAnnouncements.length > 0) setAnnouncements(cachedAnnouncements);
+    if (announcementPublication.current === revision && cachedAnnouncements) {
+      setAnnouncementSnapshot({scope,rows:cachedAnnouncements.data,savedAt:cachedAnnouncements.saved_at});
+    }
 
     let cachedSnapshot: Awaited<ReturnType<typeof readCustomerValueSnapshotCache>> = null;
     if (user) {
@@ -119,7 +123,7 @@ export default function HomeExperienceScreen() {
     }
 
     const [announcementResult, snapshotResult, practiceResult, targetDaysResult] = await Promise.allSettled([
-      withOperationTimeout(user ? getHomeAnnouncements(1) : refreshPublicAnnouncements('home').then(snapshot => snapshot.data), DEFAULT_READ_TIMEOUT_MS, 'home-announcements'),
+      user ? syncClientAnnouncements(scope,'home') : refreshPublicAnnouncements('home'),
       user
         ? withOperationTimeout(getMyCustomerValueSnapshot(), DEFAULT_READ_TIMEOUT_MS, 'home-customer-value')
         : Promise.resolve(null),
@@ -130,9 +134,8 @@ export default function HomeExperienceScreen() {
     ]);
     if (!isCurrentRun()) return;
 
-    if (announcementResult.status === 'fulfilled') {
-      setAnnouncements(announcementResult.value);
-      if (user) void mergeHomeCache(scope, { announcements: createHomeCacheSource(announcementResult.value) });
+    if (announcementResult.status === 'fulfilled' && !user) {
+      setAnnouncementSnapshot({scope,rows:announcementResult.value.data,savedAt:announcementResult.value.saved_at});
     }
 
     if (targetDaysResult.status === 'fulfilled') setTargetDays(targetDaysResult.value);
@@ -161,6 +164,15 @@ export default function HomeExperienceScreen() {
     setLoading(false);
   }, [isStaff, user]);
 
+  useEffect(() => {
+    if (!user?.id || isStaff) return;
+    const id = user.id;
+    return subscribeClientAnnouncements(id, snapshot => {
+      announcementPublication.current += 1;
+      setAnnouncementSnapshot({scope:id,rows:snapshot.data,savedAt:snapshot.saved_at});
+    },'home');
+  }, [user?.id,isStaff]);
+
   useFocusEffect(useCallback(() => {
     void load();
     return () => {
@@ -171,22 +183,29 @@ export default function HomeExperienceScreen() {
   useFocusEffect(useCallback(() => {
     let active = true;
     if (!user || isStaff) {
-      setDogCount(null);
+      setDogCountSnapshot(null);
       return () => { active = false; };
     }
-    void getMyDogs().then((dogs) => {
-      if (active) setDogCount(dogs.length);
-    }).catch((cause) => {
-      devWarn('home: cannot verify whether the account has registered dogs; hiding the onboarding prompt.', cause);
-      if (active) setDogCount(null);
+    const id = user.id;
+    let published = false;
+    const apply = (count: number) => { if (active) setDogCountSnapshot({ userId: id, count }); };
+    const unsubscribe = subscribeClientDogs(id, snapshot => {
+      published = true;
+      apply(snapshot.data.length);
     });
-    return () => { active = false; };
+    void readClientDogs(id).then(snapshot => {
+      if (!published && snapshot) apply(snapshot.data.length);
+    });
+    void syncClientDogRows(id).catch(cause => {
+      devWarn('home: dog list synchronization failed; keeping local information.', cause);
+    });
+    return () => { active = false; unsubscribe(); };
   }, [isStaff, user, preregistrationSyncVersion]));
 
   async function refresh() {
     setRefreshing(true);
     try {
-      await load();
+      await Promise.all([load(),rsvp.refresh()]);
     } finally {
       setRefreshing(false);
     }
@@ -215,6 +234,7 @@ export default function HomeExperienceScreen() {
   const classIsTomorrow = Boolean(nextClassDate && nextClassDate === tomorrowDateKey());
   const recentAchievement = newestRecentAchievement(snapshot);
   const homeNotice = announcements[0] ?? null;
+  const activeSelectedAnnouncement = selectedAnnouncement ? announcements.find(row => row.id === selectedAnnouncement.id) ?? null : null;
   const practiceGoal = getPracticeGoalProgress((practice?.entries ?? []).map((entry) => entry.completedAt), targetDays);
   const contextKind = isImportantNotice(homeNotice)
     ? 'notice'
@@ -226,38 +246,16 @@ export default function HomeExperienceScreen() {
           ? 'notice'
           : null;
 
-  useEffect(() => {
-    let active = true;
-    if (!user || !classIsTomorrow || !nextClassEnrollmentId || !nextClassDate) {
-      setClassRsvp(null);
-      return () => { active = false; };
-    }
-
-    setClassRsvp(null);
-    void getMyClassRsvp(nextClassEnrollmentId, nextClassDate)
-      .then((value) => {
-        if (active) setClassRsvp(value?.response ?? null);
-      })
-      .catch((cause) => {
-        devWarn('Could not load class RSVP on Home.', cause);
-      });
-
-    return () => { active = false; };
-  }, [classIsTomorrow, nextClassDate, nextClassEnrollmentId, user]);
+  const rsvp = useClientClassRsvp(user && !isStaff && classIsTomorrow ? user.id : null,nextClassEnrollmentId,nextClassDate);
+  const classRsvp = rsvp.snapshot?.data?.response ?? null;
+  const classRsvpSaving = rsvp.saving;
 
   async function handleClassRsvp(response: ClassRsvpResponse) {
-    if (!classIsTomorrow || !nextClassEnrollmentId || !nextClassDate || classRsvpSaving) return;
     try {
-      setClassRsvpSaving(true);
-      const saved = await setMyClassRsvp(nextClassEnrollmentId, nextClassDate, response);
-      setClassRsvp(saved.response);
+      const result = await rsvp.save(response);
+      if (result === 'reconcile') Alert.alert('Respuesta guardada en UCAPSA','La copia local está pendiente de actualizar. No necesitas repetir la acción.');
     } catch (cause) {
-      Alert.alert(
-        'No se pudo guardar',
-        cause instanceof Error ? cause.message : 'Intenta de nuevo.',
-      );
-    } finally {
-      setClassRsvpSaving(false);
+      Alert.alert('No se pudo confirmar',cause instanceof Error ? cause.message : 'Intenta de nuevo.');
     }
   }
 
@@ -425,6 +423,7 @@ export default function HomeExperienceScreen() {
         </Pressable>
       ) : null}
 
+      {isOfflineDataStale(rsvp.snapshot?.saved_at) ? <OfflineDataNotice savedAt={rsvp.snapshot?.saved_at} label="Actualiza tu confirmación: lleva más de 72 horas sin sincronizar" onRetry={() => void rsvp.refresh()} /> : null}
       {!loading && user && snapshot && nextAction ? (
         <NextActionCard
           snapshot={snapshot}
@@ -434,17 +433,21 @@ export default function HomeExperienceScreen() {
           onAttendance={() => router.push('/attendance' as never)}
           rsvpResponse={classRsvp}
           rsvpSaving={classRsvpSaving}
-          onRsvp={nextAction.kind === 'class' && classIsTomorrow ? (response) => void handleClassRsvp(response) : undefined}
+          rsvpKnown={Boolean(rsvp.snapshot)}
+          rsvpEnabled={rsvp.verified}
+          onRsvp={nextAction.kind === 'class' && nextAction.enrollmentId === nextClassEnrollmentId && classIsTomorrow ? (response) => void handleClassRsvp(response) : undefined}
         />
       ) : null}
 
-      {!loading && user && snapshot && rsvpClass && classIsTomorrow && nextAction?.kind !== 'class' ? (
+      {!loading && user && snapshot && rsvpClass && classIsTomorrow && (nextAction?.kind !== 'class' || nextAction.enrollmentId !== nextClassEnrollmentId) ? (
         <ClassRsvpPrompt
           title={`${rsvpClass.programName} · ${rsvpClass.dogName}`}
           detail={`${rsvpClass.startTime} · ${rsvpClass.scheduleName}`}
           format={format}
           rsvpResponse={classRsvp}
           rsvpSaving={classRsvpSaving}
+          rsvpKnown={Boolean(rsvp.snapshot)}
+          rsvpEnabled={rsvp.verified}
           onOpen={() => router.push(`/client/class-detail?enrollmentId=${encodeURIComponent(rsvpClass.enrollmentId)}` as never)}
           onRsvp={(response) => void handleClassRsvp(response)}
         />
@@ -474,7 +477,8 @@ export default function HomeExperienceScreen() {
         />
       ) : null}
 
-      {!loading && contextKind === 'notice' && homeNotice ? (
+      {isOfflineDataStale(announcementSavedAt) ? <OfflineDataNotice savedAt={announcementSavedAt} label="Actualiza los avisos: llevan más de 72 horas sin sincronizar" onRetry={() => void refresh()} /> : null}
+      {contextKind === 'notice' && homeNotice ? (
         <ContextNotice
           announcement={homeNotice}
           format={format}
@@ -514,11 +518,11 @@ export default function HomeExperienceScreen() {
       ) : null}
 
       <UcapsaDetailModal
-        visible={Boolean(selectedAnnouncement)}
+        visible={Boolean(activeSelectedAnnouncement)}
         type="announcement"
-        title={selectedAnnouncement?.title ?? ''}
-        body={selectedAnnouncement?.content}
-        dateLabel={selectedAnnouncement?.announcement_date ? formatDate(selectedAnnouncement.announcement_date, true) : null}
+        title={activeSelectedAnnouncement?.title ?? ''}
+        body={activeSelectedAnnouncement?.content}
+        dateLabel={activeSelectedAnnouncement?.announcement_date ? formatDate(activeSelectedAnnouncement.announcement_date, true) : null}
         onClose={() => setSelectedAnnouncement(null)}
       />
     </KeyboardAwareScreen>
