@@ -3,7 +3,7 @@
 export function createForegroundSyncScheduler(options: {
   isActive: () => boolean;
   isConnected: () => Promise<boolean>;
-  flush: () => Promise<{ attendanceOutbox: boolean }>;
+  flush: () => Promise<{ attendanceWork: 'success' | 'retry' | 'awaiting_account' }>;
   onError: (error: unknown) => void;
 }) {
   let stopped = false;
@@ -24,7 +24,7 @@ export function createForegroundSyncScheduler(options: {
     try {
       if (!await options.isConnected() || stopped || !options.isActive()) return;
       const result = await options.flush();
-      if (!result.attendanceOutbox && !stopped && options.isActive() && failures < 3) {
+      if (result.attendanceWork === 'retry' && !stopped && options.isActive() && failures < 3) {
         const delay = 30_000 * 2 ** failures++;
         timer = setTimeout(() => { timer = undefined; void request(false); }, delay);
       }

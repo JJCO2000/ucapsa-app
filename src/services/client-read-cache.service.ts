@@ -66,20 +66,24 @@ function key(scope: string, resource: string) {
   return `${CACHE_PREFIX}${scope}:${resource}`;
 }
 
-const observers = new Map<string, Set<(data: unknown) => void>>();
+const observers = new Map<string, Set<(snapshot: CachedResource<unknown>) => void>>();
 
 export function subscribeClientResource<T>(scope: string, resource: string, listener: (data: T) => void): () => void {
+  return subscribeClientResourceSnapshot<T>(scope, resource, snapshot => listener(snapshot.data));
+}
+
+export function subscribeClientResourceSnapshot<T>(scope: string, resource: string, listener: (snapshot: CachedResource<T>) => void): () => void {
   const resourceKey = key(scope, resource);
   const group = observers.get(resourceKey) ?? new Set();
-  const notify = (data: unknown) => listener(data as T);
+  const notify = (snapshot: CachedResource<unknown>) => listener(snapshot as CachedResource<T>);
   group.add(notify);
   observers.set(resourceKey, group);
   return () => { group.delete(notify); if (group.size === 0) observers.delete(resourceKey); };
 }
 
-function publishResource(scope: string, resource: string, data: unknown) {
+function publishResource(scope: string, resource: string, snapshot: CachedResource<unknown>) {
   for (const listener of observers.get(key(scope, resource)) ?? []) {
-    try { listener(data); } catch (error) { devWarn('Could not notify local cache observer.', error); }
+    try { listener(snapshot); } catch (error) { devWarn('Could not notify local cache observer.', error); }
   }
 }
 
@@ -113,7 +117,7 @@ export async function writeClientResource<T>(scope: string, resource: string, da
   };
   try {
     await AsyncStorage.setItem(key(scope, resource), JSON.stringify(payload));
-    publishResource(scope, resource, data);
+    publishResource(scope, resource, payload);
   } catch (error) {
     // La cache offline nunca debe convertir una lectura remota correcta en error.
     devWarn('Could not persist client resource cache.', error);

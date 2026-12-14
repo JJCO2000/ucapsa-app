@@ -185,6 +185,7 @@ assert.equal((await outbox.readAttendanceRefreshIds(A)).length,2);
 failingDisk=false;failPractice=false;exposePending=0;
 account=B;
 assert.equal(await coordinator.refreshAttendanceReads(A),false,'wrong account cannot repair');
+assert.equal(await coordinator.runAttendanceSyncWork(A),'awaiting_account','wrong account is not a retry loop');
 account=A;addDuringRepair=true;
 const readsBefore=repairReads;
 const [first,second]=await Promise.all([coordinator.flushPendingClientWrites(A),coordinator.flushPendingClientWrites(A)]);
@@ -194,5 +195,6 @@ assert.equal(first.attendanceOutbox,false,'new acknowledgement during repair rem
 assert.equal((await outbox.readAttendanceRefreshIds(A))[0],lateId);
 assert.equal((await coordinator.flushPendingClientWrites(A)).attendanceOutbox,true);
 assert.equal((await outbox.readAttendanceRefreshIds(A)).length,0);
+account=null;const idleSends=sends;assert.equal(await coordinator.runAttendanceSyncWork(A),'success','no pending work needs no session');assert.equal(sends,idleSends);
 assert.equal((await outbox.readAttendanceOutboxStrict(A))[0].state,'rejected','repair must not remove business review');
 console.log('PASS: durable read repair, failed reads/disk, account guard, single flight, concurrent ack and precise queue status');

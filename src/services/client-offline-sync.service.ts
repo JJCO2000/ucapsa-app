@@ -1,7 +1,7 @@
 import { devWarn } from '../lib/client-diagnostics';
 import { supabase } from '../lib/supabase';
 import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
-import { clearAttendanceRefreshIds, readAttendanceRefreshIds } from './attendance-outbox.service';
+import { clearAttendanceRefreshIds, readAttendanceRefreshIds, readAttendanceOutboxStrict } from './attendance-outbox.service';
 import { readPendingPracticeSessionsStrict } from './practice-outbox.service';
 import type { Announcement, Membership, MyPaymentOverview, ProgramEnrollmentWithDetails } from '../types/app.types';
 import { getVisibleAnnouncements } from './announcements.service';
@@ -46,7 +46,10 @@ export type OfflineWarmResult = {
   valueExposureOutbox: boolean;
 };
 
-export type OfflineWriteFlushResult = Pick<OfflineWarmResult, 'attendanceOutbox' | 'practiceOutbox' | 'valueExposureOutbox'>;
+export type AttendanceWorkResult = 'success' | 'retry' | 'awaiting_account';
+export type OfflineWriteFlushResult = Pick<OfflineWarmResult, 'attendanceOutbox' | 'practiceOutbox' | 'valueExposureOutbox'> & {
+  attendanceWork: AttendanceWorkResult;
+};
 
 function toHomeProgramSummary(rows: ProgramEnrollmentWithDetails[]): HomeProgramSummary[] {
   return rows.map((item) => ({
@@ -216,6 +219,38 @@ async function cachePracticeActivity(userId: string): Promise<void> {
   await getMyPracticeActivity(userId);
 }
 
+// The same one-shot worker entry point for foreground and a future native
+// WorkManager adapter. No React lifecycle, polling or independent auth store.
+const coalesceAttendanceWork = createKeyedInFlightCoalescer<AttendanceWorkResult>();
+export function runAttendanceSyncWork(userId: string): Promise<AttendanceWorkResult> {
+  return coalesceAttendanceWork(userId, async () => {
+    try {
+      const [operations, repairs] = await Promise.all([
+        readAttendanceOutboxStrict(userId), readAttendanceRefreshIds(userId),
+      ]);
+      if (!operations.some(operation => operation.state === 'pending') && !repairs.length) return 'success';
+      const auth = await supabase.auth.getSession();
+      if (auth.error) return 'retry';
+      if (auth.data.session?.user.id !== userId) return 'awaiting_account';
+
+      const batch = await flushPendingAttendanceOperations(userId);
+      const repaired = await refreshAttendanceReads(userId);
+      // Do not retry a signed-out or switched account indefinitely.
+      const current = await supabase.auth.getSession();
+      if (current.error) return 'retry';
+      if (current.data.session?.user.id !== userId) return 'awaiting_account';
+      const [remaining, remainingRepairs] = await Promise.all([
+        readAttendanceOutboxStrict(userId), readAttendanceRefreshIds(userId),
+      ]);
+      return batch.pending === 0 && repaired && remainingRepairs.length === 0 && !remaining.some(operation => operation.state === 'pending')
+        ? 'success' : 'retry';
+    } catch (error) {
+      devWarn('Attendance sync work remains pending.', error);
+      return 'retry';
+    }
+  });
+}
+
 /**
  * Reintenta todas las escrituras locales durables. Cada cola es independiente:
  * un fallo de red o servidor en una no impide intentar la otra.
@@ -230,12 +265,13 @@ async function flushClientWritesOnce(userId: string): Promise<OfflineWriteFlushR
     attendanceOutbox: false,
     practiceOutbox: false,
     valueExposureOutbox: false,
+    attendanceWork: 'retry',
   };
 
   await Promise.allSettled([
-    flushPendingAttendanceOperations(userId).then(async batch => {
-      const repaired = await refreshAttendanceReads(userId);
-      result.attendanceOutbox = batch.pending === 0 && repaired;
+    runAttendanceSyncWork(userId).then(status => {
+      result.attendanceWork = status;
+      result.attendanceOutbox = status === 'success';
     }),
     flushPendingPracticeSessions(userId).then(async () => {
       result.practiceOutbox = !(await readPendingPracticeSessionsStrict(userId)).some(item => item.state !== 'rejected');

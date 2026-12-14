@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+function load(file, modules={}) {
+  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+  const exports={};
+  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error});
+  return exports;
+}
+const disk=new Map();
+let diskFails=false, account='A', calls=0, nextReads=[];
+const storage={
+  getItem:async key=>disk.get(key)??null,
+  setItem:async(key,value)=>{if(diskFails)throw Error('disk failed');disk.set(key,value);},
+  removeItem:async key=>disk.delete(key),
+};
+const diag={devWarn(){}};
+const cache=load('src/services/client-read-cache.service.ts',{'@react-native-async-storage/async-storage':{default:storage},'../lib/client-diagnostics':diag});
+const keyed=load('src/utils/keyed-async.utils.ts');
+const supabase={
+  auth:{getSession:async()=>({data:{session:account?{user:{id:account},access_token:'token-'+account}:null},error:null})},
+  from(table){
+    assert.equal(table,'member_visits');
+    return {
+      select(){return this;},eq(field,id){assert.equal(field,'user_id');assert.equal(id,'A');return this;},
+      order(){return this;},limit(size){assert.equal(size,500);return this;},
+      setHeader(name,value){assert.equal(name,'Authorization');assert.equal(value,'Bearer token-A');calls++;const fn=nextReads.shift();assert.ok(fn,'unexpected request');return fn();},
+    };
+  },
+};
+const repository=load('src/services/client-activity.service.ts',{
+  '../lib/supabase':{supabase},'../utils/keyed-async.utils':keyed,'./client-read-cache.service':cache,
+  './programs.service':{},'./dogs.service':{},'./practice.domain':{},'./practice.service':{},
+});
+const events=[],other=[];
+const stop=repository.subscribeMyMemberVisits('A',x=>events.push(x));
+const stopB=repository.subscribeMyMemberVisits('B',x=>other.push(x));
+const row=id=>({id,visit_date:'2026-12-13',visited_at:'2026-12-13T18:00:00Z',source:'qr_member'});
+const drain=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
+assert.equal(await repository.getCachedMyMemberVisits('A'),null);
+nextReads.push(async()=>({data:[row('one')],error:null}));
+await repository.refreshMyMemberVisits('A');
+assert.equal(events[0].data[0].id,'one');assert.ok(events[0].saved_at);
+assert.equal((await repository.getCachedMyMemberVisits('A')).data[0].id,'one');
+assert.equal(other.length,0);
+diskFails=true;nextReads.push(async()=>({data:[row('not-persisted')],error:null}));
+await assert.rejects(repository.refreshMyMemberVisits('A'),/disk failed/);
+assert.equal(events.length,1);assert.equal((await repository.getCachedMyMemberVisits('A')).data[0].id,'one');
+diskFails=false;
+let resolveOld;nextReads.push(()=>new Promise(resolve=>{resolveOld=resolve;}),async()=>({data:[row('new'),row('one')],error:null}));
+const old=repository.refreshMyMemberVisits('A');await drain();
+const repair=repository.getMyMemberVisits('A',500,true,'token-A');await drain();
+assert.equal(calls,3,'repair cannot share or overtake an earlier fetch');
+resolveOld({data:[row('one')],error:null});await Promise.all([old,repair]);
+assert.equal((await repository.getCachedMyMemberVisits('A')).data[0].id,'new');
+let resolveSwitch;nextReads.push(()=>new Promise(resolve=>{resolveSwitch=resolve;}));
+const switched=repository.refreshMyMemberVisits('A');await drain();account='B';
+resolveSwitch({data:[],error:null});await assert.rejects(switched,/account changed/);
+assert.equal((await repository.getCachedMyMemberVisits('A')).data[0].id,'new');
+assert.equal(await repository.getCachedMyMemberVisits('B'),null);
+await assert.rejects(repository.refreshMyMemberVisits('A'),/account changed/);
+account='A';nextReads.push(async()=>({data:[],error:null}));
+await repository.refreshMyMemberVisits('A');
+assert.equal((await repository.getCachedMyMemberVisits('A')).data.length,0,'authoritative empty list replaces previous history');
+stop();stopB();assert.equal(other.length,0);
+console.log('PASS: member visits local snapshot, persist before publish, timestamp, account guard, serialized repair, authoritative empty history');

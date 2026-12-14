@@ -12,8 +12,9 @@ import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { devWarn } from '../../lib/client-diagnostics';
-import { getCachedMyMemberVisits, getMyMemberVisits } from '../../services/client-activity.service';
+import { getCachedMyMemberVisits, refreshMyMemberVisits, subscribeMyMemberVisits } from '../../services/client-activity.service';
 import type { MemberVisitOfflineSummary } from '../../services/client-read-cache.service';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 
 function formatVisitDate(value: string) {
   const date = new Date(value);
@@ -32,7 +33,6 @@ export default function MemberVisitsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [usingSavedData, setUsingSavedData] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const loadRunRef = useRef(0);
   const { memberTheme } = useMemberAppearance();
@@ -46,12 +46,8 @@ export default function MemberVisitsScreen() {
     if (!userId || isAdmin) return;
 
     setError(null);
-    setUsingSavedData(false);
-    setStoredVisits([]);
-    setLoadedForUserId(null);
-    setSavedAt(null);
     setLoading(true);
-
+    // Do not clear an already displayed snapshot while refreshing it.
     let cached: Awaited<ReturnType<typeof getCachedMyMemberVisits>> = null;
     try {
       cached = await getCachedMyMemberVisits(userId);
@@ -67,32 +63,42 @@ export default function MemberVisitsScreen() {
     }
 
     try {
-      const fresh = await getMyMemberVisits(userId);
+      await refreshMyMemberVisits(userId);
       if (!isCurrentRun()) return;
-      setStoredVisits(fresh);
+      // Remote results are never assigned to UI state. The listener reads
+      // the committed local snapshot; this read also covers no subscriber.
+      const snapshot = await getCachedMyMemberVisits(userId);
+      if (!isCurrentRun()) return;
+      if (!snapshot) throw new Error('No local member visit snapshot');
+      setStoredVisits(snapshot.data);
       setLoadedForUserId(userId);
-      setUsingSavedData(false);
+      setSavedAt(snapshot.saved_at);
       setError(null);
     } catch {
       if (!isCurrentRun()) return;
-      if (cached) {
-        setStoredVisits(cached.data);
-        setLoadedForUserId(userId);
-        setUsingSavedData(true);
-      } else {
-        setStoredVisits([]);
-        setLoadedForUserId(null);
-        setError('No pudimos cargar tus visitas de socio.');
-      }
+      // Keep the last local value, including an authoritative empty list.
+      if (!cached) setError('No pudimos cargar tus visitas de socio.');
     } finally {
       if (isCurrentRun()) setLoading(false);
     }
   }, [isAdmin, userId]);
 
   useFocusEffect(useCallback(() => {
+    if (!userId || isAdmin) return;
+    let active = true;
+    const unsubscribe = subscribeMyMemberVisits(userId, snapshot => {
+      if (!active || activeUserIdRef.current !== userId) return;
+      // A committed publication wins over any older in-flight local read.
+      loadRunRef.current += 1;
+      setStoredVisits(snapshot.data);
+      setLoadedForUserId(userId);
+      setSavedAt(snapshot.saved_at);
+      setLoading(false);
+      setError(null);
+    });
     void load();
-    return () => { loadRunRef.current += 1; };
-  }, [load]));
+    return () => { active = false; loadRunRef.current += 1; unsubscribe(); };
+  }, [load, userId, isAdmin]));
 
   async function refresh() {
     setRefreshing(true);
@@ -122,11 +128,11 @@ export default function MemberVisitsScreen() {
         icon="badge"
       />
 
-      {usingSavedData && loadedForUserId === userId ? (
-        <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} label="Mostrando visitas guardadas" />
+      {loadedForUserId === userId && isOfflineDataStale(savedAt) ? (
+        <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} label="Visitas sin actualizar durante 72 horas o más" />
       ) : null}
 
-      <View style={styles.summaryRow}>
+      {loadedForUserId === userId ? <View style={styles.summaryRow}>
         <View style={[styles.summaryCard, { borderColor: format.cardBorder, backgroundColor: format.cardBackground }]}>
           <Text style={[styles.summaryValue, { color: format.cardText }]}>{visits.length}</Text>
           <Text style={[styles.summaryLabel, { color: format.muted }]}>visitas totales</Text>
@@ -135,12 +141,12 @@ export default function MemberVisitsScreen() {
           <Text style={[styles.summaryValue, { color: format.cardText }]}>{thisMonth}</Text>
           <Text style={[styles.summaryLabel, { color: format.muted }]}>este mes</Text>
         </View>
-      </View>
+      </View> : null}
 
-      {(loading || loadedForUserId !== userId) && visits.length === 0 ? <View style={styles.loading}><ActivityIndicator color={format.accent} /><Text style={[styles.muted, { color: format.muted }]}>Cargando visitas...</Text></View> : null}
+      {loading && loadedForUserId !== userId ? <View style={styles.loading}><ActivityIndicator color={format.accent} /><Text style={[styles.muted, { color: format.muted }]}>Cargando visitas...</Text></View> : null}
       {error && loadedForUserId !== userId && visits.length === 0 ? <View style={[styles.stateCard, { borderColor: format.cardBorder, backgroundColor: format.cardBackground }]}><MaterialIcons name="error-outline" size={25} color={format.accentDark} /><Text style={[styles.stateTitle, { color: format.cardText }]}>{error}</Text></View> : null}
 
-      {!loading && !error && visits.length === 0 ? (
+      {loadedForUserId === userId && visits.length === 0 ? (
         <View style={[styles.stateCard, { borderColor: format.cardBorder, backgroundColor: format.cardBackground }]}>
           <MaterialIcons name="badge" size={28} color={format.accentDark} />
           <Text style={[styles.stateTitle, { color: format.cardText }]}>Aún no hay visitas registradas</Text>
