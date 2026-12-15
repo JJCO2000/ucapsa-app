@@ -100,7 +100,7 @@ for (const [label,ok] of [
   ['approval is account-scoped',manualSql.includes('where a.user_id=v_user and a.consumed_at is null')],
   ['unverified never automatically linked',manualSql.includes('and not v_manual then')],
   ['explicit consent remains',sessionHook.includes('async function confirmPreregistrationLink()')],
-  ['manual entry in profile',settings.includes('preregistrationEnabled && !isOfflineFallback ? (')],
+  ['manual entry in profile',settings.includes('preregistrationEnabled ? (') && settings.includes('disabled={checkingPreregistration || !canSync}')],
   ['Admin confirms person and account',adminUi.includes('Confirmar vinculación asistida')],
   ['admin preview typed service',manualService.includes('adminPreviewPreregistrationOwnerLink')],
   ['admin approval typed service',manualService.includes('adminApprovePreregistrationOwnerLink')],

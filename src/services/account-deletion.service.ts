@@ -8,7 +8,7 @@ export type AccountDeletionStatus = 'pending' | 'in_review' | 'blocked' | 'rejec
 
 const OPEN_STATUSES: AccountDeletionStatus[] = ['pending', 'in_review', 'blocked'];
 
-export function isAccountDeletionOpen(request: AccountDeletionRequest | null | undefined) {
+export function isAccountDeletionOpen(request: Pick<AccountDeletionRequest, 'status'> | null | undefined) {
   return Boolean(request && OPEN_STATUSES.includes(request.status as AccountDeletionStatus));
 }
 
@@ -29,21 +29,26 @@ export function getAccountDeletionStatusLabel(status: string | null | undefined)
   }
 }
 
-export async function getMyAccountDeletionRequest(): Promise<AccountDeletionRequest | null> {
-  const { data: authData, error: authError } = await supabase.auth.getUser();
+export async function getMyAccountDeletionRequest(expectedUserId?: string): Promise<AccountDeletionRequest | null> {
+  const auth = expectedUserId === undefined ? null : await supabase.auth.getSession();
+  if (expectedUserId !== undefined && (auth?.error || auth?.data.session?.user.id !== expectedUserId || !auth.data.session.access_token)) throw Error('Account changed.');
+  const token = auth?.data.session?.access_token;
+  const { data: authData, error: authError } = await supabase.auth.getUser(token);
   if (authError) throw authError;
   const userId = authData.user?.id;
+  if (expectedUserId !== undefined && userId !== expectedUserId) throw Error('Account changed.');
   if (!userId) return null;
 
-  const { data, error } = await supabase
+  const query = supabase
     .from('account_deletion_requests')
     .select('*')
     .eq('user_id', userId)
     .order('requested_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-
+  const { data, error } = await (token ? query.setHeader('Authorization', 'Bearer ' + token) : query);
   if (error) throw error;
+  if (data && data.user_id !== userId) throw Error('Account changed.');
   return data;
 }
 

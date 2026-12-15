@@ -75,6 +75,7 @@ export const clientReadKeys = {
   dogs: 'dogs',
   achievementCatalog: 'achievement-catalog',
   membership: 'membership',
+  deletionStatus: 'deletion-status',
   paymentSummary: 'payment-summary',
   memberVisits: 'member-visits',
   customerValue: 'customer-value',

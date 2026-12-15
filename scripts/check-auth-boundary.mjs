@@ -140,9 +140,9 @@ assert.ok(service.includes("export async function resendEmailConfirmation(email:
   && service.includes("supabase.auth.resend({")
   && service.includes("type: 'signup'"),
   'The email confirmation action must use Supabase Auth through the canonical service.');
-assert.ok(settings.includes("user.email && !user.email_confirmed_at")
+assert.ok(settings.includes("&& !user.email_confirmed_at ? (") && settings.includes("!user?.email || user.email_confirmed_at")
   && settings.includes("resendEmailConfirmation(user.email)")
-  && settings.includes("resendingEmail || isOfflineFallback")
+  && settings.includes("resendingEmail || !canSync")
   && !settings.includes("resendEmailConfirmation(contactEmail)"),
   'Only an unverified Auth email may request resend, never the preregistration contact email.');
 assert.ok(settings.includes("setEmail(user?.email ?? profile?.email ?? '')"),

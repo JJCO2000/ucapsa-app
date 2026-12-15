@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { NotificationSettingsCard } from '../components/domain/NotificationSettingsCard';
@@ -16,37 +16,48 @@ import { preregistrationEnabled } from '../constants/preregistrationFeature';
 import { useSession } from '../hooks/useSession';
 import { devWarn } from '../lib/client-diagnostics';
 import { showPlatformDialog } from '../utils/staff-dialog';
-import { deleteMyAccount, getAccountDeletionStatusLabel, getMyAccountDeletionRequest, isAccountDeletionOpen, type AccountDeletionRequest } from '../services/account-deletion.service';
+import { deleteMyAccount, getAccountDeletionStatusLabel, isAccountDeletionOpen } from '../services/account-deletion.service';
 import { requestMyEmailChange, updateMyProfile } from '../services/profiles.service';
 import { resendEmailConfirmation } from '../services/auth.service';
 import { isSupportedContactPhone, normalizeContactPhone, sameContactPhone } from '../utils/phone-contact';
-import { getMyMembership, getMembershipEffectiveStatus } from '../services/memberships.service';
+import { getMembershipEffectiveStatus } from '../services/memberships.service';
 import { DEFAULT_WRITE_TIMEOUT_MS, friendlyWriteError, withOperationTimeout } from '../utils/async.utils';
+
+import { readClientMembershipSummary, subscribeClientMembershipSummary } from '../services/client-account-summary.repository';
+import { readClientDeletionStatus, subscribeClientDeletionStatus, syncClientDeletionStatus } from '../services/client-deletion-status.repository';
+import { useCommittedClientResource } from '../hooks/useCommittedClientResource';
+import { isOfflineDataStale } from '../utils/offline-freshness';
 
 type SettingsSection = 'notifications' | 'profile' | 'appearance' | 'delete';
 
 export default function AccountSettingsScreen() {
-  const { loading, user, profile, role, isAdmin, isTrainer, isStaff, signOut, refreshProfile, acceptProfile, isOfflineFallback, lastProfileSyncAt, reviewPreregistrationLink } = useSession();
+  const { user } = useSession();
+  // Unmount form state when switching accounts, never when connectivity changes.
+  return <AccountSettingsContent key={user?.id ?? 'public'} />;
+}
+
+function AccountSettingsContent() {
+  const { loading, user, profile, role, isAdmin, isTrainer, isStaff, signOut, refreshProfile, acceptProfile, isOfflineFallback, lastProfileSyncAt, reviewPreregistrationLink, session, localReadOnly, usingCachedProfile } = useSession();
   const params = useLocalSearchParams<{ section?: string; from?: string }>();
   const fromProfile = params.from === 'profile';
-  const [membershipVisualAccess, setMembershipVisualAccess] = useState<{ userId: string; active: boolean } | null>(null);
-  // Consulta comercial de solo lectura; la apariencia nunca concede permisos.
-  useEffect(() => {
-    const userId = user?.id;
-    if (!userId || isStaff || role === 'member') return;
-    let active = true;
-    void getMyMembership()
-      .then((membership) => {
-        if (active) setMembershipVisualAccess({ userId, active: getMembershipEffectiveStatus(membership) === 'active' });
-      })
-      .catch((error) => {
-        devWarn('Could not verify Socio appearance access.', error);
-        if (active) setMembershipVisualAccess({ userId, active: false });
-      });
-    return () => { active = false; };
-  }, [user?.id, isStaff, role]);
-  const hasSocioAppearance = role === 'member' || (membershipVisualAccess?.userId === user?.id && membershipVisualAccess?.active === true);
-  const section = normalizeSection(params.section, isAdmin, isTrainer, hasSocioAppearance);
+  const userId = user?.id ?? null;
+  const canSync = Boolean(userId && session?.user.id === userId && !localReadOnly && !isOfflineFallback && !usingCachedProfile);
+  const currentAccess = useRef({ userId, canSync });
+  currentAccess.current = { userId, canSync };
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const isCurrentAccount = () => Boolean(mounted.current && userId && currentAccess.current.userId === userId);
+  const canPerformRemoteAction = () => isCurrentAccount() && currentAccess.current.canSync;
+  // Appearance is presentation only. Read the same membership summary that
+  // foreground synchronization maintains; never downgrade it on a network error.
+  const { snapshot: membershipSnapshot } = useCommittedClientResource(
+    !isStaff ? userId : null, readClientMembershipSummary, subscribeClientMembershipSummary,
+  );
+  const membership = membershipSnapshot?.data;
+  const hasSocioAppearance = role === 'member' || Boolean(membership?.status && getMembershipEffectiveStatus({
+    status: membership.status, start_date: membership.start_date,
+  }) === 'active');
+  const section = normalizeSection(params.section, isAdmin, isTrainer);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [contactEmail, setContactEmail] = useState('');
@@ -58,7 +69,11 @@ export default function AccountSettingsScreen() {
   const [showLinkingHelp, setShowLinkingHelp] = useState(false);
   const [checkingPreregistration, setCheckingPreregistration] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
-  const [deletionRequest, setDeletionRequest] = useState<AccountDeletionRequest | null>(null);
+  const { snapshot: deletionSnapshot } = useCommittedClientResource(
+    !isAdmin ? userId : null, readClientDeletionStatus, subscribeClientDeletionStatus,
+  );
+  const deletionRequest = deletionSnapshot?.data ?? null;
+  const [deletionVerified, setDeletionVerified] = useState(false);
   const [deletionLoading, setDeletionLoading] = useState(false);
   const { memberTheme, setMemberTheme } = useMemberAppearance();
   const [appearanceError, setAppearanceError] = useState<string | null>(null);
@@ -77,7 +92,7 @@ export default function AccountSettingsScreen() {
   const profileComplete = Boolean((profile?.full_name ?? '').trim() && (mainPhone ?? '').trim());
 
   async function checkMyPreregistrations() {
-    if (checkingPreregistration || isOfflineFallback) return;
+    if (checkingPreregistration || !canPerformRemoteAction()) return;
     try {
       setCheckingPreregistration(true);
       const status = await reviewPreregistrationLink();
@@ -106,48 +121,33 @@ export default function AccountSettingsScreen() {
 
 
   useEffect(() => {
+    if (editing) return;
     setFullName(profile?.full_name ?? '');
     setEmail(user?.email ?? profile?.email ?? '');
     setContactEmail(profile?.preregistration_contact_email ?? '');
     setPhone(profile?.phone ?? (user?.phone_confirmed_at ? user.phone ?? '' : ''));
-  }, [profile, user?.email]);
+  }, [profile, user?.email, user?.phone, user?.phone_confirmed_at, editing]);
 
   const refreshDeletionRequest = useCallback(async () => {
-    if (!user || isAdmin) {
-      setDeletionRequest(null);
-      return;
-    }
-    const request = await getMyAccountDeletionRequest();
-    setDeletionRequest(request);
-  }, [isAdmin, user]);
+    if (!userId || isAdmin || !canSync || !currentAccess.current.canSync) return;
+    setDeletionVerified(false);
+    await syncClientDeletionStatus(userId);
+    if (mounted.current && currentAccess.current.userId === userId && currentAccess.current.canSync) setDeletionVerified(true);
+  }, [isAdmin, userId, canSync]);
 
   useEffect(() => {
+    setDeletionVerified(false);
+    if (!userId || isAdmin || !canSync) { setDeletionLoading(false); return; }
     let active = true;
-    if (!user || isAdmin) {
-      setDeletionRequest(null);
-      setDeletionLoading(false);
-      return undefined;
-    }
-
     setDeletionLoading(true);
-    void getMyAccountDeletionRequest()
-      .then((request) => {
-        if (active) setDeletionRequest(request);
-      })
-      .catch((error) => {
-        // La sección sigue disponible aunque temporalmente no pueda leer el estado remoto.
-        devWarn('Could not refresh account deletion status in settings.', error);
-      })
-      .finally(() => {
-        if (active) setDeletionLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [isAdmin, user]);
+    void refreshDeletionRequest()
+      .catch(error => devWarn('Could not refresh account deletion status in settings.', error))
+      .finally(() => { if (active) setDeletionLoading(false); });
+    return () => { active = false; };
+  }, [isAdmin, userId, canSync, refreshDeletionRequest]);
 
   const handleRefresh = useCallback(async () => {
+    if (!canSync) { Alert.alert('Sin conexión verificada', 'Tus datos guardados siguen disponibles. Se actualizarán al reconectar.'); return; }
     setRefreshing(true);
     try {
       await Promise.allSettled([
@@ -157,11 +157,11 @@ export default function AccountSettingsScreen() {
     } finally {
       setRefreshing(false);
     }
-  }, [refreshDeletionRequest, refreshProfile]);
+  }, [refreshDeletionRequest, refreshProfile, canSync]);
 
   async function handleResendEmailVerification() {
     // Solo el correo de acceso en Auth, nunca el correo de contacto de un preregistro.
-    if (!user?.email || user.email_confirmed_at || isOfflineFallback || resendingEmail) return;
+    if (!user?.email || user.email_confirmed_at || !canPerformRemoteAction() || resendingEmail) return;
     setResendingEmail(true);
     try {
       await withOperationTimeout(
@@ -178,6 +178,7 @@ export default function AccountSettingsScreen() {
   }
 
   async function handleSaveProfile() {
+    if (!canPerformRemoteAction()) { Alert.alert('Requiere conexión', 'Verifica tu sesión antes de guardar los cambios de cuenta.'); return; }
     if (!user) {
       Alert.alert('Sesión no disponible', 'Vuelve a iniciar sesión antes de guardar cambios en tu cuenta.');
       return;
@@ -223,6 +224,7 @@ export default function AccountSettingsScreen() {
       const emailChanged = Boolean(normalizedEmail) && normalizedEmail !== currentAuthEmail;
       const emailChange = emailChanged ? await requestMyEmailChange(normalizedEmail) : null;
 
+      if (!canPerformRemoteAction()) return;
       const savedProfile = await withOperationTimeout(
         updateMyProfile({
           full_name: fullName,
@@ -232,6 +234,7 @@ export default function AccountSettingsScreen() {
         DEFAULT_WRITE_TIMEOUT_MS,
         'profile-save',
       );
+      if (!canPerformRemoteAction()) return;
       await acceptProfile(savedProfile);
       setEditing(false);
 
@@ -250,7 +253,7 @@ export default function AccountSettingsScreen() {
   }
 
   function handleDeleteRequest() {
-    if (deletionLocked || deletionLoading) return;
+    if (deletionLocked || deletionLoading || !deletionVerified || !canPerformRemoteAction()) return;
     showPlatformDialog(
       'Eliminar mi cuenta',
       'Se eliminarán tu cuenta y los datos asociados de UCAPSA App que no debamos conservar por obligación legal. Esta acción no se puede deshacer.',
@@ -260,6 +263,7 @@ export default function AccountSettingsScreen() {
           text: deletionOpen ? 'Reintentar eliminación' : 'Eliminar cuenta',
           style: 'destructive',
           onPress: async () => {
+            if (!canPerformRemoteAction()) return;
             setDeletionLoading(true);
             try {
               const receipt = await withOperationTimeout(
@@ -267,6 +271,7 @@ export default function AccountSettingsScreen() {
                 DEFAULT_WRITE_TIMEOUT_MS,
                 'account-delete',
               );
+              if (!isCurrentAccount()) return;
               // Auth may already be deleted even if local sign-out cannot reach
               // the server. Do not tell someone their deletion failed in that case.
               try {
@@ -279,6 +284,7 @@ export default function AccountSettingsScreen() {
                 : 'Tu cuenta fue eliminada, pero el registro administrativo requiere revisión. Puedes contactar a Administración desde la página pública de eliminación.');
               router.replace('/auth/login' as never);
             } catch (error) {
+              if (!isCurrentAccount()) return;
               await refreshDeletionRequest().catch((refreshError) => {
                 devWarn('account-settings: failed to refresh deletion request after delete error', refreshError);
               });
@@ -299,7 +305,7 @@ export default function AccountSettingsScreen() {
   }
 
   async function confirmSignOut() {
-    if (signingOut) return;
+    if (signingOut || !isCurrentAccount()) return;
     showPlatformDialog(
       'Cerrar sesión',
       '¿Quieres salir de UCAPSA en este dispositivo? Puedes volver a iniciar sesión después.',
@@ -308,7 +314,7 @@ export default function AccountSettingsScreen() {
         {
           text: 'Cerrar sesión',
           onPress: async () => {
-            if (signingOut) return;
+            if (signingOut || !isCurrentAccount()) return;
             setSigningOut(true);
             try {
               await signOut();
@@ -380,8 +386,8 @@ export default function AccountSettingsScreen() {
     >
       <Header title={pageTitle} subtitle={pageSubtitle} onBack={back} premium={premium} format={format} />
 
-      {isOfflineFallback && profile ? (
-        <OfflineDataNotice savedAt={lastProfileSyncAt} onRetry={() => void handleRefresh()} premium={premium} label="Mostrando tu perfil guardado" />
+      {profile && isOfflineDataStale(lastProfileSyncAt) ? (
+        <OfflineDataNotice savedAt={lastProfileSyncAt} onRetry={() => void handleRefresh()} premium={premium} label="Perfil guardado hace más de 72 horas" />
       ) : null}
 
       {!section ? (
@@ -433,7 +439,7 @@ export default function AccountSettingsScreen() {
             <SettingsButton format={format}
               icon="delete-outline"
               title="Eliminar cuenta"
-              subtitle={deletionLoading ? 'Consultando solicitud...' : deletionRequest ? deletionStatusLabel : 'Solicita eliminar tu cuenta y los datos asociados.'}
+              subtitle={deletionRequest ? deletionStatusLabel : deletionLoading ? 'Consultando solicitud...' : deletionSnapshot ? 'Solicita eliminar tu cuenta y los datos asociados.' : 'Estado pendiente de consultar.'}
               badge={deletionRequest ? deletionStatusLabel : undefined}
               premium={premium}
               danger
@@ -450,6 +456,11 @@ export default function AccountSettingsScreen() {
         </View>
       ) : null}
 
+      {section === 'appearance' && !premium ? (
+        <Text style={[styles.muted, { color: format.muted }]}>
+          {membershipSnapshot ? 'Los colores de socio están disponibles con una membresía activa.' : 'La información de tu membresía aún no está disponible en este dispositivo.'}
+        </Text>
+      ) : null}
       {section === 'appearance' && premium ? (
         <View style={[styles.sectionCard, { backgroundColor: format.cardBackground, borderColor: format.cardBorder }]}>
           <Text style={[styles.sectionTitle, { color: format.cardText }]}>Elige tus colores</Text>
@@ -492,17 +503,17 @@ export default function AccountSettingsScreen() {
             <Pressable style={[styles.smallButton, premium && styles.premiumSmallButton]} onPress={() => setEditing(true)}><Text style={[styles.smallButtonText, premium && styles.premiumSmallButtonText]}>{profileComplete ? 'Editar' : 'Completar'}</Text></Pressable>
           </View>
           <ReadonlyRow format={format} label="Nombre" value={profile?.full_name || 'Pendiente'} premium={premium} />
-          <ReadonlyRow format={format} label="Correo para iniciar sesión" value={user.email || 'Sin registrar'} premium={premium} />
+          <ReadonlyRow format={format} label={canSync || user.email ? 'Correo para iniciar sesión' : 'Correo registrado'} value={user.email || (profile?.email ? profile.email + ' (guardado)' : canSync ? 'Sin registrar' : 'No disponible localmente')} premium={premium} />
           <ReadonlyRow format={format} label="Verificación del correo"
-            value={user.email_confirmed_at ? 'Verificado' : 'Sin confirmar'} premium={premium} />
-          {user.email && !user.email_confirmed_at ? (
+            value={user.email_confirmed_at ? 'Verificado' : canSync ? 'Sin confirmar' : 'Pendiente de verificar en línea'} premium={premium} />
+          {(user.email || (!canSync && profile?.email)) && !user.email_confirmed_at ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Reenviar confirmación a mi correo de acceso"
-              accessibilityState={{ disabled: resendingEmail || isOfflineFallback }}
-              disabled={resendingEmail || isOfflineFallback}
+              accessibilityState={{ disabled: resendingEmail || !canSync || !user.email }}
+              disabled={resendingEmail || !canSync || !user.email}
               style={[styles.smallButton, premium && styles.premiumSmallButton,
-                (resendingEmail || isOfflineFallback) && styles.disabled]}
+                (resendingEmail || !canSync) && styles.disabled]}
               onPress={() => void handleResendEmailVerification()}>
               <Text style={[styles.smallButtonText, premium && styles.premiumSmallButtonText]}>
                 {resendingEmail ? 'Solicitando verificación…' : 'Reenviar confirmación de correo'}
@@ -538,10 +549,10 @@ export default function AccountSettingsScreen() {
               ) : null}
             </>
           ) : null}
-          {preregistrationEnabled && !isOfflineFallback ? (
+          {preregistrationEnabled ? (
             <Pressable accessibilityRole="button"
               accessibilityLabel="Buscar mis expedientes preinscritos pendientes"
-              disabled={checkingPreregistration}
+              disabled={checkingPreregistration || !canSync}
               onPress={() => void checkMyPreregistrations()}
               style={[styles.smallButton, premium && styles.premiumSmallButton]}>
               <Text style={[styles.smallButtonText, premium && styles.premiumSmallButtonText]}>
@@ -552,6 +563,7 @@ export default function AccountSettingsScreen() {
           {phoneVerificationEnabled ? (
             <Pressable accessibilityRole="button"
               accessibilityLabel="Verificar mi celular para vincular la preinscripción"
+              disabled={!canSync}
               onPress={() => router.push('/verify-phone' as never)}
               style={[styles.smallButton, premium && styles.premiumSmallButton]}>
               <Text style={[styles.smallButtonText, premium && styles.premiumSmallButtonText]}>
@@ -589,17 +601,19 @@ export default function AccountSettingsScreen() {
                     : deletionRequest.status === 'in_review'
                       ? 'Tu solicitud está en revisión. La cuenta no está eliminada; puedes reintentar si no existe un bloqueo de conservación.'
                       : 'Solicitud recibida. La cuenta aún no está eliminada; puedes reintentar desde esta pantalla.'
-              : 'Al confirmar, UCAPSA intentará eliminar tu cuenta de acceso, sus fotografías privadas vinculadas y los datos asociados que no deban conservarse. Si hay un impedimento, registrará la solicitud para revisión.'}
+              : !deletionSnapshot ? 'El estado de tu solicitud aún no está disponible en este dispositivo.' : 'Al confirmar, UCAPSA intentará eliminar tu cuenta de acceso, sus fotografías privadas vinculadas y los datos asociados que no deban conservarse. Si hay un impedimento, registrará la solicitud para revisión.'}
           </Text>
           {deletionRequest && deletionRequest.status !== 'completed' ? (
             <Text style={[styles.externalDeleteHint, premium && styles.premiumText]}>
               Registrar una solicitud no significa que la cuenta ya esté eliminada.
             </Text>
           ) : null}
+          {isOfflineDataStale(deletionSnapshot?.saved_at) ? <OfflineDataNotice label="Estado guardado hace más de 72 horas" premium={premium} /> : null}
+          {!canSync || !deletionVerified ? <Text style={[styles.muted, premium && styles.premiumText]}>La eliminación requiere conexión y comprobación del estado actual.</Text> : null}
           <Pressable accessibilityRole="button" accessibilityLabel={deletionOpen ? 'Reintentar eliminación de cuenta' : 'Eliminar mi cuenta'}
-            accessibilityState={{ disabled: deletionLocked || deletionLoading }}
-            disabled={deletionLocked || deletionLoading}
-            style={[styles.dangerButton, premium && styles.premiumDangerButton, (deletionLocked || deletionLoading) && styles.disabled]} onPress={handleDeleteRequest}>
+            accessibilityState={{ disabled: deletionLocked || deletionLoading || !canSync || !deletionVerified }}
+            disabled={deletionLocked || deletionLoading || !canSync || !deletionVerified}
+            style={[styles.dangerButton, premium && styles.premiumDangerButton, (deletionLocked || deletionLoading || !canSync || !deletionVerified) && styles.disabled]} onPress={handleDeleteRequest}>
             <Text style={[styles.dangerButtonText, premium && styles.premiumDangerButtonText]}>
               {deletionLocked
                 ? deletionStatusLabel
@@ -669,15 +683,16 @@ export default function AccountSettingsScreen() {
         ) : null}
         <Text style={[styles.label, premium && styles.premiumLabel]}>Número de celular</Text>
         <TextInput value={phone} onChangeText={setPhone} placeholder="Teléfono" keyboardType="phone-pad" placeholderTextColor={premium ? ucapsaBrand.colors.redBorder : ucapsaBrand.colors.gray} style={[styles.input, premium && styles.premiumInput]} />
-        <Pressable disabled={saving} style={[styles.primaryButton, { backgroundColor: format.primaryButton }, saving && styles.disabled]} onPress={handleSaveProfile}><Text style={[styles.primaryButtonText, { color: format.primaryButtonText }]}>{saving ? 'Guardando...' : 'Guardar cambios'}</Text></Pressable>
+        {!canSync ? <Text style={[styles.muted, premium && styles.premiumText]}>Conéctate para guardar cambios de cuenta.</Text> : null}
+        <Pressable disabled={saving || !canSync} style={[styles.primaryButton, { backgroundColor: format.primaryButton }, (saving || !canSync) && styles.disabled]} onPress={handleSaveProfile}><Text style={[styles.primaryButtonText, { color: format.primaryButtonText }]}>{saving ? 'Guardando...' : 'Guardar cambios'}</Text></Pressable>
       </KeyboardAwareModal>
     </KeyboardAwareScreen>
   );
 }
 
-function normalizeSection(value: string | undefined, isAdmin: boolean, isTrainer: boolean, isMember: boolean): SettingsSection | null {
+function normalizeSection(value: string | undefined, isAdmin: boolean, isTrainer: boolean): SettingsSection | null {
   if (value === 'profile' || value === 'notifications') return value;
-  if (value === 'appearance' && isMember && !isAdmin && !isTrainer) return value;
+  if (value === 'appearance' && !isAdmin && !isTrainer) return value;
   if (value === 'delete' && !isAdmin) return value;
   return null;
 }

@@ -52,10 +52,10 @@ const compiled=ts.transpileModule('exports.confirm = '+target.getText(parsed)+';
 }).outputText;
 function makeHarness({busy=false,rejectSignout=false}={}) {
   const events=[],dialogs=[];
-  let signOutCount=0;
+  let signOutCount=0, currentAccount=true;
   const exports={};
   vm.runInNewContext(compiled,{
-    exports,Error,signingOut:busy,
+    exports,Error,signingOut:busy,isCurrentAccount:()=>currentAccount,
     showPlatformDialog:(title,message,buttons)=>{
       dialogs.push({title,message,buttons});events.push('dialog:'+title);
     },
@@ -67,7 +67,7 @@ function makeHarness({busy=false,rejectSignout=false}={}) {
     router:{replace:path=>events.push('route:'+path)},
     devWarn:()=>events.push('warning'),
   });
-  return {confirm:exports.confirm,dialogs,events,signOutCount:()=>signOutCount};
+  return {confirm:exports.confirm,dialogs,events,signOutCount:()=>signOutCount,switchAccount:()=>{currentAccount=false;}};
 }
 {
   const h=makeHarness();await h.confirm();
@@ -91,5 +91,10 @@ function makeHarness({busy=false,rejectSignout=false}={}) {
   assert.ok(!h.events.some(e=>e.startsWith('route:')),
     'Failed signOut must not navigate as if it succeeded');
   assert.equal(h.events.at(-1),'busy:false');
+}
+{
+  const h=makeHarness();await h.confirm();h.switchAccount();
+  await h.dialogs[0].buttons[1].onPress();
+  assert.equal(h.signOutCount(),0,'An obsolete confirmation may not sign out a new account');
 }
 console.log('UCAPSA Android/web legal/session notices: privacy 1.5 web and historical review draft separated, signout cancel/error/success, deletion web confirmation and release gap PASS');

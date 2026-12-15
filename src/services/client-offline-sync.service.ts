@@ -1,3 +1,4 @@
+import { syncClientDeletionStatus } from './client-deletion-status.repository';
 import { syncClientDogDetails } from './client-dog-details.repository';
 import { syncLocalDogPhoto, pruneLocalDogPhotos } from './local-dog-photos.service';
 import { syncClientAchievements } from './client-achievements.repository';
@@ -305,6 +306,7 @@ async function warmClientOfflineDataOnce(userId: string): Promise<OfflineWarmRes
     dogsTask
       .then((dogs) => { assertClientCacheGeneration(userId, generation); return cacheCompetition(userId, dogs); })
       .then(() => { result.competition = true; }),
+    syncClientDeletionStatus(userId),
     cacheMembership(userId).then(() => { result.membership = true; }),
     cachePayments(userId).then(() => { result.payments = true; }),
     flushPendingClientWrites(userId).then(async (flushResult) => {

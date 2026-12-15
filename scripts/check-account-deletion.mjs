@@ -57,7 +57,7 @@ if (/delete\s+from\s+auth\.users|delete\s+from\s+public\.(profiles|dogs|payments
 
 for (const [name, text, token] of [
   ['account deletion service', service, 'request_my_account_deletion'],
-  ['account settings', settings, 'getMyAccountDeletionRequest'],
+  ['account settings', settings, 'syncClientDeletionStatus'],
   ['superadmin queue', adminQueue, 'getOpenAccountDeletionRequests'],
   ['admin tools', adminTools, '/admin/account-deletion-requests'],
 ]) {
@@ -120,9 +120,9 @@ if (settings.includes("if (value === 'delete' && !isAdmin && !isTrainer)")) {
 // Do not inadvertently suppress their read-only deletion request state.
 const deletionStateSection=settings.split('  const refreshDeletionRequest = useCallback(async () => {')[1]
   ?.split('  const handleRefresh = useCallback(')[0] ?? '';
-if ((deletionStateSection.match(/if \(!user \|\| isAdmin\)/g) ?? []).length !== 2
-  || (deletionStateSection.match(/\[isAdmin, user\]/g) ?? []).length !== 2
-  || deletionStateSection.includes('if (!user || isStaff)')) {
+if ((deletionStateSection.match(/if \(!userId \|\| isAdmin \|\| !canSync/g) ?? []).length !== 2
+  || !settings.includes('!isAdmin ? userId : null, readClientDeletionStatus')
+  || deletionStateSection.includes('isStaff')) {
   throw new Error('Trainer should load deletion request state; Admin remains restricted.');
 }
 
