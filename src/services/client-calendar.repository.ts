@@ -3,7 +3,7 @@ import { devWarn } from '../lib/client-diagnostics';
 import type { EventOccurrenceCancellation, UcapsaEvent } from '../types/app.types';
 import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
 import { withOperationTimeout } from '../utils/async.utils';
-import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import {
   assertClientCacheGeneration, clientReadKeys, getClientCacheGeneration, readClientResource,
   subscribeClientResourceSnapshot, writeClientResource, type CachedResource,
@@ -71,13 +71,7 @@ export function subscribeClientCalendar(userId: string, listener: (snapshot: Age
   });
 }
 
-async function account(userId: string, generation: number) {
-  assertClientCacheGeneration(userId, generation);
-  const auth = await supabase.auth.getSession();
-  if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Calendar account changed.');
-  assertClientCacheGeneration(userId, generation);
-  return auth.data.session.access_token;
-}
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'Calendar');
 
 async function fetchAgenda(token: string, signal: AbortSignal): Promise<ClientCalendarAgenda> {
   const auth = 'Bearer ' + token;

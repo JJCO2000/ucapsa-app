@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import { devWarn } from '../lib/client-diagnostics';
 import { withOperationTimeout } from '../utils/async.utils';
 import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
-import { createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import type { IntroAgendaPlan, IntroAgendaStatus } from './intro-class-agenda.service';
 import {
   assertClientCacheGeneration, clientReadKeys, getClientCacheGeneration, readClientResource,
@@ -45,13 +45,7 @@ export async function readClientIntroAgenda(userId:string): Promise<Snapshot|nul
 export function subscribeClientIntroAgenda(userId:string,listener:(value:Snapshot)=>void) {
   return subscribeClientResourceSnapshot<IntroAgendaPlan[]>(userId,clientReadKeys.introAgenda,snapshot=>listener({...snapshot,data:validate(snapshot.data,userId)}));
 }
-async function account(userId:string,generation:number) {
-  assertClientCacheGeneration(userId,generation);
-  const auth=await supabase.auth.getSession();
-  if(auth.error || auth.data.session?.user.id!==userId || !auth.data.session.access_token) throw Error('Personal agenda account changed.');
-  assertClientCacheGeneration(userId,generation);
-  return auth.data.session.access_token;
-}
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'Personal agenda');
 async function fetchAndPersist(userId:string,generation:number):Promise<Snapshot> {
   const token=await account(userId,generation);
   const controller=new AbortController();

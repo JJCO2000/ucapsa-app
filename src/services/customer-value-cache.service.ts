@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
-import { getClientCacheGeneration, assertClientCacheGeneration, clientReadKeys, readClientResource, writeClientResource } from './client-read-cache.service';
+import { getClientCacheGeneration, assertClientCacheGeneration, legacyCustomerValueCacheKey, clientReadKeys, readClientResource, writeClientResource } from './client-read-cache.service';
 
 import { normalizeLifetimeMembershipSnapshot } from './customer-value-merge.service';
 import type { CustomerValueSnapshot } from './customer-value.service';
@@ -12,12 +12,6 @@ type CustomerValueCachePayload = {
   saved_at: string;
   snapshot: CustomerValueSnapshot;
 };
-
-const CUSTOMER_VALUE_CACHE_PREFIX = 'ucapsa:customer-value:v1:';
-
-function cacheKey(userId: string) {
-  return `${CUSTOMER_VALUE_CACHE_PREFIX}${userId}`;
-}
 
 function isCachePayload(value: unknown, userId: string): value is CustomerValueCachePayload {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -44,13 +38,13 @@ export async function readCustomerValueSnapshotCache(
     }
     // Read old installs until the first successful committed write. Never
     // erase the predecessor on a failed refresh.
-    const raw = await AsyncStorage.getItem(cacheKey(userId));
+    const raw = await AsyncStorage.getItem(legacyCustomerValueCacheKey(userId));
     assertClientCacheGeneration(userId, generation);
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as unknown;
     if (!isCachePayload(parsed, userId)) {
-      await AsyncStorage.removeItem(cacheKey(userId));
+      await AsyncStorage.removeItem(legacyCustomerValueCacheKey(userId));
       return null;
     }
 

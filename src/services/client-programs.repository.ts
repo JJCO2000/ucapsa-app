@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import type { ProgramEnrollmentWithDetails } from '../types/app.types';
 import { withOperationTimeout } from '../utils/async.utils';
-import { createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import {
   clientReadKeys, readClientResource, sanitizeProgramRowsForCache,
   getClientCacheGeneration, assertClientCacheGeneration,
@@ -12,6 +12,7 @@ import { getProgramEnrollmentsForUser } from './programs.service';
 
 type ProgramSnapshot = CachedResource<ProgramEnrollmentWithDetails[]>;
 const serializeRefresh = createKeyedMutationSerializer();
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'Attendance');
 
 function owned(snapshot: ProgramSnapshot | null, userId: string): ProgramSnapshot | null {
   if (!snapshot || snapshot.scope !== userId || !Array.isArray(snapshot.data)) return null;
@@ -51,18 +52,15 @@ function toHomeProgramSummary(rows: ProgramEnrollmentWithDetails[]): HomeProgram
 export function refreshClientPrograms(userId: string): Promise<ProgramSnapshot> {
   const generation = getClientCacheGeneration(userId);
   return serializeRefresh(userId, async () => {
-    assertClientCacheGeneration(userId, generation);
-    const auth = await supabase.auth.getSession();
-    if (auth.error || auth.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
+    const token = await account(userId, generation);
     // Full history may need several pages; cancellation stops further paging
     // if the bounded refresh expires. The interface keeps its local snapshot.
     const controller = new AbortController();
     const rows = await withOperationTimeout(
-      getProgramEnrollmentsForUser(userId, auth.data.session.access_token, controller.signal),
+      getProgramEnrollmentsForUser(userId, token, controller.signal),
       30_000, 'client-programs-repository',
     ).finally(() => controller.abort());
-    const current = await supabase.auth.getSession();
-    if (current.error || current.data.session?.user.id !== userId) throw new Error('Attendance account changed.');
+    await account(userId, generation);
     if (!rows.every(row => row.enrollment.user_id === userId)) throw new Error('Unexpected program owner.');
     const sanitized = sanitizeProgramRowsForCache(rows);
     const snapshot = await writeClientResource(userId, clientReadKeys.programs, sanitized, true, generation);

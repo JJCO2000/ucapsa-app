@@ -62,6 +62,11 @@ export type MemberVisitOfflineSummary = Pick<MemberVisit, 'id' | 'visit_date' | 
 
 const CACHE_PREFIX = 'ucapsa:client-read:v1:';
 
+// Legacy read key stays byte-for-byte identical until the verified migration.
+export function legacyCustomerValueCacheKey(scope: string): string {
+  return `ucapsa:customer-value:v1:${scope}`;
+}
+
 export const clientReadKeys = {
   announcements: 'announcements',
   announcementFeed: 'announcement-feed',
@@ -111,12 +116,16 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export async function readClientResource<T>(scope: string, resource: string): Promise<CachedResource<T> | null> {
+  const generation = getClientCacheGeneration(scope);
   try {
     const raw = await AsyncStorage.getItem(key(scope, resource));
+    // A read that began before logout/revocation cannot return private data.
+    assertClientCacheGeneration(scope, generation);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (!isObject(parsed) || parsed.version !== 1 || parsed.scope !== scope || parsed.resource !== resource || typeof parsed.saved_at !== 'string' || !Object.prototype.hasOwnProperty.call(parsed, 'data')) {
-      await AsyncStorage.removeItem(key(scope, resource));
+      // A read must never delete a concurrent committed write or a future
+      // schema version. Leave invalid data unread; a verified write replaces it.
       return null;
     }
     return parsed as CachedResource<T>;
@@ -159,7 +168,7 @@ export async function clearClientReadCache(scope: string): Promise<void> {
     try {
       const keys = await AsyncStorage.getAllKeys();
       const prefix = `${CACHE_PREFIX}${scope}:`;
-      const matches = keys.filter((item) => item.startsWith(prefix) || item === `ucapsa:customer-value:v1:${scope}`);
+      const matches = keys.filter((item) => item.startsWith(prefix) || item === legacyCustomerValueCacheKey(scope));
       if (matches.length > 0) await AsyncStorage.multiRemove(matches);
     } catch (error) {
       // No bloquear logout por un fallo del almacenamiento local.

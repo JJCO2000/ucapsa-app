@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { devWarn } from '../lib/client-diagnostics';
-import { createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import { withOperationTimeout } from '../utils/async.utils';
 import type { MyClassRsvp, ClassRsvpResponse } from './class-rsvp.service';
 import {
@@ -41,13 +41,7 @@ export async function readClientClassRsvp(userId:string,enrollmentId:string,date
 export function subscribeClientClassRsvp(userId:string,enrollmentId:string,date:string,listener:(snapshot:ClassRsvpSnapshot)=>void) {
   return subscribeClientResourceSnapshot<MyClassRsvp|null>(userId,resource(enrollmentId,date),snapshot=>listener({...snapshot,data:validate(snapshot.data,enrollmentId,date)}));
 }
-async function account(userId:string,generation:number) {
-  assertClientCacheGeneration(userId,generation);
-  const auth=await supabase.auth.getSession();
-  if(auth.error||auth.data.session?.user.id!==userId||!auth.data.session.access_token)throw Error('RSVP account changed.');
-  assertClientCacheGeneration(userId,generation);
-  return auth.data.session.access_token;
-}
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'RSVP');
 // No direct table access: the existing RPC verifies both RSVP and enrollment owner.
 export function syncClientClassRsvp(userId:string,enrollmentId:string,date:string):Promise<ClassRsvpSnapshot> {
   const generation=getClientCacheGeneration(userId),key=resource(enrollmentId,date),scope=JSON.stringify([userId,key]);

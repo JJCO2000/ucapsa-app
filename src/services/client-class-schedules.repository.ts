@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { devWarn } from '../lib/client-diagnostics';
-import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import { withOperationTimeout } from '../utils/async.utils';
 import { fetchClassesBundle } from './offline/classes-bundle-transport';
 import { projectPublicClasses, validateClassesBundle, type PublicClassesBundle } from './offline/public-classes-repository.core';
@@ -60,13 +60,7 @@ export async function readClientClassSchedules(userId: string): Promise<LocalCli
 export function subscribeClientClassSchedules(userId: string, listener: (snapshot: Snapshot) => void) {
   return subscribeClientResourceSnapshot<PublicClassesBundle>(userId, clientReadKeys.calendarClassBundle, snapshot => listener(project(snapshot)));
 }
-async function account(userId:string,generation:number) {
-  assertClientCacheGeneration(userId,generation);
-  const auth=await supabase.auth.getSession();
-  if (auth.error || auth.data.session?.user.id !== userId || !auth.data.session.access_token) throw Error('Class schedule account changed.');
-  assertClientCacheGeneration(userId,generation);
-  return auth.data.session.access_token;
-}
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'Class schedule');
 export function syncClientClassSchedules(userId:string): Promise<Snapshot> {
   const generation=getClientCacheGeneration(userId);
   return coalesce(userId+':'+generation,async()=>{

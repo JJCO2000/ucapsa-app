@@ -1,18 +1,12 @@
 import { supabase } from '../lib/supabase';
 import { withOperationTimeout } from '../utils/async.utils';
-import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
 import { assertClientCacheGeneration, clientReadKeys, getClientCacheGeneration, writeClientResource, type CachedResource } from './client-read-cache.service';
 import { validateAchievementCatalog, type AchievementCatalog } from './client-achievements-local';
 
 const coalesce=createKeyedInFlightCoalescer<CachedResource<AchievementCatalog>>();
-async function account(userId:string,generation:number) {
-  assertClientCacheGeneration(userId,generation);
-  const auth=await supabase.auth.getSession();
-  if(auth.error||auth.data.session?.user.id!==userId||!auth.data.session.access_token)throw Error('Achievement account changed.');
-  assertClientCacheGeneration(userId,generation);
-  return auth.data.session.access_token;
-}
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'Achievement');
 export function syncClientAchievements(userId:string) {
   const generation=getClientCacheGeneration(userId);
   return coalesce(userId+':'+generation,async()=>{

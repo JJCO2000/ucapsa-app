@@ -40,3 +40,27 @@ export function createKeyedInFlightCoalescer<T>() {
     return current;
   };
 }
+
+type ScopedSessionResult = {
+  data: { session: { user: { id: string }; access_token?: string | null } | null };
+  error?: unknown;
+};
+
+// The caller owns the generation and permission boundary. A cached session is
+// not remote authorization: callers must still rely on authenticated RLS/RPC.
+export function createAccountSessionGuard(
+  getSession: () => Promise<ScopedSessionResult>,
+  assertGeneration: (userId: string, generation: number) => void,
+  domain: string,
+) {
+  return async function requireAccountSession(userId: string, generation: number): Promise<string> {
+    assertGeneration(userId, generation);
+    const { data, error } = await getSession();
+    assertGeneration(userId, generation);
+    const session = data.session;
+    if (error || !userId || session?.user.id !== userId || !session.access_token?.trim()) {
+      throw new Error(domain + ' account changed.');
+    }
+    return session.access_token;
+  };
+}

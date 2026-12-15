@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import { devWarn } from '../lib/client-diagnostics';
 import type { Announcement } from '../types/app.types';
 import { withOperationTimeout } from '../utils/async.utils';
-import { createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer } from '../utils/keyed-async.utils';
 import { selectAnnouncementView } from './announcements.reads';
 import { fetchAnnouncementFeed } from './offline/announcement-feed-transport';
 import { validateAnnouncementRows } from './offline/public-announcement-repository.core';
@@ -42,13 +42,7 @@ export async function readClientAnnouncements(userId:string,view:View='list'): P
 export function subscribeClientAnnouncements(userId:string, listener:(snapshot:Snapshot)=>void,view:View='list') {
   return subscribeClientResourceSnapshot<Announcement[]>(userId,clientReadKeys.announcementFeed,snapshot=>listener(project(snapshot,view)));
 }
-async function account(userId:string,generation:number) {
-  assertClientCacheGeneration(userId,generation);
-  const auth=await supabase.auth.getSession();
-  if(auth.error||auth.data.session?.user.id!==userId||!auth.data.session.access_token)throw Error('Announcement account changed.');
-  assertClientCacheGeneration(userId,generation);
-  return auth.data.session.access_token;
-}
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'Announcement');
 function syncFeed(userId:string):Promise<Snapshot> {
   const generation=getClientCacheGeneration(userId);
   return coalesce(userId+':'+generation,async()=>{

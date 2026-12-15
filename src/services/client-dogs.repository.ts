@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { devWarn } from '../lib/client-diagnostics';
 import { withOperationTimeout } from '../utils/async.utils';
-import { createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import {
   assertClientCacheGeneration, clientReadKeys, getClientCacheGeneration,
   readClientResource, subscribeClientResourceSnapshot, writeClientResource, type CachedResource,
@@ -30,13 +30,7 @@ export function subscribeClientDogs(userId: string, listener: (snapshot: DogSnap
   });
 }
 
-async function account(userId: string, generation: number) {
-  assertClientCacheGeneration(userId, generation);
-  const result = await supabase.auth.getSession();
-  if (result.error || result.data.session?.user.id !== userId) throw new Error('Dog account changed.');
-  assertClientCacheGeneration(userId, generation);
-  return result.data.session.access_token;
-}
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'Dog');
 
 export function refreshClientDogs(userId: string): Promise<DogSnapshot> {
   const generation = getClientCacheGeneration(userId);

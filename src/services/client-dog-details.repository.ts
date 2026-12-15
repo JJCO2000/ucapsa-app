@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { devWarn } from '../lib/client-diagnostics';
 import { withOperationTimeout } from '../utils/async.utils';
-import { createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
+import { createAccountSessionGuard, createKeyedInFlightCoalescer, createKeyedMutationSerializer } from '../utils/keyed-async.utils';
 import { assertClientCacheGeneration, getClientCacheGeneration, readClientResource, subscribeClientResourceSnapshot, writeClientResource, type CachedResource } from './client-read-cache.service';
 import { readClientDogs, syncClientDogs } from './client-dogs.repository';
 import type { BasicDog, DogProfile } from './dogs.service';
@@ -39,13 +39,7 @@ export async function readClientDogProfile(userId:string,dogId:string) {
   if(!dog||!details||getClientCacheGeneration(userId)!==generation)return null;
   return {data:compose(dog,details.data),saved_at:Date.parse(dogs!.saved_at)<Date.parse(details.saved_at)?dogs!.saved_at:details.saved_at};
 }
-async function account(userId:string,generation:number) {
-  assertClientCacheGeneration(userId,generation);
-  const auth=await supabase.auth.getSession();
-  if(auth.error||auth.data.session?.user.id!==userId||!auth.data.session.access_token)throw Error('Dog details account changed.');
-  assertClientCacheGeneration(userId,generation);
-  return auth.data.session.access_token;
-}
+const account = createAccountSessionGuard(() => supabase.auth.getSession(), assertClientCacheGeneration, 'Dog details');
 export function refreshClientDogDetails(userId:string,dogId:string) {
   const generation=getClientCacheGeneration(userId);
   return serialize(JSON.stringify([userId,dogId]),async()=>{
