@@ -32,4 +32,12 @@ const late=v.save('yes');const switched=render(['B','e','2026-12-20']);assert.eq
 pub()(data(null));reads[1].resolve(data('yes'));await tick();v=render();assert.equal(v.snapshot.data,null);
 assert.equal(v.verified,true);syncs[1].resolve({});await tick();
 gen++;v=render();assert.equal(v.snapshot,null);assert.equal(v.verified,false,'new cache generation cannot show previous session');
+const beforeLocal=syncs.length;
+v=render(['C','e','2026-12-20',false]);reads.at(-1).resolve(data('yes'));await tick();v=render();
+assert.equal(v.snapshot.data.response,'yes');assert.equal(v.verified,false);assert.equal(syncs.length,beforeLocal);
+assert.equal(await v.save('no'),'ignored');await v.refresh();assert.equal(syncs.length,beforeLocal);
+v=render(['C','e','2026-12-20',true]);assert.equal(v.verified,false);
+listeners.get(JSON.stringify(['C','e','2026-12-20']))(data('no'));assert.equal(render().verified,true);
+assert.equal(render(['C','e','2026-12-20',false]).verified,false);
+assert.equal(render(['C','e','2026-12-20',true]).verified,false,'reconnect must reverify instead of reinstating cached write authority');
 console.log('PASS: RSVP hook local-first display, unknown vs verified empty, write gate, duplicate taps, disk refresh failure, scope/generation and late hydration');

@@ -120,3 +120,27 @@ function saveHarness(){
   assert.equal(h.state.alerts.length,0);
 }
 console.log('UCAPSA Dog tab account isolation: render, private photos and achievements, delayed saves and account-switch responses PASS');
+
+// In the original dog tab a verified local identity may read but never starts
+// a remote refresh. Missing dog data differs from a committed empty list.
+const loadExpression=declarations.get('load');
+const loadNode=(()=>{let n;function walk(v){if(ts.isVariableDeclaration(v)&&v.name.getText(parsed)==='load')n=v.initializer.arguments[0];ts.forEachChild(v,walk)}walk(parsed);return n;})();
+assert.ok(loadExpression&&loadNode);
+const localCode=compile('exports.load='+loadNode.getText(parsed));
+for(const downloaded of [true,false]){
+ const exports={},state={dogs:null,rows:null,local:false,empty:false,programWarning:false};
+ const noop=()=>{};const fail=()=>{throw Error('remote access in local-only dog tab')};
+ vm.runInNewContext(localCode,{exports,Promise,user:{id:'A'},isAdmin:false,canSync:false,
+  loadRunRef:{current:0},activeUserIdRef:{current:'A'},cacheScopeRef:{current:null},
+  dogPublication:{current:0},programPublication:{current:0},lastRequestedDogIdRef:{current:null},
+  readClientDogs:async()=>downloaded?{data:[],saved_at:'2020-01-01'}:null,
+  readClientPrograms:async()=>downloaded?{data:[{enrollment:{id:'A-class'}}],saved_at:'2020-01-01'}:null,
+  getCachedMyPracticeActivity:async()=>null,syncClientDogs:fail,syncClientPrograms:fail,getMyPracticeActivity:fail,
+  setDogs:v=>state.dogs=v,setRows:v=>state.rows=v,setLoadedForUserId:noop,setPracticeSnapshot:noop,
+  setDogAchievements:noop,setPhotoUrls:noop,setSelectedDogId:noop,setEditorMode:noop,setDraftName:noop,
+  setLocalReady:v=>state.local=v,setUsingSavedData:noop,setSavedAt:noop,setProgramWarning:v=>state.programWarning=v,setOfflineEmpty:v=>state.empty=v,
+ });
+ await exports.load();assert.equal(state.local,true);assert.equal(state.empty,!downloaded);assert.equal(state.programWarning,!downloaded);
+ if(downloaded)assert.equal(state.rows[0].enrollment.id,'A-class');
+}
+console.log('PASS: original dog tab local startup, committed empty vs missing, no remote request in local-only session');

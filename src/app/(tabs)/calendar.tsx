@@ -92,7 +92,8 @@ export default function CalendarScreen() {
 function CalendarContent() {
   const { date: dateParam } = useLocalSearchParams<{ date?: string | string[] }>();
   const requestedDate = Array.isArray(dateParam) ? dateParam[0] ?? null : dateParam ?? null;
-  const { user, role, isAdmin, isStaff } = useSession();
+  const { user, role, isAdmin, isStaff, localReadOnly, isOfflineFallback, usingCachedProfile } = useSession();
+  const canSync = !localReadOnly && !isOfflineFallback && !usingCachedProfile;
   const calendarScrollRef = useRef<ScrollView>(null);
   const calendarCardYRef = useRef(0);
   const agendaYRef = useRef(0);
@@ -221,6 +222,7 @@ function CalendarContent() {
 
     // Visitors and clients can navigate dates before any snapshot is downloaded.
     if (cacheScope === 'public' || clientAgenda) setLoading(false);
+    if (clientAgenda && !canSync) return;
 
     const [eventResult, announcementResult, classResult, practiceResult, adminRosterResult] = await Promise.allSettled([
       cacheScope === 'public'
@@ -299,7 +301,7 @@ function CalendarContent() {
     }
 
     setLoading(false);
-  }, [cacheScope, clientAgenda, isStaff, isAdmin, user?.id]);
+  }, [cacheScope, clientAgenda, isStaff, isAdmin, user?.id, canSync]);
 
   useEffect(() => {
     if (!clientAgenda) return;
@@ -387,6 +389,8 @@ function CalendarContent() {
         setClientProgramsKnown(true);
       }
 
+      if (!canSync) return;
+
       // An RSVP/intro plan is still online-only. A saved enrollment never
       // authorizes it. Refresh programs through the one canonical writer.
       const [freshDogs] = await Promise.all([
@@ -412,7 +416,7 @@ function CalendarContent() {
       setClientClassError('No pudimos actualizar las inscripciones y visitas iniciales.');
       devWarn('calendar: failed to load client class context', cause);
     }
-  }, [isStaff, user?.id]);
+  }, [isStaff, user?.id, canSync]);
 
   useFocusEffect(useCallback(() => {
     const unsubscribe = user && !isStaff ? subscribeClientPrograms(user.id, snapshot => {
@@ -543,7 +547,7 @@ function CalendarContent() {
       && rsvpOccurrence.dateKey >= String(row.enrollment.card_started_on)
       && rsvpOccurrence.dateKey <= String(row.enrollment.card_expires_on)
     )));
-  const rsvp = useClientClassRsvp(user && !isStaff ? user.id : null,rsvpEnrollment?.enrollment.id ?? null,rsvpOccurrence?.dateKey ?? null);
+  const rsvp = useClientClassRsvp(user && !isStaff ? user.id : null,rsvpEnrollment?.enrollment.id ?? null,rsvpOccurrence?.dateKey ?? null,canSync);
 
   const selectedPractices = useMemo(
     () => practiceActivity.filter((item) => toLocalDateKey(new Date(item.completedAt)) === selectedDate),

@@ -115,14 +115,14 @@ must('src/app/(tabs)/classes.tsx', />Ver detalle</, 'Clases perdió la acción e
 must('src/app/client/class-detail.tsx', /router\.push\('\/attendance'/, 'Detalle de clase perdió la acción concreta Registrar asistencia.');
 must('src/app/client/class-detail.tsx', /loadRunRef/, 'Detalle de clase perdió la guarda contra respuestas asíncronas obsoletas.');
 must('src/app/(tabs)/classes.tsx', /Mostrando clases guardadas/, 'Clases perdió el aviso de datos offline guardados.');
-must('src/app/(tabs)/classes.tsx', /loadRunRef/, 'Clases perdió la guarda contra respuestas asíncronas obsoletas.');
-must('src/app/(tabs)/classes.tsx', /cacheScopeRef/, 'Clases dejó de limpiar el estado al cambiar de usuario.');
+must('src/hooks/useClientClassCatalog.ts', /active && identity\.current\.userId === userId/, 'Clases perdió la guarda contra respuestas asíncronas obsoletas.');
+must('src/hooks/useClientClassCatalog.ts', /stored\?\.scope === userId && stored\.generation === generation/, 'Clases dejó de limpiar el estado al cambiar de usuario.');
 mustNot('src/app/(tabs)/classes.tsx', /courseStages|CompactRouteCard|RUTA DE|>Tu ruta</, 'Clases volvió a duplicar la ruta de progreso que pertenece a Mi perro.');
 
 must('src/services/program-next-session.service.ts', /getProgramScheduleFromTimeline/, 'La próxima sesión dejó de respetar versiones de horario.');
 must('src/services/program-next-session.service.ts', /syncClientClassSchedules/, 'La próxima sesión debe consultar horarios y cancelaciones persistidos en el mismo repositorio.');
 must('src/services/program-next-session.service.ts', /resolveNextProgramSessionAcrossEnrollments/, 'Falta el selector canónico de próxima sesión entre inscripciones.');
-must('src/app/(tabs)/classes.tsx', /getCanonicalNextProgramSessions/, 'Clases dejó de usar el selector canónico de próxima sesión.');
+must('src/hooks/useClientClassCatalog.ts', /resolveNextProgramSessions\(rows/, 'Clases dejó de usar el selector canónico de próxima sesión.');
 must('src/app/client/class-detail.tsx', /getCanonicalNextProgramSessions/, 'Detalle de clase dejó de usar el selector canónico de próxima sesión.');
 must('src/services/customer-value.service.ts', /resolveNextProgramSessionAcrossEnrollments/, 'Inicio dejó de usar el selector canónico de próxima sesión.');
 must('src/services/member-visits.service.ts', /export async function getMemberVisitSummaryForUser/, 'Visitas perdió el resumen canónico por usuario.');

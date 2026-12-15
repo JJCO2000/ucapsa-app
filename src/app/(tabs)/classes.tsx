@@ -1,7 +1,7 @@
 import { isOfflineDataStale } from '../../utils/offline-freshness';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Redirect, router } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { TrainingAttendanceStamps } from '../../components/domain/TrainingAttendanceStamps';
@@ -19,14 +19,8 @@ import {
   getProgramLevelDisplayLabel,
   getProgramStatusLabel,
 } from '../../services/programs.service';
-import {
-  getCanonicalNextProgramSessions,
-  readLocalNextProgramSessions,
-  type ProgramNextSession,
-} from '../../services/program-next-session.service';
-import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
-import { refreshClientPrograms } from '../../services/client-programs.repository';
-import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
+import type { ProgramNextSession } from '../../services/program-next-session.service';
+import { useClientClassCatalog } from '../../hooks/useClientClassCatalog';
 import type { ProgramEnrollmentWithDetails } from '../../types/app.types';
 
 const dayNamesLong = ['domingos', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábados'];
@@ -55,102 +49,17 @@ function visibleLevelLabel(item: ProgramEnrollmentWithDetails) {
 }
 
 export default function ClassesTab() {
-  const { user, role, isAdmin } = useSession();
-  const [rows, setRows] = useState<ProgramEnrollmentWithDetails[]>([]);
-  const [nextSessions, setNextSessions] = useState<Record<string, ProgramNextSession>>({});
-  const [sessionWarning, setSessionWarning] = useState(false);
-  const [scheduleStale, setScheduleStale] = useState(false);
-  const [localReady, setLocalReady] = useState(false);
+  const { user, role, isAdmin, localReadOnly, usingCachedProfile, isOfflineFallback } = useSession();
   const [refreshing, setRefreshing] = useState(false);
-  const [usingSavedData, setUsingSavedData] = useState(false);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
-  const [offlineEmpty, setOfflineEmpty] = useState(false);
-  const cacheScopeRef = useRef<string | null>(null);
-  const loadRunRef = useRef(0);
-
-  const load = useCallback(async () => {
-    const runId = loadRunRef.current + 1;
-    loadRunRef.current = runId;
-    const isCurrentRun = () => loadRunRef.current === runId;
-    const scope = user?.id ?? (isAdmin ? 'admin' : 'public');
-
-    if (cacheScopeRef.current !== scope) {
-      cacheScopeRef.current = scope;
-      setRows([]);
-      setNextSessions({});
-      setScheduleStale(false);
-      setSessionWarning(false);
-      setLocalReady(false);
-      setUsingSavedData(false);
-      setSavedAt(null);
-      setOfflineEmpty(false);
-    }
-
-    if (!user || isAdmin) return;
-    if (!isCurrentRun()) return;
-    setUsingSavedData(false);
-    setOfflineEmpty(false);
-    setSessionWarning(false);
-
-    const cached = await readClientResource<ProgramEnrollmentWithDetails[]>(user.id, clientReadKeys.programs);
-    if (!isCurrentRun()) return;
-    let nextRows = cached?.data ?? [];
-    if (cached) {
-      setRows(nextRows);
-      setSavedAt(cached.saved_at);
-    }
-    setLocalReady(true);
-    const localSessions = await readLocalNextProgramSessions(user.id, nextRows);
-    if (!isCurrentRun()) return;
-    setNextSessions(localSessions?.sessions ?? {});
-    setScheduleStale(isOfflineDataStale(localSessions?.savedAt));
-
-    try {
-      const stored = await refreshClientPrograms(user.id);
-      const fresh = stored.data;
-      if (!isCurrentRun()) return;
-      nextRows = fresh;
-      setRows(fresh);
-      if (!isCurrentRun()) return;
-      setSavedAt(stored.saved_at);
-      setUsingSavedData(false);
-      setOfflineEmpty(false);
-      const latestLocal = await readLocalNextProgramSessions(user.id, fresh);
-      if (!isCurrentRun()) return;
-      setNextSessions(latestLocal?.sessions ?? {});
-      setScheduleStale(isOfflineDataStale(latestLocal?.savedAt));
-    } catch {
-      if (!isCurrentRun()) return;
-      if (cached) setUsingSavedData(true);
-      else setOfflineEmpty(true);
-    }
-
-    try {
-      const sessions = await withOperationTimeout(
-        getCanonicalNextProgramSessions(nextRows, user.id),
-        DEFAULT_READ_TIMEOUT_MS,
-        'program-next-sessions',
-      );
-      if (!isCurrentRun()) return;
-      setNextSessions(sessions);
-      setScheduleStale(false);
-      setSessionWarning(false);
-    } catch {
-      if (!isCurrentRun()) return;
-      const latestLocal = await readLocalNextProgramSessions(user.id, nextRows);
-      if (!isCurrentRun()) return;
-      setNextSessions(latestLocal?.sessions ?? {});
-      setScheduleStale(isOfflineDataStale(latestLocal?.savedAt));
-      setSessionWarning(!latestLocal && nextRows.some((item) => item.enrollment.status === 'active'));
-    }
-  }, [isAdmin, user]);
-
-  useFocusEffect(useCallback(() => {
-    void load();
-    return () => {
-      loadRunRef.current += 1;
-    };
-  }, [load]));
+  const catalog = useClientClassCatalog(user && !isAdmin ? user.id : null,
+    !localReadOnly && !usingCachedProfile && !isOfflineFallback);
+  const { rows, nextSessions } = catalog;
+  const localReady = catalog.ready;
+  const offlineEmpty = !catalog.programs;
+  const savedAt = catalog.programs?.saved_at ?? null;
+  const usingSavedData = isOfflineDataStale(savedAt);
+  const scheduleStale = isOfflineDataStale(catalog.schedules?.saved_at);
+  const sessionWarning = !catalog.schedules || catalog.schedules.legacy;
 
   const active = useMemo(() => rows.filter((item) => item.enrollment.status === 'active'), [rows]);
   const previous = useMemo(() => rows.filter((item) => item.enrollment.status !== 'active'), [rows]);
@@ -160,7 +69,7 @@ export default function ClassesTab() {
 
   async function refresh() {
     setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
+    try { await catalog.refresh(); } finally { setRefreshing(false); }
   }
 
   if (!user) return <Redirect href="/auth/login" />;
@@ -178,13 +87,13 @@ export default function ClassesTab() {
       <ContextualHelpTip tab="classes" userId={user.id} format={format} />
 
       {scheduleStale ? <OfflineDataNotice label="Actualiza los horarios: llevan más de 72 horas sin sincronizar" onRetry={() => void refresh()} premium={premium} /> : null}
-      {usingSavedData ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} label="Mostrando clases guardadas" /> : null}
+      {usingSavedData ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} label="Mostrando clases guardadas: llevan más de 72 horas sin sincronizar" /> : null}
 
       {localReady && rows.length === 0 ? (
         <View style={[styles.emptyCard, { borderColor: format.cardBorder, backgroundColor: format.cardBackground }]}>
           <MaterialIcons name={offlineEmpty ? 'cloud-off' : 'school'} size={30} color={offlineEmpty ? format.accentDark : format.accent} />
           <Text style={[styles.sectionTitle, { color: format.cardText }]}>{offlineEmpty ? 'Clases aún no guardadas' : 'Sin clases activas'}</Text>
-          <Text style={[styles.muted, { color: format.muted }]}>{offlineEmpty ? 'Conéctate una vez para guardar tus clases y asistencias en este dispositivo.' : 'Aquí verás tus clases después de inscribirte. ¿Te interesa entrenar con UCAPSA?'}</Text>
+          <Text style={[styles.muted, { color: format.muted }]}>{offlineEmpty ? 'Aún no hay una copia de tus clases y asistencias en este dispositivo.' : 'Aquí verás tus clases después de inscribirte. ¿Te interesa entrenar con UCAPSA?'}</Text>
           {!offlineEmpty ? (
             <View style={{ gap: 9, width: '100%' }}>
               <Pressable accessibilityRole="button" onPress={() => router.push('/client/program-interest?program=puppy' as never)}

@@ -12,6 +12,7 @@ import { ucapsaBrand } from '../../constants/brand';
 import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
+import { getClientCacheGeneration } from '../../services/client-read-cache.service';
 import { devWarn } from '../../lib/client-diagnostics';
 import { readClientDogs, subscribeClientDogs, syncClientDogRows } from '../../services/client-dogs.repository';
 import { readClientAnnouncements, subscribeClientAnnouncements, syncClientAnnouncements } from '../../services/client-announcements.repository';
@@ -52,12 +53,12 @@ const mark = require('../../../assets/images/brand/ucapsa-mark.png');
 type SnapshotState = 'idle' | 'hydrated' | 'fresh' | 'cached' | 'partial' | 'error';
 
 export default function HomeExperienceScreen() {
-  const { user, profile, role, isAdmin, isTrainer, isStaff, preregistrationSyncVersion } = useSession();
+  const { user, profile, role, isAdmin, isTrainer, isStaff, preregistrationSyncVersion, localReadOnly, isOfflineFallback, usingCachedProfile } = useSession();
   const { memberTheme } = useMemberAppearance();
-  const [snapshot, setSnapshot] = useState<CustomerValueSnapshot | null>(null);
-  const [snapshotState, setSnapshotState] = useState<SnapshotState>('idle');
-  const [practice, setPractice] = useState<PracticeActivitySnapshot | null>(null);
-  const [targetDays, setTargetDays] = useState<PracticeTargetDay[]>(DEFAULT_PRACTICE_TARGET_DAYS);
+  const [storedSnapshot, setSnapshot] = useState<CustomerValueSnapshot | null>(null);
+  const [storedSnapshotState, setSnapshotState] = useState<SnapshotState>('idle');
+  const [storedPractice, setPractice] = useState<PracticeActivitySnapshot | null>(null);
+  const [storedTargetDays, setTargetDays] = useState<PracticeTargetDay[]>(DEFAULT_PRACTICE_TARGET_DAYS);
   const [announcementSnapshot, setAnnouncementSnapshot] = useState<{ scope:string; rows:Announcement[]; savedAt:string } | null>(null);
   const announcements = announcementSnapshot?.scope === (user?.id ?? 'public') && !isStaff ? announcementSnapshot.rows : [];
   const announcementSavedAt = announcementSnapshot?.scope === (user?.id ?? 'public') && !isStaff ? announcementSnapshot.savedAt : null;
@@ -65,26 +66,43 @@ export default function HomeExperienceScreen() {
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
   const [dogCountSnapshot, setDogCountSnapshot] = useState<{ userId: string; count: number } | null>(null);
   const dogCount = dogCountSnapshot?.userId === user?.id ? dogCountSnapshot?.count ?? null : null;
-  const [loading, setLoading] = useState(true);
+  const [storedLoading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const cacheScopeRef = useRef<string | null>(null);
   const loadRunRef = useRef(0);
+  const [loadedForScope, setLoadedForScope] = useState<string | null>(null);
+  const [summarySavedAt, setSummarySavedAt] = useState<string | null>(null);
+  const scope = user?.id ?? 'public';
+  const activeScope = useRef(scope);
+  activeScope.current = scope;
+  const scopeReady = loadedForScope === scope && !isStaff;
+  const snapshot = scopeReady && storedSnapshot?.userId === user?.id ? storedSnapshot : null;
+  const snapshotState = scopeReady ? storedSnapshotState : 'idle';
+  const practice = scopeReady ? storedPractice : null;
+  const targetDays = scopeReady ? storedTargetDays : DEFAULT_PRACTICE_TARGET_DAYS;
+  const loading = !scopeReady || storedLoading;
+  const canSync = !localReadOnly && !isOfflineFallback && !usingCachedProfile;
+
 
   const load = useCallback(async () => {
     const runId = loadRunRef.current + 1;
     loadRunRef.current = runId;
-    const isCurrentRun = () => loadRunRef.current === runId;
+    const scope = user?.id ?? 'public';
+    const generation = getClientCacheGeneration(scope);
+    const isCurrentRun = () => loadRunRef.current === runId && activeScope.current === scope
+      && getClientCacheGeneration(scope) === generation;
 
     if (isStaff) {
       if (isCurrentRun()) setLoading(false);
       return;
     }
 
-    const scope = user?.id ?? 'public';
     if (cacheScopeRef.current !== scope) {
       cacheScopeRef.current = scope;
       setLoading(true);
       setSnapshot(null);
+      setSummarySavedAt(null);
+      setLoadedForScope(null);
       setSnapshotState('idle');
       setPractice(null);
       setTargetDays(DEFAULT_PRACTICE_TARGET_DAYS);
@@ -111,6 +129,7 @@ export default function HomeExperienceScreen() {
       cachedSnapshot = savedSnapshot;
       if (savedSnapshot) {
         setSnapshot(savedSnapshot.snapshot);
+        setSummarySavedAt(savedSnapshot.savedAt);
         // La caché hidratada es una vista inmediata, no una prueba de que estemos offline.
         // El aviso sólo aparece después si el refresh remoto realmente falla.
         setSnapshotState('hydrated');
@@ -121,6 +140,13 @@ export default function HomeExperienceScreen() {
     } else {
       setLoading(false);
     }
+
+    // First usable frame is decided entirely from local storage, even if no
+    // snapshot has ever been downloaded. Remote work cannot block navigation.
+    setLoadedForScope(scope);
+    setLoading(false);
+    if (user && !cachedSnapshot) setSnapshotState(previous => previous === 'idle' ? 'error' : previous);
+    if (user && !canSync) return;
 
     const [announcementResult, snapshotResult, practiceResult, targetDaysResult] = await Promise.allSettled([
       user ? syncClientAnnouncements(scope,'home') : refreshPublicAnnouncements('home'),
@@ -145,13 +171,26 @@ export default function HomeExperienceScreen() {
       const announcementsFresh = announcementResult.status === 'fulfilled';
       const practiceFresh = practiceResult.status === 'fulfilled' && practiceResult.value?.source === 'remote';
 
-      if (snapshotResult.status === 'fulfilled' && snapshotResult.value) {
+      if (snapshotResult.status === 'fulfilled' && snapshotResult.value?.userId === user.id) {
         const remoteSnapshot = snapshotResult.value;
         const hasSourceErrors = Object.values(remoteSnapshot.sourceStatus).some((status) => status === 'error');
+        if (hasSourceErrors && !cachedSnapshot) {
+          // On the first download, failed sources have no known values. Do
+          // not promote default zeros in the aggregate to official history.
+          setSnapshotState('error');
+          return;
+        }
         const mergedSnapshot = mergeCustomerValueSnapshotWithCache(remoteSnapshot, cachedSnapshot?.snapshot);
-        setSnapshot(mergedSnapshot);
-        setSnapshotState(hasSourceErrors || !announcementsFresh || !practiceFresh ? 'partial' : 'fresh');
-        void writeCustomerValueSnapshotCache(mergedSnapshot);
+        const committed = await writeCustomerValueSnapshotCache(mergedSnapshot, generation,
+          hasSourceErrors ? cachedSnapshot?.savedAt : undefined);
+        if (!isCurrentRun()) return;
+        if (committed) {
+          setSnapshot(committed.snapshot);
+          setSummarySavedAt(committed.savedAt);
+          setSnapshotState(hasSourceErrors || !announcementsFresh || !practiceFresh ? 'partial' : 'fresh');
+        } else {
+          setSnapshotState(cachedSnapshot ? 'cached' : 'error');
+        }
       } else if (cachedSnapshot) {
         setSnapshot(cachedSnapshot.snapshot);
         setSnapshotState('cached');
@@ -162,7 +201,7 @@ export default function HomeExperienceScreen() {
     }
 
     setLoading(false);
-  }, [isStaff, user]);
+  }, [isStaff, user, canSync]);
 
   useEffect(() => {
     if (!user?.id || isStaff) return;
@@ -196,11 +235,11 @@ export default function HomeExperienceScreen() {
     void readClientDogs(id).then(snapshot => {
       if (!published && snapshot) apply(snapshot.data.length);
     });
-    void syncClientDogRows(id).catch(cause => {
+    if (canSync) void syncClientDogRows(id).catch(cause => {
       devWarn('home: dog list synchronization failed; keeping local information.', cause);
     });
     return () => { active = false; unsubscribe(); };
-  }, [isStaff, user, preregistrationSyncVersion]));
+  }, [isStaff, user, preregistrationSyncVersion, canSync]));
 
   async function refresh() {
     setRefreshing(true);
@@ -246,7 +285,7 @@ export default function HomeExperienceScreen() {
           ? 'notice'
           : null;
 
-  const rsvp = useClientClassRsvp(user && !isStaff && classIsTomorrow ? user.id : null,nextClassEnrollmentId,nextClassDate);
+  const rsvp = useClientClassRsvp(user && !isStaff && classIsTomorrow ? user.id : null,nextClassEnrollmentId,nextClassDate,canSync);
   const classRsvp = rsvp.snapshot?.data?.response ?? null;
   const classRsvpSaving = rsvp.saving;
 
@@ -412,7 +451,7 @@ export default function HomeExperienceScreen() {
         </View>
       ) : null}
 
-      {!loading && user && (snapshotState === 'error' || snapshotState === 'cached' || snapshotState === 'partial') ? (
+      {!loading && user && (snapshotState === 'error' || ((snapshotState === 'cached' || snapshotState === 'partial') && !snapshot)) ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Sin conexión o datos parciales. Reintentar sincronización."
@@ -423,6 +462,7 @@ export default function HomeExperienceScreen() {
         </Pressable>
       ) : null}
 
+      {snapshot && isOfflineDataStale(summarySavedAt) ? <OfflineDataNotice savedAt={summarySavedAt} label="Tu resumen lleva más de 72 horas sin sincronizar" onRetry={() => void refresh()} /> : null}
       {isOfflineDataStale(rsvp.snapshot?.saved_at) ? <OfflineDataNotice savedAt={rsvp.snapshot?.saved_at} label="Actualiza tu confirmación: lleva más de 72 horas sin sincronizar" onRetry={() => void rsvp.refresh()} /> : null}
       {!loading && user && snapshot && nextAction ? (
         <NextActionCard

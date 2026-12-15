@@ -1,5 +1,5 @@
 import { createClientDog, readClientDogs, subscribeClientDogs, syncClientDogs, refreshClientDogs } from '../../services/client-dogs.repository';
-import { refreshClientProgramRows } from '../../services/client-programs.repository';
+import { readClientPrograms, subscribeClientPrograms, syncClientPrograms } from '../../services/client-programs.repository';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -28,7 +28,7 @@ import { getCachedAchievementsForDog, getMyDogAchievements, type AchievementWith
 import { readLocalDogPhoto, syncLocalDogPhoto } from '../../services/local-dog-photos.service';
 import { getPrivateDogPhotoUrls } from '../../services/dog-photos.service';
 import { type BasicDog } from '../../services/dogs.service';
-import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { buildPracticeEngagementStats } from '../../services/practice.domain';
 import { getCachedMyPracticeActivity, getMyPracticeActivity, type PracticeActivitySnapshot } from '../../services/practice.service';
 import { getProgramCodeLabel, getProgramLevelDisplayLabel } from '../../services/programs.service';
@@ -84,7 +84,8 @@ export default function DogTab() {
   const requestedDogId = Array.isArray(dogIdParam) ? dogIdParam[0] ?? null : dogIdParam ?? null;
   const fromProfile = (Array.isArray(from) ? from[0] : from) === 'profile';
   const backToProfile = useReturnToProfile(fromProfile);
-  const { user, role, isAdmin } = useSession();
+  const { user, role, isAdmin, localReadOnly, usingCachedProfile, isOfflineFallback } = useSession();
+  const canSync = !localReadOnly && !usingCachedProfile && !isOfflineFallback;
   const [storedDogs, setDogs] = useState<BasicDog[]>([]);
   const [loadedForUserId, setLoadedForUserId] = useState<string | null>(null);
   const [storedRows, setRows] = useState<ProgramEnrollmentWithDetails[]>([]);
@@ -114,6 +115,7 @@ export default function DogTab() {
   const localReady = scopeReady && storedLocalReady;
   const loadRunRef = useRef(0);
   const dogPublication = useRef(0);
+  const programPublication = useRef(0);
   const lastRequestedDogIdRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
@@ -150,20 +152,21 @@ export default function DogTab() {
     setOfflineEmpty(false);
 
     const initialDogRevision = dogPublication.current;
+    const initialProgramRevision = programPublication.current;
     const [dogCache, programCache, practiceCache] = await Promise.all([
       readClientDogs(user.id),
-      readClientResource<ProgramEnrollmentWithDetails[]>(user.id, clientReadKeys.programs),
+      readClientPrograms(user.id),
       getCachedMyPracticeActivity(user.id),
     ]);
     if (!isCurrentRun()) return;
 
     const nextDogs = dogCache?.data ?? [];
-    let nextPrograms = programCache?.data ?? [];
+    const nextPrograms = programCache?.data ?? [];
     if (practiceCache) setPracticeSnapshot(practiceCache);
 
     if (dogCache || programCache) {
       if (dogPublication.current === initialDogRevision) setDogs(nextDogs);
-      setRows(nextPrograms);
+      if (programPublication.current === initialProgramRevision) setRows(nextPrograms);
       setSavedAt(dogCache?.saved_at ?? programCache?.saved_at ?? null);
     }
     if (dogPublication.current === initialDogRevision) setSelectedDogId((current) => {
@@ -172,26 +175,27 @@ export default function DogTab() {
     });
     setLoadedForUserId(user.id);
     setLocalReady(true);
+    if (dogPublication.current === initialDogRevision) setOfflineEmpty(!dogCache);
+    if (programPublication.current === initialProgramRevision) setProgramWarning(!programCache);
+    if (!canSync) {
+      setUsingSavedData(Boolean(dogCache || programCache));
+      return;
+    }
 
     const [dogResult, programResult, practiceResult] = await Promise.allSettled([
       syncClientDogs(user.id),
-      refreshClientProgramRows(user.id),
+      syncClientPrograms(user.id),
       withOperationTimeout(getMyPracticeActivity(user.id), DEFAULT_READ_TIMEOUT_MS, 'dog-practice'),
     ]);
     if (!isCurrentRun()) return;
 
-    if (programResult.status === 'fulfilled') {
-      nextPrograms = programResult.value;
-      if (!isCurrentRun()) return;
-    }
     if (practiceResult.status === 'fulfilled') {
       setPracticeSnapshot(practiceResult.value);
     }
 
-    setRows(nextPrograms);
-
+    // Programs are updated only by committed repository publications.
     const dogFailed = dogResult.status === 'rejected' && dogPublication.current === initialDogRevision;
-    const programFailed = programResult.status === 'rejected';
+    const programFailed = programResult.status === 'rejected' && programPublication.current === initialProgramRevision;
     if (dogFailed && !dogCache) setOfflineEmpty(true);
     if (dogFailed || programFailed) {
       setUsingSavedData(Boolean((dogFailed && dogCache) || (programFailed && programCache)));
@@ -204,7 +208,7 @@ export default function DogTab() {
       );
     }
     if (programFailed && !programCache) setProgramWarning(true);
-  }, [isAdmin, user]);
+  }, [isAdmin, user, canSync]);
 
   useFocusEffect(useCallback(() => {
     void load();
@@ -228,6 +232,17 @@ export default function DogTab() {
   }, [user?.id, isAdmin]);
 
   useEffect(() => {
+    if (!user?.id || isAdmin) return;
+    const id = user.id;
+    return subscribeClientPrograms(id, snapshot => {
+      if (activeUserIdRef.current !== id || cacheScopeRef.current !== id) return;
+      programPublication.current += 1;
+      setRows(snapshot.data);
+      setProgramWarning(false);
+    });
+  }, [user?.id, isAdmin]);
+
+  useEffect(() => {
     if (!requestedDogId) {
       lastRequestedDogIdRef.current = null;
       return;
@@ -244,7 +259,7 @@ export default function DogTab() {
     const userId=user.id;
     if(Platform.OS!=='web'){
       setPhotoUrls(Object.fromEntries(dogs.map(dog=>[dog.id,readLocalDogPhoto(userId,dog)])));
-      void Promise.allSettled(dogs.map(async dog=>[dog.id,await syncLocalDogPhoto(userId,dog)] as const)).then(results=>{
+      if (canSync) void Promise.allSettled(dogs.map(async dog=>[dog.id,await syncLocalDogPhoto(userId,dog)] as const)).then(results=>{
         if(active&&activeUserIdRef.current===userId)setPhotoUrls(Object.fromEntries(dogs.map((dog,index)=>{
           const result=results[index];
           return [dog.id,result.status==='fulfilled'?result.value[1]:readLocalDogPhoto(userId,dog)];
@@ -252,6 +267,7 @@ export default function DogTab() {
       });
       return()=>{active=false;};
     }
+    if (!canSync) return () => { active = false; };
     const paths = Object.fromEntries(dogs.map((dog) => [dog.id, dog.photo_path]));
     void getPrivateDogPhotoUrls(paths)
       .then((urls) => {
@@ -262,7 +278,7 @@ export default function DogTab() {
         if (active) setPhotoUrls({});
       });
     return () => { active = false; };
-  }, [dogs,user?.id]);
+  }, [dogs,user?.id,canSync]);
 
     const activeEnrollments = useMemo(() => rows.filter((item) => item.enrollment.status === 'active'), [rows]);
   const memberDogIds = useMemo(
@@ -305,7 +321,7 @@ export default function DogTab() {
         devWarn('No se pudo leer el caché de logros del perro.', cause);
       });
 
-    void getMyDogAchievements(selectedDog.id, {
+    if (canSync) void getMyDogAchievements(selectedDog.id, {
       userId: user.id,
       forceRefresh: true,
       allowCachedOnError: true,
@@ -318,7 +334,7 @@ export default function DogTab() {
       });
 
     return () => { active = false; };
-  }, [isAdmin, selectedDog?.id, user]);
+  }, [isAdmin, selectedDog?.id, user, canSync]);
 
   const advancedProgramAchievement = useMemo(
     () => mostAdvancedProgramAchievement(dogAchievements),
@@ -425,7 +441,7 @@ export default function DogTab() {
       />
       <ContextualHelpTip tab="dog" userId={user.id} format={format} />
 
-      {usingSavedData ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} label="Mostrando información guardada" /> : null}
+      {isOfflineDataStale(savedAt) ? <OfflineDataNotice savedAt={savedAt} onRetry={() => void refresh()} premium={premium} label="Mostrando información guardada" /> : null}
 
       {programWarning && dogs.length > 0 ? (
         <View style={[styles.offlineCard, { borderColor: format.cardBorder, backgroundColor: format.cardBackground }]}>

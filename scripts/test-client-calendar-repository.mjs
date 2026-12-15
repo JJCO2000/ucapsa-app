@@ -77,7 +77,7 @@ function harness(saved){
   const publication={current:0}, run={current:0}, noop=()=>{};
   const exports={};
   vm.runInNewContext(js,{
-    exports,Promise,Error,cacheScope:'A',clientAgenda:true,isStaff:false,isAdmin:false,user:{id:'A'},calendarLoadRun:run,agendaPublication:publication,classPublication:{current:0},
+    exports,Promise,Error,cacheScope:'A',clientAgenda:true,canSync:true,isStaff:false,isAdmin:false,user:{id:'A'},calendarLoadRun:run,agendaPublication:publication,classPublication:{current:0},
     setError:v=>state.error=v,setClassLoadWarning:noop,setAdminRosterWarning:noop,setPartialLoadWarning:noop,setPracticeLoadWarning:noop,setUsingSavedData:noop,
     announcementPublication:{current:0},readClientAnnouncements:async()=>null,syncClientAnnouncements:async()=>({data:[]}),setAnnouncementsSavedAt:noop,readClientCalendar:async()=>saved,readClientClassSchedules:async()=>null,readClientResource:async()=>null,clientReadKeys:{announcements:'announcements',calendarClasses:'classes'},getCachedMyPracticeActivity:async()=>null,
     setCalendarSources:v=>state.sources=typeof v==='function'?v(state.sources):v,setEventAgenda:v=>state.agenda=v,setAgendaSavedAt:noop,setClassesSavedAt:noop,setAnnouncements:noop,setPrograms:noop,setProgramSchedules:noop,setClassCancellations:noop,setPracticeActivity:noop,setSavedAt:noop,setLoading:v=>state.loading=v,

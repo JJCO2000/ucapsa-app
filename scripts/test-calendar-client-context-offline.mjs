@@ -15,14 +15,14 @@ const code=ts.transpileModule('exports.load = '+loader,{compilerOptions:{module:
 const defer=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return{promise,resolve,reject}};
 const dog={id:'dog-A',is_active:true,name:'A'},row={enrollment:{id:'enrollment-A',user_id:'A',dog_id:dog.id},program:{code:'puppy'}};
 const drain=async()=>{for(let i=0;i<20;i++)await Promise.resolve()};
-function harness({cached=true}={}){
+function harness({cached=true,canSync=true}={}){
   const state={dogs:[],programs:[],plans:[],ready:false,dogsKnown:false,programsKnown:false,get local(){return this.dogsKnown},error:null,dogId:null};
   const remote={dogs:defer(),programs:defer(),plans:defer()};
   const run={current:0},publication={current:0};
   let saved=cached?{data:[row]}:null;
   const exports={};
   vm.runInNewContext(code,{
-    exports,Promise,Date,Error,user:{id:'A'},isStaff:false,clientClassLoadRun:run,clientProgramPublication:publication,introPublication:{current:0},setIntroSavedAt:v=>state.introSavedAt=v,
+    exports,Promise,Date,Error,user:{id:'A'},isStaff:false,canSync,clientClassLoadRun:run,clientProgramPublication:publication,introPublication:{current:0},setIntroSavedAt:v=>state.introSavedAt=v,
     setClientClassReady:v=>state.ready=v,setClientClassError:v=>state.error=v,setClientDogsKnown:v=>state.dogsKnown=v,setClientProgramsKnown:v=>state.programsKnown=v,setClientProgramsSavedAt:v=>state.savedAt=v,
     setClientDogs:v=>state.dogs=v,setClientEnrollments:v=>state.programs=v,setIntroPlans:v=>state.plans=v,
     setSelectedClientDogId:fn=>state.dogId=fn(state.dogId),
@@ -31,6 +31,10 @@ function harness({cached=true}={}){
     readClientIntroAgenda:async()=>cached?{data:[{user_id:"A",status:"yes"}],saved_at:"date"}:null,syncClientIntroAgenda:()=>remote.plans.promise,todayKey:()=> 'today',toLocalDateKey:()=> 'later',devWarn(){},
   });
   return{load:exports.load,state,remote,run,publication,setSaved:v=>saved=v};
+}
+{
+ const h=harness({canSync:false});await h.load();
+ assert.equal(h.state.local,true);assert.equal(h.state.ready,false);assert.equal(h.state.programs[0].enrollment.id,row.enrollment.id);
 }
 {
  const h=harness(), pending=h.load();await drain();

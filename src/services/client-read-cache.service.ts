@@ -77,6 +77,7 @@ export const clientReadKeys = {
   membership: 'membership',
   paymentSummary: 'payment-summary',
   memberVisits: 'member-visits',
+  customerValue: 'customer-value',
 } as const;
 
 function key(scope: string, resource: string) {
@@ -157,7 +158,7 @@ export async function clearClientReadCache(scope: string): Promise<void> {
     try {
       const keys = await AsyncStorage.getAllKeys();
       const prefix = `${CACHE_PREFIX}${scope}:`;
-      const matches = keys.filter((item) => item.startsWith(prefix));
+      const matches = keys.filter((item) => item.startsWith(prefix) || item === `ucapsa:customer-value:v1:${scope}`);
       if (matches.length > 0) await AsyncStorage.multiRemove(matches);
     } catch (error) {
       // No bloquear logout por un fallo del almacenamiento local.

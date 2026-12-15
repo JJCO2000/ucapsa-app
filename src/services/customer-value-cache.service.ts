@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
+import { getClientCacheGeneration, assertClientCacheGeneration, clientReadKeys, readClientResource, writeClientResource } from './client-read-cache.service';
 
 import { normalizeLifetimeMembershipSnapshot } from './customer-value-merge.service';
 import type { CustomerValueSnapshot } from './customer-value.service';
@@ -35,7 +36,16 @@ export async function readCustomerValueSnapshotCache(
   userId: string,
 ): Promise<{ savedAt: string; snapshot: CustomerValueSnapshot } | null> {
   try {
+    const generation = getClientCacheGeneration(userId);
+    const current = await readClientResource<CustomerValueSnapshot>(userId, clientReadKeys.customerValue);
+    assertClientCacheGeneration(userId, generation);
+    if (current?.data.userId === userId && current.data.version === 1) {
+      return { savedAt: current.saved_at, snapshot: normalizeLifetimeMembershipSnapshot(current.data) };
+    }
+    // Read old installs until the first successful committed write. Never
+    // erase the predecessor on a failed refresh.
     const raw = await AsyncStorage.getItem(cacheKey(userId));
+    assertClientCacheGeneration(userId, generation);
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as unknown;
@@ -54,28 +64,20 @@ export async function readCustomerValueSnapshotCache(
   }
 }
 
-export async function writeCustomerValueSnapshotCache(snapshot: CustomerValueSnapshot): Promise<void> {
-  const normalizedSnapshot = normalizeLifetimeMembershipSnapshot(snapshot);
-  const payload: CustomerValueCachePayload = {
-    version: 1,
-    user_id: normalizedSnapshot.userId,
-    saved_at: new Date().toISOString(),
-    snapshot: normalizedSnapshot,
-  };
-
+// Never publish an uncommitted remote projection to Home. A partial refresh
+// preserves the previous freshness timestamp instead of resetting the 72h clock.
+export async function writeCustomerValueSnapshotCache(
+  snapshot: CustomerValueSnapshot,
+  generation = getClientCacheGeneration(snapshot.userId),
+  savedAt = new Date().toISOString(),
+): Promise<{ savedAt: string; snapshot: CustomerValueSnapshot } | null> {
   try {
-    await AsyncStorage.setItem(cacheKey(normalizedSnapshot.userId), JSON.stringify(payload));
+    const normalizedSnapshot = normalizeLifetimeMembershipSnapshot(snapshot);
+    const committed = await writeClientResource(snapshot.userId, clientReadKeys.customerValue,
+      normalizedSnapshot, true, generation, savedAt);
+    return { savedAt: committed.saved_at, snapshot: committed.data };
   } catch (error) {
-    // La caché local es una mejora. Nunca convierte una lectura correcta en error.
     devWarn('Could not persist customer value cache.', error);
-  }
-}
-
-export async function clearCustomerValueSnapshotCache(userId: string): Promise<void> {
-  try {
-    await AsyncStorage.removeItem(cacheKey(userId));
-  } catch (error) {
-    // No bloquear logout ni otros flujos por un fallo del almacenamiento local.
-    devWarn('Could not clear customer value cache.', error);
+    return null;
   }
 }
