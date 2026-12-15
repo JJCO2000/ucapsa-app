@@ -16,10 +16,9 @@ import { devWarn } from '../../lib/client-diagnostics';
 import {
   clientReadKeys,
   createPaymentOfflineSummary,
-  readClientResource,
   writeClientResource,
-  type PaymentOfflineSummary,
 } from '../../services/client-read-cache.service';
+import { readClientPaymentSummary } from '../../services/client-account-summary.repository';
 import { getMyPaymentOverview, getPaymentSettings, isValidClabe, normalizeClabe } from '../../services/payments.service';
 import type { MyPaymentOverview, PaymentObligationWithBalance, PaymentSettings } from '../../types/app.types';
 import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
@@ -97,7 +96,7 @@ export default function PaymentsTab() {
     setBankSettings(null);
     setBankUnavailable(false);
 
-    const cached = await readClientResource<PaymentOfflineSummary>(user.id, clientReadKeys.paymentSummary);
+    const cached = await readClientPaymentSummary(user.id);
     if (!isCurrentRun()) return;
     setLoadedForScope(scope);
 

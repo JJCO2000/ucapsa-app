@@ -20,20 +20,20 @@ assert.equal(isOfflineDataStale(stamp(-1000),now),false);
 let cache,idx,programSnapshot=null,visitSnapshot=null,historyOpen=false,section='account';
 const jsx=(type,props)=>({type,props});
 const exports={};
-vm.runInNewContext(transpile('src/components/layout/LocalCustomerReadShell.tsx',true),{
+vm.runInNewContext(transpile('experiments/offline-powersync/legacy-ui/LocalCustomerReadShell.tsx',true),{
   exports,Date,Number,Array,Boolean,Promise,setTimeout:()=>0,clearTimeout:()=>{},
   require(name){
     if(name==='react/jsx-runtime')return {jsx,jsxs:jsx};
     if(name==='react')return {useEffect:()=>{},useState:()=>[[cache,false,false,now,null,false,programSnapshot,visitSnapshot,historyOpen,section][idx++],()=>{}]};
     if(name==='react-native')return {AppState:{addEventListener:()=>({remove(){}})},Pressable:'Pressable',Text:'Text',View:'View',StyleSheet:{create:x=>x}};
-    if(name==='../../constants/brand')return {ucapsaBrand:{colors:{}}};
-    if(name==='../../services/attendance-outbox.service')return {readAttendanceOutboxStrict:async()=>[]};
-    if(name==='../../services/client-programs.repository')return {};
-    if(name==='../../services/client-activity.service')return {};
-    if(name==='../../services/home-cache.service')return {readHomeCache:async()=>cache};
+    if(name==='../../../src/constants/brand')return {ucapsaBrand:{colors:{}}};
+    if(name==='../../../src/services/attendance-outbox.service')return {readAttendanceOutboxStrict:async()=>[]};
+    if(name==='../../../src/services/client-programs.repository')return {};
+    if(name==='../../../src/services/client-activity.service')return {};
+    if(name==='../../../src/services/home-cache.service')return {readHomeCache:async()=>cache};
     if(name==='./LocalCustomerReadSections')return {LocalCustomerReadSections:'LocalCustomerReadSections'};
-    if(name==='../ui/Screen')return {Screen:'Screen'};
-    if(name==='../../utils/offline-freshness')return util;
+    if(name==='../../../src/components/ui/Screen')return {Screen:'Screen'};
+    if(name==='../../../src/utils/offline-freshness')return util;
     throw Error(name);
   }
 });
@@ -64,4 +64,4 @@ function nodes(node){if(Array.isArray(node))return node.flatMap(nodes);if(node?.
 const child=nodes(shell).find(node=>node.type==='LocalCustomerReadSections');
 assert.equal(child.props.section,'calendar');assert.equal(child.props.userId,'A');
 assert.ok(text(shell).includes('Registrar asistencia'),'scanner remains accessible on every tab');
-console.log('PASS: 72h advisory only, weekly and year-old data remain visible, missing data distinct, scope isolation');
+console.log('PASS (reference retired UI + freshness utility): 72h advisory only, weekly and year-old data remain visible, missing data distinct, scope isolation');

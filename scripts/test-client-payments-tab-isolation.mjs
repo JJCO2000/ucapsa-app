@@ -54,7 +54,7 @@ function makeHarness(id = 'A') {
     setSavedAt: v => { state.savedAt = v; },
     setDetailsAvailable: v => { state.detailsAvailable = v; },
     setOverviewAvailable: v => { state.overviewAvailable = v; },
-    readClientResource: () => { const d = deferred(); cache.push(d); return d.promise; },
+    readClientPaymentSummary: () => { const d = deferred(); cache.push(d); return d.promise; },
     getMyPaymentOverview: () => { const d = deferred(); remote.push(d); return d.promise; },
     getPaymentSettings: () => { const d = deferred(); bank.push(d); return d.promise; },
     withOperationTimeout: promise => promise,

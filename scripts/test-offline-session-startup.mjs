@@ -44,8 +44,11 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android'}=
   return {settle,initial,reconnect:()=>recovery(),setSessionResponse:value=>{sessionResponse=Promise.resolve(value)},event:(...a)=>callback(...a),get clears(){return clears},get remembers(){return remembers},get fetches(){return fetches}};
 }
 const grant={user:{id:A,created_at:new Date(Date.now()-7*86400000).toISOString()},role:'member'};
-let h=harness({grant,profiles:{[A]:customer(A)}});
-let s=await h.settle();assert.equal(s.localReadOnly,true);assert.equal(s.session,null);assert.equal(s.loading,false);assert.equal(s.role,'member');assert.equal(h.fetches,0,'local read does not wait for session');
+const pendingGrant=deferred();
+let h=harness({grant:pendingGrant.promise,profiles:{[A]:customer(A)}});
+let waiting=await h.settle();assert.equal(waiting.localIdentityReady,false);assert.equal(waiting.user,null);
+pendingGrant.resolve(grant);
+let s=await h.settle();assert.equal(s.localIdentityReady,true);assert.equal(s.localReadOnly,true);assert.equal(s.session,null);assert.equal(s.loading,false);assert.equal(s.role,'member');assert.equal(h.fetches,0,'local read does not wait for session');
 h.initial.resolve({data:{session:null},error:Error('revoked session')});s=await h.settle();assert.equal(s.user,null);assert.equal(s.localReadOnly,false);assert.ok(h.clears);
 // Empty local Auth session and transient network failures must not remove an
 // old verified local account or make the saved screen disappear.

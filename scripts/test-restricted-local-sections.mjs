@@ -25,27 +25,27 @@ const mockReact={useState:init=>[typeof init==='function'?(init.name==='todayKey
 const m={
  'react':mockReact,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},
  'react-native':{AppState:{},Image:'Image',Text:'Text',View:'View',StyleSheet:{create:v=>v}},
- 'react-native-calendars':{Calendar:'Calendar'},'../../constants/brand':{ucapsaBrand:{colors:{}}},
- '../../hooks/useRestrictedSnapshot':{useRestrictedSnapshot:(id,read,subscribe,resourceKey)=>{assert.equal(id,'A');const result=data[read.key??(resourceKey==='dog'?'dogDetails':'rsvp')];return result?.scope===id?result:null}},
- '../../services/client-announcements.repository':repo('ClientAnnouncements','announcements'),
- '../../services/client-calendar.repository':repo('ClientCalendar','calendar'),
- '../../services/client-class-schedules.repository':repo('ClientClassSchedules','classes'),
- '../../services/client-achievements-local':{...repo('ClientAchievementCatalog','achievements'),projectClientAchievements:(catalog,dogId)=>catalog.awards.filter(a=>a.dogId===dogId)},
- '../../services/client-dog-details.repository':{readClientDogDetails:()=>{},subscribeClientDogDetails:()=>{}},
- '../../services/local-dog-photos.service':{readLocalDogPhoto:()=>null},
- '../../services/client-dogs.repository':repo('ClientDogs','dogs'),
- '../../services/client-programs.repository':repo('ClientPrograms','programs'),
- '../../services/client-intro-agenda.repository':repo('ClientIntroAgenda','intro'),
- '../../services/client-class-rsvp.repository':repo('ClientClassRsvp','rsvp'),
- '../../services/programs.domain':domain,'../../utils/calendar-occurrences.utils':occurrences,
- '../../utils/events.utils':{...events,todayKey:()=>date},'../../utils/offline-freshness':freshness,
+ 'react-native-calendars':{Calendar:'Calendar'},'../../../src/constants/brand':{ucapsaBrand:{colors:{}}},
+ './useRestrictedSnapshot':{useRestrictedSnapshot:(id,read,subscribe,resourceKey)=>{assert.equal(id,'A');const result=data[read.key??(resourceKey==='dog'?'dogDetails':'rsvp')];return result?.scope===id?result:null}},
+ '../../../src/services/client-announcements.repository':repo('ClientAnnouncements','announcements'),
+ '../../../src/services/client-calendar.repository':repo('ClientCalendar','calendar'),
+ '../../../src/services/client-class-schedules.repository':repo('ClientClassSchedules','classes'),
+ '../../../src/services/client-achievements-local':{...repo('ClientAchievementCatalog','achievements'),projectClientAchievements:(catalog,dogId)=>catalog.awards.filter(a=>a.dogId===dogId)},
+ '../../../src/services/client-dog-details.repository':{readClientDogDetails:()=>{},subscribeClientDogDetails:()=>{}},
+ '../../../src/services/local-dog-photos.service':{readLocalDogPhoto:()=>null},
+ '../../../src/services/client-dogs.repository':repo('ClientDogs','dogs'),
+ '../../../src/services/client-programs.repository':repo('ClientPrograms','programs'),
+ '../../../src/services/client-intro-agenda.repository':repo('ClientIntroAgenda','intro'),
+ '../../../src/services/client-class-rsvp.repository':repo('ClientClassRsvp','rsvp'),
+ '../../../src/services/programs.domain':domain,'../../../src/utils/calendar-occurrences.utils':occurrences,
+ '../../../src/utils/events.utils':{...events,todayKey:()=>date},'../../../src/utils/offline-freshness':freshness,
 };
-m['../../services/client-account-summary.repository']={...repo('ClientMembershipSummary','membership'),...repo('ClientPaymentSummary','payments')};
-m['../../services/memberships.domain']=load('src/services/memberships.domain.ts');
-m['../../utils/paymentPresentation']=load('src/utils/paymentPresentation.ts');
-m['../../services/practice-activity.service']=repo('ClientPractice','practice');
+m['../../../src/services/client-account-summary.repository']={...repo('ClientMembershipSummary','membership'),...repo('ClientPaymentSummary','payments')};
+m['../../../src/services/memberships.domain']=load('src/services/memberships.domain.ts');
+m['../../../src/utils/paymentPresentation']=load('src/utils/paymentPresentation.ts');
+m['../../../src/services/practice-activity.service']=repo('ClientPractice','practice');
 m['./LocalPracticeCapture']={LocalPracticeCapture:'LocalPracticeCapture'};
-const component=load('src/components/layout/LocalCustomerReadSections.tsx',m).LocalCustomerReadSections;
+const component=load('experiments/offline-powersync/legacy-ui/LocalCustomerReadSections.tsx',m).LocalCustomerReadSections;
 const text=node=>typeof node==='string'||typeof node==='number'?String(node):Array.isArray(node)?node.map(text).join(' '):typeof node?.type==='function'?text(node.type(node.props)):node?.props?text(node.props.children):'';
 const render=section=>text(component({userId:'A',section}));
 let calendar=render('calendar');
@@ -75,9 +75,9 @@ data.practice=snapshot({savedAt:saved_at,complete:true,entries:[{id:'p',dogName:
 assert.ok(render('practice').includes('por sincronizar')&&render('practice').includes('Requiere revisión')&&render('practice').includes('72 horas'));
 data.practice=snapshot({savedAt:null,complete:false,entries:[],queueUnavailable:true});
 assert.ok(render('practice').includes('no se borraron')&&!render('practice').includes('Sin prácticas'));
-const src=fs.readFileSync('src/components/layout/LocalCustomerReadSections.tsx','utf8');
+const src=fs.readFileSync('experiments/offline-powersync/legacy-ui/LocalCustomerReadSections.tsx','utf8');
 assert.ok(!/syncClient|refreshClient|saveClient|useClientClassRsvp|from ['"]expo-router/.test(src),'restricted views cannot synchronize, write or navigate into private router');
-console.log('PASS: real offline section projections, class cancellation, RSVP+intro, notices, dogs, stale advisory, missing/legacy/empty distinction and no network or write path');
+console.log('PASS (reference retired UI): offline section projections, class cancellation, RSVP+intro, notices, dogs, stale advisory, missing/legacy/empty distinction and no network or write path');
 // Test the actual local observer, rather than the mocked view hook above.
 const slots=[],queued=[];let at=0,generation=0,subscribers=[],reads=[];
 const same=(a,b)=>a?.length===b?.length&&a.every((v,i)=>Object.is(v,b[i]));
@@ -85,7 +85,7 @@ const react={
  useState(initial){const i=at++;if(!slots[i])slots[i]={value:initial};return[slots[i].value,v=>{slots[i].value=v}]},
  useEffect(fn,deps){const i=at++;if(!slots[i]||!same(slots[i].deps,deps)){const before=slots[i];slots[i]={deps};queued.push(()=>{before?.cleanup?.();slots[i].cleanup=fn()})}},
 };
-const hook=load('src/hooks/useRestrictedSnapshot.ts',{'react':react,'../services/client-read-cache.service':{getClientCacheGeneration:()=>generation},'../lib/client-diagnostics':{devWarn(){}}}).useRestrictedSnapshot;
+const hook=load('experiments/offline-powersync/legacy-ui/useRestrictedSnapshot.ts',{'react':react,'../../../src/services/client-read-cache.service':{getClientCacheGeneration:()=>generation},'../../../src/lib/client-diagnostics':{devWarn(){}}}).useRestrictedSnapshot;
 const read=id=>new Promise(resolve=>reads.push({id,resolve}));
 const subscribe=(id,listener)=>{const entry={id,listener,active:true};subscribers.push(entry);return()=>entry.active=false;};
 const observe=(id,resource='')=>{at=0;const v=hook(id,read,subscribe,resource);queued.splice(0).forEach(fn=>fn());return v;};

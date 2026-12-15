@@ -16,6 +16,7 @@ import { devWarn } from '../../lib/client-diagnostics';
 import { clientReadKeys, readClientResource } from '../../services/client-read-cache.service';
 import { getCachedMyPracticeActivity, getMyPracticeActivity, saveMyPracticeSession, type PracticeActivitySnapshot } from '../../services/practice.service';
 import { DEFAULT_PRACTICE_TARGET_DAYS, getPracticeGoalProgress, getPracticeTargetDays, togglePracticeTargetDay, type PracticeTargetDay } from '../../services/practice-goal-preference.service';
+import { beginOfflinePractice, queueOfflinePractice, type OfflinePracticeSubmission } from '../../services/practice-capture.service';
 import { getProgramEnrollmentDogName } from '../../services/programs.service';
 import type { PracticeDifficulty, ProgramEnrollmentWithDetails } from '../../types/app.types';
 import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
@@ -51,7 +52,7 @@ function currentWeekDays(completedAtValues: string[], now = new Date()) {
 }
 
 export default function PracticeActivityScreen() {
-  const { user, role, isAdmin } = useSession();
+  const { user, role, isAdmin, localReadOnly } = useSession();
   const [storedActivity, setActivity] = useState<PracticeActivitySnapshot | null>(null);
   const [storedActiveProgram, setActiveProgram] = useState<ProgramEnrollmentWithDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -67,6 +68,8 @@ export default function PracticeActivityScreen() {
   const [storedTargetDays, setTargetDays] = useState<PracticeTargetDay[]>(DEFAULT_PRACTICE_TARGET_DAYS);
   const [savingTarget, setSavingTarget] = useState(false);
   const loadRunRef = useRef(0);
+  const saveLock = useRef(false);
+  const localSubmission = useRef<OfflinePracticeSubmission | null>(null);
   const userId = user?.id ?? '';
   const activeUserIdRef = useRef(userId);
   activeUserIdRef.current = userId;
@@ -199,6 +202,7 @@ export default function PracticeActivityScreen() {
 
   function openPractice() {
     if (!activeProgram || loading || error || !currentUserReady) return;
+    localSubmission.current = null;
     setStartedAt(new Date().toISOString());
     setDifficulty(null);
     setNote('');
@@ -206,10 +210,18 @@ export default function PracticeActivityScreen() {
   }
 
   async function savePractice() {
-    if (!user || !currentUserReady || loading || error || !activeProgram || !startedAt || !difficulty) return;
+    if (!user || !currentUserReady || loading || error || !activeProgram || !startedAt || !difficulty || saveLock.current) return;
+    saveLock.current = true;
     try {
       setSaving(true);
-      const result = await saveMyPracticeSession({
+      const result = localReadOnly || localSubmission.current ? await (async () => {
+        const existing = localSubmission.current;
+        const submission = existing ?? { ...beginOfflinePractice(user.id, activeProgram.enrollment.id), startedAt, completedAt: new Date().toISOString(), difficulty, note };
+        if (submission.userId !== user.id || submission.enrollmentId !== activeProgram.enrollment.id) throw new Error('La cuenta o inscripción cambió.');
+        localSubmission.current = submission;
+        await queueOfflinePractice(submission);
+        return { syncStatus: 'pending' as const };
+      })() : await saveMyPracticeSession({
         userId: user.id,
         enrollmentId: activeProgram.enrollment.id,
         dogId: activeProgram.enrollment.dog_id ?? null,
@@ -219,6 +231,7 @@ export default function PracticeActivityScreen() {
         note,
       });
       if (activeUserIdRef.current !== user.id) return;
+      localSubmission.current = null;
       setModalOpen(false);
       await load();
       if (activeUserIdRef.current !== user.id) return;
@@ -230,6 +243,7 @@ export default function PracticeActivityScreen() {
       devWarn('practice-activity: could not save practice.', cause);
       if (activeUserIdRef.current === user.id) showPlatformDialog('No pudimos guardar', 'La práctica no se registró. Intenta de nuevo.');
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   }

@@ -31,7 +31,7 @@ for (const token of [
   }
 }
 for (const token of [
-  'restoreReadOnlyOfflineShell', 'readCachedProfile(stored.id)',
+  'restoreLocalCustomerIdentity', 'readCachedProfile(stored.id)',
   'setOfflineUser(stored)', 'setIsOfflineFallback(true)', 'clearVerifiedLocalUser()',
 ]) {
   if (!read('src/hooks/useSession.tsx').includes(token)) {

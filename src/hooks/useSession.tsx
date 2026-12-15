@@ -39,6 +39,7 @@ type SessionContextValue = {
   profile: UserProfile | null;
   role: AppRole | null;
   loading: boolean;
+  localIdentityReady: boolean;
   startupError: string | null;
   usingCachedProfile: boolean;
   lastProfileSyncAt: string | null;
@@ -77,6 +78,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const [offlineUser, setOfflineUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  // Initial disk-only check; never wait for Auth/network to choose the first view.
+  const [localIdentityReady, setLocalIdentityReady] = useState(Platform.OS === 'web');
   const [startupError, setStartupError] = useState<string | null>(null);
   const [usingCachedProfile, setUsingCachedProfile] = useState(false);
   const [lastProfileSyncAt, setLastProfileSyncAt] = useState<string | null>(null);
@@ -94,7 +97,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const signingOutRef = useRef(false);
   const logoutAccountRef = useRef<string | null>(null);
 
-  // The local identity only enables cached read-only views; all server requests
+  // The verified local customer identity enables the original navigation and authorized local reads; all server requests
   // still rely on Supabase Auth's real session and RLS.
   const user = session?.user ?? (isOfflineFallback ? offlineUser : null);
   // Cached profile is presentation-only and must belong to the active identity.
@@ -177,7 +180,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     } catch (error) {
       if (current()) {
         // A verified customer who loses connectivity during a running session
-        // can return to the same restricted local shell as a cold launch.
+        // can retain the same navigation using the protected local customer grant.
         // Never derive the grant from the cached profile alone.
         if (Platform.OS !== 'web' && isCustomerRole(matchingProfile?.role) && isLikelyNetworkError(error)) {
           const grant = await readVerifiedLocalUser();
@@ -261,7 +264,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
       const eventGeneration = authEventAttemptRef.current;
       const current = () => isMounted && startupRunRef.current === runId && authEventAttemptRef.current === eventGeneration && !signingOutRef.current;
-      async function restoreReadOnlyOfflineShell(): Promise<boolean> {
+      async function restoreLocalCustomerIdentity(): Promise<boolean> {
         if (Platform.OS === 'web') return false;
         const grant = await readVerifiedLocalUser();
         if (!grant || !current()) return false;
@@ -278,7 +281,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
         setLoading(false);
         return true;
       }
-      const openedLocally = await restoreReadOnlyOfflineShell();
+      const openedLocally = await restoreLocalCustomerIdentity();
+      if (isMounted && startupRunRef.current === runId) setLocalIdentityReady(true);
       if (!current()) return;
       if (!openedLocally) { setOfflineUser(null); setProfile(null); setUsingCachedProfile(true); setIsOfflineFallback(false); }
 
@@ -403,6 +407,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
     const { data: listener } = subscribeToAuthState((event, nextSession) => {
       if (!isMounted || event === 'INITIAL_SESSION' || signingOutRef.current) return;
+      // A real auth event supersedes the pending disk identity check.
+      setLocalIdentityReady(true);
 
       if (!nextSession?.user) {
         authEventAttemptRef.current += 1;
@@ -652,6 +658,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       profile: matchingProfile,
       role,
       loading,
+      localIdentityReady,
       startupError,
       usingCachedProfile,
       lastProfileSyncAt,
@@ -682,6 +689,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       profile,
       role,
       loading,
+      localIdentityReady,
       startupError,
       usingCachedProfile,
       lastProfileSyncAt,

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { ucapsaBrand } from '../../constants/brand';
-import { useRestrictedSnapshot } from '../../hooks/useRestrictedSnapshot';
-import { readClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
-import { getProgramEnrollmentDogName } from '../../services/programs.domain';
-import { beginOfflinePractice, localPracticePrograms, queueOfflinePractice, type OfflinePracticeDraft, type OfflinePracticeSubmission } from '../../services/practice-capture.service';
-import { devWarn } from '../../lib/client-diagnostics';
-import type { PracticeDifficulty } from '../../types/app.types';
+import { ucapsaBrand } from '../../../src/constants/brand';
+import { useRestrictedSnapshot } from './useRestrictedSnapshot';
+import { readClientPrograms, subscribeClientPrograms } from '../../../src/services/client-programs.repository';
+import { getProgramEnrollmentDogName } from '../../../src/services/programs.domain';
+import { beginOfflinePractice, localPracticePrograms, queueOfflinePractice, type OfflinePracticeDraft, type OfflinePracticeSubmission } from '../../../src/services/practice-capture.service';
+import { devWarn } from '../../../src/lib/client-diagnostics';
+import type { PracticeDifficulty } from '../../../src/types/app.types';
 
 export function LocalPracticeCapture({userId}:{userId:string}) {
   const snapshot = useRestrictedSnapshot(userId,readClientPrograms,subscribeClientPrograms);

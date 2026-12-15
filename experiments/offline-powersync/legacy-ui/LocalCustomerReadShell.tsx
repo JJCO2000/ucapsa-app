@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { ucapsaBrand } from '../../constants/brand';
-import { readHomeCache, type HomeReadCache } from '../../services/home-cache.service';
-import { readAttendanceOutboxStrict, subscribeAttendanceOutbox, type PendingAttendanceOperation } from '../../services/attendance-outbox.service';
-import { Screen } from '../ui/Screen';
+import { ucapsaBrand } from '../../../src/constants/brand';
+import { readHomeCache, type HomeReadCache } from '../../../src/services/home-cache.service';
+import { readAttendanceOutboxStrict, subscribeAttendanceOutbox, type PendingAttendanceOperation } from '../../../src/services/attendance-outbox.service';
+import { Screen } from '../../../src/components/ui/Screen';
 import { LocalCustomerReadSections, type RestrictedSection } from './LocalCustomerReadSections';
-import { readClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
-import { getCachedMyMemberVisits, subscribeMyMemberVisits } from '../../services/client-activity.service';
-import { isOfflineDataStale, OFFLINE_STALE_AFTER_MS } from '../../utils/offline-freshness';
+import { readClientPrograms, subscribeClientPrograms } from '../../../src/services/client-programs.repository';
+import { getCachedMyMemberVisits, subscribeMyMemberVisits } from '../../../src/services/client-activity.service';
+import { isOfflineDataStale, OFFLINE_STALE_AFTER_MS } from '../../../src/utils/offline-freshness';
 
 // Restricted account shell: local-only read sections and dedicated deferred attendance capture.
 export function LocalCustomerReadShell({ userId, onRetry, onSignOut, onAttendance }: {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { getClientCacheGeneration } from '../services/client-read-cache.service';
-import { devWarn } from '../lib/client-diagnostics';
+import { getClientCacheGeneration } from '../../../src/services/client-read-cache.service';
+import { devWarn } from '../../../src/lib/client-diagnostics';
 
 type ScopedSnapshot = {scope:string;saved_at:string;legacy?:boolean};
 // Local-only observer used by the verified restricted shell. No network calls,

@@ -81,7 +81,7 @@ async function run() {
   const pending=deferred();
   const make=()=>{
     return makeSave({
-      user,currentUserReady:true,loading:false,error:null,
+      user,currentUserReady:true,loading:false,error:null,localReadOnly:false,saveLock:{current:false},localSubmission:{current:null},
       activeProgram:{enrollment:{id:'enrollment-a',dog_id:'dog-a'}},
       startedAt:'2026-10-24T12:00:00Z',difficulty:'easy',note:'',
       activeUserIdRef,
@@ -100,6 +100,28 @@ async function run() {
     assert.equal(state.alerts.length,1);
     assert.equal(state.alerts[0][0],'Práctica guardada');
     assert.equal(state.loads,1);
+  }
+  // The original screen must use the verified local capture, not the remote save,
+  // with a stable operation across a disk failure and synchronous double tap.
+  {
+    const user={id:'account-a'}, localSubmission={current:null}, saveLock={current:false};
+    const requests=[], messages=[], attempts=[];
+    const run=makeSave({
+      user,currentUserReady:true,loading:false,error:null,localReadOnly:true,saveLock,localSubmission,
+      activeProgram:{enrollment:{id:'enrollment-a',dog_id:'dog-a'}},startedAt:'2026-10-24T12:00:00Z',
+      difficulty:'easy',note:'',activeUserIdRef:{current:user.id},setSaving:()=>{},setModalOpen:()=>{},
+      beginOfflinePractice:()=>({userId:user.id,enrollmentId:'enrollment-a',clientEventId:'stable',generation:0}),
+      queueOfflinePractice:input=>{attempts.push(input);const d=deferred();requests.push(d);return d.promise;},
+      saveMyPracticeSession:()=>{throw Error('local-only save called network');},load:async()=>{},
+      showPlatformDialog:(...args)=>messages.push(args),devWarn:()=>{},
+    });
+    let first=run();await run();assert.equal(requests.length,1);
+    requests[0].reject(Error('disk full'));await first;
+    assert.equal(localSubmission.current.clientEventId,'stable');
+    first=run();assert.equal(attempts[0],attempts[1]);
+    requests[1].resolve();await first;
+    assert.equal(localSubmission.current,null);
+    assert.equal(messages.at(-1)[0],'Práctica guardada en el dispositivo');
   }
   assert.ok(source.includes("import { showPlatformDialog } from '../../utils/staff-dialog'"));
   assert.ok(!source.includes('Alert.alert('), 'Do not use native-only alerts on web');

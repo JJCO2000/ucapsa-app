@@ -1,12 +1,10 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 import { OfflinePreviewPanel } from '../../experiments/offline-powersync/OfflinePreviewPanel';
 
 import { PreregistrationLinkPrompt } from '../components/domain/PreregistrationLinkPrompt';
-import { AttendanceScanner } from '../components/attendance/AttendanceScanner';
-import { LocalCustomerReadShell } from '../components/layout/LocalCustomerReadShell';
 import { PublicStartupShell } from '../components/layout/PublicStartupShell';
 import { WebAppShell } from '../components/layout/WebAppShell';
 import { LoadingScreen } from '../components/ui/LoadingScreen';
@@ -21,9 +19,7 @@ import { subscribeToNetworkRecovery } from '../services/network-recovery.service
 import { flushPendingClientWrites, warmClientOfflineData } from '../services/client-offline-sync.service';
 
 function RootNavigator() {
-  const { loading, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback, localReadOnly, usingCachedProfile, signOut } = useSession();
-  const [scannerAccount, setScannerAccount] = useState<string | null>(null);
-  useEffect(() => { if (scannerAccount && (scannerAccount !== user?.id || isStaff)) setScannerAccount(null); }, [scannerAccount, user?.id, isStaff]);
+  const { loading, localIdentityReady, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback, localReadOnly, usingCachedProfile, signOut } = useSession();
   const appStateRef = useRef(AppState.currentState);
   useNotificationNavigation(!loading && !startupError && !isOfflineFallback && Boolean(user) && !usingCachedProfile && !localReadOnly && (!isStaff || isTrainer));
 
@@ -65,36 +61,29 @@ function RootNavigator() {
     return () => { scheduler.stop(); subscription.remove(); unsubscribeNetwork(); unsubscribeOutbox(); };
   }, [isOfflineFallback, isStaff, loading, startupError, user, usingCachedProfile, localReadOnly]);
 
-  // During local customer-only access or unverified profile, never mount
-  // private routes, preregistration, payments or privileged UI.
-  if (Platform.OS !== 'web' && user && !isStaff && scannerAccount === user.id && (localReadOnly || (!loading && !startupError && !usingCachedProfile && !isOfflineFallback))) {
-    return <AttendanceScanner key={user.id} screenFocused onBack={() => setScannerAccount(null)} onRetry={retryStartup} />;
-  }
-  if (Platform.OS !== 'web' && localReadOnly && user) {
-    return <LocalCustomerReadShell key={user.id} userId={user.id} onRetry={retryStartup} onSignOut={signOut} onAttendance={() => setScannerAccount(user.id)} />;
-  }
-  if (Platform.OS !== 'web' && user && (usingCachedProfile || isOfflineFallback)) {
-    return <PublicStartupShell startupError="Confirma tu cuenta para continuar." onRetry={retryStartup} onSignOut={() => void signOut().catch(error => devWarn('Could not sign out.', error))} />;
-  }
-
-  // Native public content opens immediately; keep the actual router gated until
-  // the identity is resolved. Browser staff authentication keeps its existing gate.
-  if (Platform.OS !== 'web' && (loading || startupError)) {
-    return <PublicStartupShell startupError={startupError} onRetry={retryStartup} />;
-  }
-
-  if (loading) {
-    return <LoadingScreen message="Preparando UCAPSA..." />;
-  }
-
-  if (startupError) {
-    return <LoadingScreen message={startupError} onRetry={retryStartup} />;
+  // A verified, account-bound local customer grant may render the same router.
+  // This is presentation continuity, not remote authorization. Session recovery
+  // and server-side authorization still control synchronization and privileged
+  // operations. Unknown identities and unverified staff fail closed as before.
+  const hasLocalCustomerAccess = Platform.OS !== 'web' && Boolean(user) && !isStaff && localReadOnly && !startupError;
+  if (!hasLocalCustomerAccess) {
+    // Do not flash the public shell while the protected local identity is being
+    // read from disk. This wait is local only, not a server/session refresh.
+    if (Platform.OS !== 'web' && !localIdentityReady) return <LoadingScreen message="Preparando UCAPSA..." />;
+    if (Platform.OS !== 'web' && user && (usingCachedProfile || isOfflineFallback)) {
+      return <PublicStartupShell startupError="Confirma tu cuenta para continuar." onRetry={retryStartup} onSignOut={() => void signOut().catch(error => devWarn('Could not sign out.', error))} />;
+    }
+    if (Platform.OS !== 'web' && (loading || startupError)) {
+      return <PublicStartupShell startupError={startupError} onRetry={retryStartup} />;
+    }
+    if (loading) return <LoadingScreen message="Preparando UCAPSA..." />;
+    if (startupError) return <LoadingScreen message={startupError} onRetry={retryStartup} />;
   }
 
   return (
     <WebAppShell>
       <Stack screenOptions={{ headerShown: false }} />
-      <PreregistrationLinkPrompt />
+      {!hasLocalCustomerAccess && !usingCachedProfile && !isOfflineFallback ? <PreregistrationLinkPrompt /> : null}
     </WebAppShell>
   );
 }

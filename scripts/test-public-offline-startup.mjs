@@ -59,19 +59,16 @@ assert.ok(textOf(tree).includes('sin conexión'));
 let state, platform;
 const noop = () => {};
 const native = { AppState: { currentState: 'active' }, Platform: {get OS(){return platform;}} };
-let scannerAccount=null;
 const root = load('src/app/_layout.tsx', {
   'expo-router': {Stack:'Stack'}, 'expo-status-bar':{StatusBar:'StatusBar'},
   '../../experiments/offline-powersync/OfflinePreviewPanel':{OfflinePreviewPanel:'OfflinePreviewPanel'},
-  'react': {useEffect:noop,useState:()=>[scannerAccount,v=>{scannerAccount=v}],useRef:value=>({current:value})}, 'react-native':native,
+  'react': {useEffect:noop,useRef:value=>({current:value})}, 'react-native':native,
   '../components/domain/PreregistrationLinkPrompt':{PreregistrationLinkPrompt:'PreregistrationLinkPrompt'},
   '../components/layout/PublicStartupShell':{PublicStartupShell},
-  '../components/attendance/AttendanceScanner':{AttendanceScanner:'AttendanceScanner'},
   'expo-network':{},
   '../services/foreground-sync.service':{},
   '../services/attendance-outbox.service':{subscribeAttendanceOutbox:()=>noop},
   '../services/network-recovery.service':{subscribeToNetworkRecovery:()=>noop},
-  '../components/layout/LocalCustomerReadShell':{LocalCustomerReadShell:'LocalCustomerReadShell'},
   '../components/layout/WebAppShell':{WebAppShell:'WebAppShell'},
   '../components/ui/LoadingScreen':{LoadingScreen:'LoadingScreen'},
   '../lib/client-diagnostics':{devWarn:noop},
@@ -86,7 +83,7 @@ const root = load('src/app/_layout.tsx', {
 for (platform of ['android','ios','web']) {
   for (const [loading,startupError] of [[true,null],[false,'timeout'],[false,null]]) {
     // Even a stale privileged role must not open the router during the gate.
-    state = {loading,startupError,retryStartup:onRetry,user:{id:'synthetic'},isStaff:true,isTrainer:false,isOfflineFallback:false};
+    state = {loading,localIdentityReady:true,startupError,retryStartup:onRetry,user:{id:'synthetic'},isStaff:true,isTrainer:false,isOfflineFallback:false};
     const actual = root();
     if (loading || startupError) {
       assert.equal(actual.type, platform === 'web' ? 'LoadingScreen' : PublicStartupShell);
@@ -97,16 +94,54 @@ for (platform of ['android','ios','web']) {
     }
   }
 }
-platform='android';
-state={loading:false,startupError:null,retryStartup:onRetry,user:{id:'customer'},isStaff:false,isTrainer:false,isOfflineFallback:true,localReadOnly:true,usingCachedProfile:true};
-assert.equal(root().type,'LocalCustomerReadShell');
-root().props.onAttendance();
-assert.equal(root().type,'AttendanceScanner');
-state={...state,localReadOnly:false,usingCachedProfile:false,isOfflineFallback:false};
-assert.equal(root().type,'AttendanceScanner','do not close camera on reconnect');
-root().props.onBack();
-assert.equal(root().type,'WebAppShell');
-state={...state,user:{id:'staff'},isStaff:true,localReadOnly:false,isOfflineFallback:true,usingCachedProfile:true};
-assert.equal(root().type,PublicStartupShell);
-assert.ok(!flatten(root()).some(n=>n.type==='Stack'));
-console.log('PASS: native public startup catalog, expand/collapse, retry, no private router while identity unresolved, web unchanged.');
+// Same original navigator during local startup, loss of network and recovery.
+// A JSX test double checks component identity, not a physical Android renderer.
+for (platform of ['android','ios']) {
+  const verified={loading:false,localIdentityReady:true,startupError:null,retryStartup:onRetry,user:{id:'customer'},isStaff:false,isTrainer:false,isOfflineFallback:false,localReadOnly:false,usingCachedProfile:false};
+  state={...verified,user:null,loading:true,localIdentityReady:false};
+  assert.equal(root().type,'LoadingScreen','disk identity resolution must not flash public alternative');
+  state=verified;
+  const online=root();
+  assert.equal(online.type,'WebAppShell');
+  const originalStack=flatten(online).find(n=>n.type==='Stack');
+  assert.ok(originalStack);
+  for (const loading of [false,true]) {
+    state={...verified,loading,isOfflineFallback:true,localReadOnly:true,usingCachedProfile:true};
+    const offline=root();
+    assert.equal(offline.type,online.type);
+    assert.deepEqual(flatten(offline).find(n=>n.type==='Stack'),originalStack);
+    assert.ok(!flatten(offline).some(n=>n.type==='PreregistrationLinkPrompt'));
+  }
+  state=verified;
+  assert.deepEqual(flatten(root()).find(n=>n.type==='Stack'),originalStack);
+  // A cached profile alone, a missing identity, or stale staff privileges
+  // do not constitute a verified local customer grant.
+  for (const patch of [
+    {localReadOnly:false}, {user:null,loading:true}, {isStaff:true}, {startupError:'revoked'},
+  ]) {
+    state={...verified,isOfflineFallback:true,usingCachedProfile:true,localReadOnly:true,...patch};
+    const result=root();
+    assert.equal(result.type,PublicStartupShell);
+    assert.ok(!flatten(result).some(n=>n.type==='Stack'));
+  }
+}
+// Exercise the real tab layout for both customer roles, not merely the root.
+const Tabs = Object.assign(() => null, {Screen:'TabScreen'});
+const tabLayout = load('src/app/(tabs)/_layout.tsx', {
+  '@expo/vector-icons/MaterialIcons':'Icon', 'expo-router':{Tabs,Slot:'Slot'},
+  'react-native':{...native,View:'View'}, 'react-native-safe-area-context':{useSafeAreaInsets:()=>({bottom:20})},
+  '../../constants/brand':brand, '../../constants/ucapsaFormats':{resolveUcapsaFormat:({role})=>({key:role,accent:'red'})},
+  '../../hooks/useSession':{useSession:()=>state},
+  '../../hooks/useMemberAppearance':{useMemberAppearance:()=>({memberTheme:'default'})},
+}).default;
+for (platform of ['android','ios']) for (const role of ['client','member']) {
+  state={user:{id:'customer'},role,isStaff:false,isAdmin:false,isTrainer:false,localReadOnly:false};
+  const visible=()=>flatten(tabLayout()).filter(n=>n.type==='TabScreen'&&n.props.options.href!==null).map(n=>[n.props.name,n.props.options.title,n.props.options.href]);
+  const online=visible();
+  assert.deepEqual(online.map(n=>n[0]),['home','classes','calendar','dog','profile']);
+  state={...state,localReadOnly:true,isOfflineFallback:true,usingCachedProfile:true};
+  assert.deepEqual(visible(),online);
+  state={...state,localReadOnly:false,isOfflineFallback:false,usingCachedProfile:false};
+  assert.deepEqual(visible(),online);
+}
+console.log('PASS: native public startup, original customer navigator online/offline/reconnect, no unverified private router, web unchanged.');

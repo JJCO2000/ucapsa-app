@@ -112,13 +112,13 @@ const react={
 };
 const jsx=(type,props)=>({type,props});
 let submitted=[],failure=true;
-const form=load('src/components/layout/LocalPracticeCapture.tsx',{
+const form=load('experiments/offline-powersync/legacy-ui/LocalPracticeCapture.tsx',{
  react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},
  'react-native':{Pressable:'Pressable',Text:'Text',TextInput:'TextInput',View:'View',StyleSheet:{create:x=>x}},
- '../../constants/brand':{ucapsaBrand:{colors:{}}},'../../hooks/useRestrictedSnapshot':{useRestrictedSnapshot:()=>({scope:'A',data:[row]})},
- '../../services/client-programs.repository':{},'../../services/programs.domain':load('src/services/programs.domain.ts'),
- '../../services/practice-capture.service':{...capture,queueOfflinePractice:async input=>{submitted.push(input);if(failure)throw Error('disk full')}},
- '../../lib/client-diagnostics':diag,
+ '../../../src/constants/brand':{ucapsaBrand:{colors:{}}},'./useRestrictedSnapshot':{useRestrictedSnapshot:()=>({scope:'A',data:[row]})},
+ '../../../src/services/client-programs.repository':{},'../../../src/services/programs.domain':load('src/services/programs.domain.ts'),
+ '../../../src/services/practice-capture.service':{...capture,queueOfflinePractice:async input=>{submitted.push(input);if(failure)throw Error('disk full')}},
+ '../../../src/lib/client-diagnostics':diag,
 }).LocalPracticeCapture;
 const nodes=v=>Array.isArray(v)?v.flatMap(nodes):v?.props?[v,...nodes(v.props.children)]:[];
 const label=v=>Array.isArray(v)?v.map(label).join(''):v?.props?label(v.props.children):typeof v==='string'?v:'';
