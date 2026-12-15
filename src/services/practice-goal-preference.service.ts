@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 
@@ -7,7 +7,7 @@ export type PracticeTargetDay = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 export const DEFAULT_PRACTICE_TARGET_DAYS: PracticeTargetDay[] = [1, 2, 3, 4, 5];
 
 function key(userId: string) {
-  return `ucapsa:practice-target-days:${userId}`;
+  return storageKeys.practiceTargetDays(userId);
 }
 
 function normalize(value: unknown): PracticeTargetDay[] {
@@ -18,7 +18,7 @@ function normalize(value: unknown): PracticeTargetDay[] {
 
 export async function getPracticeTargetDays(userId: string): Promise<PracticeTargetDay[]> {
   try {
-    const raw = await AsyncStorage.getItem(key(userId));
+    const raw = await LocalStorage.getItem(key(userId));
     if (!raw) return DEFAULT_PRACTICE_TARGET_DAYS;
     return normalize(JSON.parse(raw));
   } catch (error) {
@@ -29,7 +29,7 @@ export async function getPracticeTargetDays(userId: string): Promise<PracticeTar
 
 export async function savePracticeTargetDays(userId: string, days: PracticeTargetDay[]): Promise<PracticeTargetDay[]> {
   const normalized = normalize(days);
-  await AsyncStorage.setItem(key(userId), JSON.stringify(normalized));
+  await LocalStorage.setItem(key(userId), JSON.stringify(normalized));
   return normalized;
 }
 
@@ -73,3 +73,4 @@ export function getPracticeGoalProgress(completedAtValues: string[], targetDays:
     targetCount: Math.max(1, targetDays.length),
   };
 }
+

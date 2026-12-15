@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { isProgramCompletionAchievementCode } from '../constants/programCompletion';
 import { devWarn } from '../lib/client-diagnostics';
@@ -16,7 +16,6 @@ type AchievementCachePayload = {
   items: AchievementWithState[];
 };
 
-const ACHIEVEMENT_CACHE_PREFIX = 'ucapsa:achievements:v2:';
 const memoryCache = new Map<string, AchievementWithState[]>();
 
 function achievementScopeKey(userId: string, dogId: string | null) {
@@ -24,7 +23,7 @@ function achievementScopeKey(userId: string, dogId: string | null) {
 }
 
 function achievementCacheKey(userId: string, dogId: string | null) {
-  return `${ACHIEVEMENT_CACHE_PREFIX}${achievementScopeKey(userId, dogId)}`;
+  return storageKeys.achievement(userId, dogId);
 }
 
 function isCachedAchievementArray(value: unknown): value is AchievementWithState[] {
@@ -59,7 +58,7 @@ export async function persistAchievementCache(
   };
 
   try {
-    await AsyncStorage.setItem(achievementCacheKey(userId, dogId), JSON.stringify(payload));
+    await LocalStorage.setItem(achievementCacheKey(userId, dogId), JSON.stringify(payload));
   } catch (error) {
     devWarn('Could not persist achievement cache.', error);
   }
@@ -76,7 +75,7 @@ async function getCachedAchievements(
 
   const key = achievementCacheKey(userId, dogId);
   try {
-    const raw = await AsyncStorage.getItem(key);
+    const raw = await LocalStorage.getItem(key);
     if (!raw || getClientCacheGeneration(userId)!==generation) return null;
 
     const parsed = JSON.parse(raw) as Partial<AchievementCachePayload>;
@@ -87,7 +86,7 @@ async function getCachedAchievements(
       || !isCachedAchievementArray(parsed.items)
       || parsed.items.some(item=>item.achievement && (item.achievement.user_id!==userId || (dogId!==null && item.achievement.dog_id!==dogId)))
     ) {
-      await AsyncStorage.removeItem(key);
+      await LocalStorage.removeItem(key);
       return null;
     }
 
@@ -141,12 +140,13 @@ export async function clearAchievementCacheForUser(userId: string) {
   }
 
   try {
-    const keys = await AsyncStorage.getAllKeys();
+    const keys = await LocalStorage.getAllKeys();
     const matchingKeys = keys.filter((key) =>
-      key.startsWith(`${ACHIEVEMENT_CACHE_PREFIX}${userId}:`),
+      key.startsWith(storageKeys.achievementPrefix(userId)),
     );
-    if (matchingKeys.length > 0) await AsyncStorage.multiRemove(matchingKeys);
+    if (matchingKeys.length > 0) await LocalStorage.multiRemove(matchingKeys);
   } catch (error) {
     devWarn('Could not clear achievement cache.', error);
   }
 }
+

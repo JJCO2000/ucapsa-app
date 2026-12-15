@@ -1,10 +1,10 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { supabase } from '../lib/supabase';
 import { devWarn } from '../lib/client-diagnostics';
 import type { NotificationPreferences, NotificationToken } from '../types/app.types';
 
-const STORED_EXPO_PUSH_TOKEN_KEY = 'ucapsa:expoPushToken';
+const STORED_EXPO_PUSH_TOKEN_KEY = storageKeys.expoPushToken;
 
 export const DEFAULT_NOTIFICATION_PREFERENCES = {
   enabled: false,
@@ -114,12 +114,12 @@ export async function registerExpoPushToken(input: RegisterExpoPushTokenInput): 
   const row = Array.isArray(data) ? data[0] : data;
   if (!row) throw new Error('No se pudo registrar el dispositivo.');
 
-  await AsyncStorage.setItem(STORED_EXPO_PUSH_TOKEN_KEY, input.expoPushToken);
+  await LocalStorage.setItem(STORED_EXPO_PUSH_TOKEN_KEY, input.expoPushToken);
   return normalizeToken(row);
 }
 
 export async function getStoredExpoPushToken() {
-  return AsyncStorage.getItem(STORED_EXPO_PUSH_TOKEN_KEY);
+  return LocalStorage.getItem(STORED_EXPO_PUSH_TOKEN_KEY);
 }
 
 export async function disableStoredExpoPushToken(): Promise<void> {
@@ -131,5 +131,6 @@ export async function disableStoredExpoPushToken(): Promise<void> {
   });
 
   if (error) throw error;
-  await AsyncStorage.removeItem(STORED_EXPO_PUSH_TOKEN_KEY);
+  await LocalStorage.removeItem(STORED_EXPO_PUSH_TOKEN_KEY);
 }
+

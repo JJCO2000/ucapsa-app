@@ -20,7 +20,8 @@ for (const file of roots.flatMap((root) => walk(root))) {
     /\bsupabase\.(?:from|rpc|auth|storage)\b/.test(text) ||
     /\bcreateClient\s*\(/.test(text) ||
     /@react-native-async-storage\/async-storage/.test(text) ||
-    /\bAsyncStorage\./.test(text)
+    /\b(?:AsyncStorage|LocalStorage)\./.test(text) ||
+    /(?:from|require\()\s*['"][^'"]*offline\/local-storage['"]/.test(text)
   ) {
     violations.push(file);
   }
@@ -37,3 +38,4 @@ if (!pkg.includes('"check:app-data-boundary"')) {
 }
 
 console.log('UCAPSA app/hooks -> service/data boundary (remote + local persistence): PASS');
+

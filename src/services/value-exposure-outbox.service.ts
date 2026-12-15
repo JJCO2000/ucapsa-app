@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 import { supabase } from '../lib/supabase';
@@ -28,12 +28,11 @@ export type ValueExposureSyncResult = {
   networkFailure?: boolean;
 };
 
-const VALUE_EXPOSURE_OUTBOX_PREFIX = 'ucapsa:value-exposure-outbox:v1:';
 const serializeMutation = createKeyedMutationSerializer();
 const coalesceValueExposureSync = createKeyedInFlightCoalescer<ValueExposureSyncResult>();
 
 function key(userId: string) {
-  return `${VALUE_EXPOSURE_OUTBOX_PREFIX}${userId}`;
+  return storageKeys.valueExposureOutbox(userId);
 }
 
 function mexicoCityDateKey(value: string) {
@@ -74,7 +73,7 @@ function isValidOperation(value: unknown, userId: string): value is PendingValue
 }
 
 async function readValueExposureOutboxStrict(userId: string): Promise<PendingValueExposure[]> {
-  const raw = await AsyncStorage.getItem(key(userId));
+  const raw = await LocalStorage.getItem(key(userId));
   if (!raw) return [];
 
   const parsed = JSON.parse(raw) as unknown;
@@ -98,10 +97,10 @@ export async function getPendingValueExposures(userId: string): Promise<PendingV
 
 async function writeOutbox(userId: string, items: PendingValueExposure[]) {
   if (items.length === 0) {
-    await AsyncStorage.removeItem(key(userId));
+    await LocalStorage.removeItem(key(userId));
     return;
   }
-  await AsyncStorage.setItem(key(userId), JSON.stringify(items));
+  await LocalStorage.setItem(key(userId), JSON.stringify(items));
 }
 
 async function discardValueExposure(userId: string, operationId: string) {
@@ -114,7 +113,7 @@ async function discardValueExposure(userId: string, operationId: string) {
 export async function clearValueExposureOutbox(userId: string): Promise<void> {
   await serializeMutation(userId, async () => {
     try {
-      await AsyncStorage.removeItem(key(userId));
+      await LocalStorage.removeItem(key(userId));
     } catch (error) {
       // No bloquear logout por un fallo local de telemetría.
       devWarn('Could not clear value-exposure outbox.', error);
@@ -221,3 +220,4 @@ export async function flushPendingValueExposures(userId: string): Promise<{
     pending: (await readValueExposureOutboxStrict(userId)).length,
   };
 }
+

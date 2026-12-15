@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { WEEKLY_PRACTICE_GOAL } from '../constants/practice';
 import { devWarn } from '../lib/client-diagnostics';
@@ -29,7 +29,6 @@ export type WeeklyPracticeSummary = {
   sessions: PracticeSession[];
 };
 
-const PRACTICE_ACTIVITY_CACHE_PREFIX = 'ucapsa:practice-activity:v1:';
 const serializeActivity = createKeyedMutationSerializer();
 const coalesceActivity = createKeyedInFlightCoalescer<PracticeActivitySnapshot>();
 const listeners = new Map<string, Set<() => void>>();
@@ -57,12 +56,12 @@ type PracticeActivityCache = {
 };
 
 function practiceActivityCacheKey(userId: string) {
-  return `${PRACTICE_ACTIVITY_CACHE_PREFIX}${userId}`;
+  return storageKeys.practiceActivity(userId);
 }
 
 async function readPracticeActivityCache(userId: string): Promise<PracticeActivityCache | null> {
   try {
-    const raw = await AsyncStorage.getItem(practiceActivityCacheKey(userId));
+    const raw = await LocalStorage.getItem(practiceActivityCacheKey(userId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PracticeActivityCache>;
     if (
@@ -88,7 +87,7 @@ async function writePracticeActivityCache(userId: string, entries: PracticeActiv
     entries, complete: true,
   };
   try {
-    await AsyncStorage.setItem(practiceActivityCacheKey(userId), JSON.stringify(payload));
+    await LocalStorage.setItem(practiceActivityCacheKey(userId), JSON.stringify(payload));
   } catch (error) {
     devWarn('Practice activity cache could not be written; retaining the previous snapshot.', error);
     throw error;
@@ -128,7 +127,7 @@ function mergeActivityEntries(
 
 export async function clearPracticeActivityCache(userId: string): Promise<void> {
   return serializeActivity(userId, async () => {
-    try { await AsyncStorage.removeItem(practiceActivityCacheKey(userId)); }
+    try { await LocalStorage.removeItem(practiceActivityCacheKey(userId)); }
     catch (error) { devWarn('Practice activity cache could not be cleared during logout.', error); }
   });
 }
@@ -271,3 +270,4 @@ export async function getMyWeeklyPracticeSummary(input?: {
     sessions,
   };
 }
+

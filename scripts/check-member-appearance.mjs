@@ -10,9 +10,9 @@ for (const theme of ['classic', 'red', 'blue', 'green']) {
 }
 assert.ok(formats.includes('getMemberThemeFormat(input.memberTheme ?? DEFAULT_MEMBER_THEME)'),
   'Member theme must not influence admin or trainer permissions.');
-assert.ok(storage.includes('@ucapsa/member-appearance/') && storage.includes('userId'),
+assert.ok(storage.includes('storageKeys.memberAppearance(userId)') && storage.includes('userId'),
   'A visual preference must be scoped to the local user.');
-assert.ok(storage.includes('AsyncStorage.setItem') && storage.includes('AsyncStorage.getItem'),
+assert.ok(storage.includes('LocalStorage.setItem') && storage.includes('LocalStorage.getItem'),
   'The visual preference must persist and restore.');
 assert.ok(appearance.includes('readMemberAppearance(userId)') && appearance.includes('saveMemberAppearance(userId, theme)'), 'Hook must call the service boundary.');
 assert.ok(read('src/app/_layout.tsx').includes('<MemberAppearanceProvider>'),
@@ -49,3 +49,4 @@ assert.ok(settings.includes('readClientMembershipSummary, subscribeClientMembers
 assert.ok(settings.includes('useCommittedClientResource(') && read('src/hooks/useCommittedClientResource.ts').includes('value.scope === userId'),
   'Appearance status may not carry over across accounts.');
 console.log('UCAPSA member appearance and six-character auth boundary: PASS');
+

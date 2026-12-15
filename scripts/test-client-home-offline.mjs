@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -48,7 +49,7 @@ console.log('PASS: original Home local identity, missing data without network wa
 // freshness timestamp, and removal through the shared cache generation boundary.
 function moduleFrom(path,modules) {
  const exports={};const js=ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
- vm.runInNewContext(js,{exports,Promise,Date,Error,Map,Set,JSON,require:n=>{assert.ok(n in modules,n);return modules[n];}});return exports;
+ vm.runInNewContext(js,{exports,Promise,Date,Error,Map,Set,JSON,require:n=>{if(n==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(n in modules,n);return modules[n];}});return exports;
 }
 const disk=new Map(),diag={devWarn(){}};let failDisk=false;
 const storage={getItem:async k=>disk.get(k)??null,setItem:async(k,v)=>{if(failDisk)throw Error('disk failure');disk.set(k,v);},getAllKeys:async()=>[...disk.keys()],multiRemove:async keys=>keys.forEach(k=>disk.delete(k)),removeItem:async k=>disk.delete(k)};
@@ -67,3 +68,4 @@ assert.equal(await homeCache.readCustomerValueSnapshotCache('B'),null);
 await cache.clearClientReadCache('A');assert.equal(await homeCache.readCustomerValueSnapshotCache('A'),null);
 assert.equal(await homeCache.writeCustomerValueSnapshotCache(old,generation),null);
 console.log('PASS: Home strict persistence, legacy migration, preserved freshness, logout clears both keys and rejects old generation');
+

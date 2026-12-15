@@ -87,7 +87,7 @@ must('src/screens/home/HomeExperienceScreen.tsx', /\/client\/dog-achievements\?d
 must('src/services/customer-value.service.ts', /sourceId: string \| null;\s*dogId: string \| null;\s*dogName: string \| null;/, 'El snapshot de Inicio dejó de conservar la identidad del perro en logros.');
 must('src/services/customer-value.service.ts', /dogId,\s*dogName:/, 'El snapshot de Inicio dejó de mapear el perro real del logro.');
 
-must('src/services/attendance-outbox.service.ts', /AsyncStorage/, 'El QR perdió la cola local persistente.');
+must('src/services/attendance-outbox.service.ts', /LocalStorage/, 'El QR perdió la cola local persistente.');
 must('src/services/attendance-sync.service.ts', /p_client_event_id/, 'El QR perdió la clave idempotente de sincronización.');
 must('src/services/attendance-sync.service.ts', /p_captured_at/, 'El QR dejó de conservar la hora real de captura offline.');
 for (const rel of ['src/services/attendance-outbox.service.ts', 'src/services/attendance-sync.service.ts']) {
@@ -206,4 +206,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log('SOURCE INTEGRITY OK: tipos, perros, rutas críticas, offline, jerarquía de información, colores SSOT, próxima sesión, pagos bancarios, UTF-8, textos y CLABE revisados.');
+
 

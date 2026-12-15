@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -5,7 +6,7 @@ import ts from 'typescript';
 function load(file, modules={}) {
   const exports={};
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController});
+  vm.runInNewContext(code,{exports,require:name=>{if(name==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController});
   return exports;
 }
 const disk=new Map(), keyed=load('src/utils/keyed-async.utils.ts'), complete=load('src/utils/complete-snapshot.utils.ts'), asyncUtils=load('src/utils/async.utils.ts');
@@ -49,3 +50,4 @@ const many=Array.from({length:9},(_,i)=>({enrollment:{id:'e'+i,user_id:'A',statu
 const bounded=load('src/services/client-rsvp-warm.service.ts',{'./client-programs.repository':{readClientPrograms:async()=>({data:many})},'./program-next-session.service':{readLocalNextProgramSessions:async(id,rows)=>({sessions:Object.fromEntries(rows.map(row=>[row.enrollment.id,{enrollmentId:row.enrollment.id,dateKey:date}]))})},'./client-class-rsvp.repository':{syncClientClassRsvp:async()=>{concurrent++;maxConcurrent=Math.max(maxConcurrent,concurrent);await Promise.resolve();concurrent--;total++;}},'./client-read-cache.service':cache});
 await bounded.warmNextClientClassRsvps('A');assert.equal(total,9);assert.equal(maxConcurrent,4);
 console.log('PASS: RSVP keyed offline reads, explicit null, account/date isolation, RPC receipt, disk failure, serialization, rejection, logout and bounded next-class warm');
+

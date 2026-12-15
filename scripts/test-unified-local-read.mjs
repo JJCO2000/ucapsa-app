@@ -54,8 +54,12 @@ globalThis.__ucapsaLocalReadTestStorage = {
   async multiRemove(keys) { keys.forEach(key => disk.delete(key)); }
 };
 try {
-  const cacheSource = source('src/services/client-read-cache.service.ts')
+  const keysUrl = dataUrl(source('src/services/offline/local-storage-keys.ts'));
+  const adapterSource = source('src/services/offline/local-storage.ts')
     .replace("'@react-native-async-storage/async-storage'", JSON.stringify(dataUrl('export default globalThis.__ucapsaLocalReadTestStorage;')))
+    .replace("'./local-storage-keys'", JSON.stringify(keysUrl));
+  const cacheSource = source('src/services/client-read-cache.service.ts')
+    .replace("'./offline/local-storage'", JSON.stringify(dataUrl(adapterSource)))
     .replace("'../lib/client-diagnostics'", JSON.stringify(dataUrl('export function devWarn() {}')))
     .replace("'../utils/keyed-async.utils'", JSON.stringify(keyedUrl));
   const cache = await import(dataUrl(cacheSource));
@@ -96,3 +100,4 @@ for (const name of ['achievements', 'announcements', 'calendar', 'class-rsvp',
   assert.equal((code.match(/supabase\.auth\.getSession\(/g) ?? []).length, 1);
 }
 console.log('PASS: unified account guard; no token, foreign account, auth error, invalid generation, delayed logout read, old schema vs new commit and legacy key isolation');
+

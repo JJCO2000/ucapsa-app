@@ -8,7 +8,7 @@ const offlineSync = fs.readFileSync('src/services/client-offline-sync.service.ts
 const pkg = fs.readFileSync('package.json', 'utf8');
 
 for (const token of [
-  'AsyncStorage',
+  'LocalStorage',
   'readAttendanceOutboxStrict',
   'getPendingAttendanceOperations',
   'replaceAttendanceOperation',
@@ -45,7 +45,7 @@ for (const token of [
   }
 }
 
-if (/AsyncStorage|createOfflineUuid/.test(sync)) {
+if (/AsyncStorage|LocalStorage|createOfflineUuid/.test(sync)) {
   throw new Error('Attendance sync must not own durable outbox persistence or ID generation.');
 }
 if (/from ['"]\.\/attendance-sync\.service['"]/.test(outbox)) {
@@ -88,3 +88,4 @@ if (!pkg.includes('"check:attendance-service-boundaries"')) {
 }
 
 console.log('UCAPSA attendance outbox/sync boundaries: PASS');
+

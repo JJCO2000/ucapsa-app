@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -15,7 +16,7 @@ const storage = {
 function load(file, modules={}) {
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const exports={};
-  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules, name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController,setInterval:()=>0,clearInterval:()=>{}});
+  vm.runInNewContext(code,{exports,require:name=>{if(name==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(name in modules, name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController,setInterval:()=>0,clearInterval:()=>{}});
   return exports;
 }
 const keyed=load('src/utils/keyed-async.utils.ts');
@@ -225,3 +226,4 @@ account=B;
 const mismatch=await coordinator.warmClientOfflineData(A);
 assert.equal(mismatch.attendanceWork,'awaiting_account');assert.equal(announcementsReads,2);
 console.log('PASS: lifecycle reads update with empty outbox, coalesced work, partial failure preserves local snapshot, account guard');
+

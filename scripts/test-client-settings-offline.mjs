@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -6,7 +7,7 @@ import ts from 'typescript';
 function load(path, modules, globals={}) {
   const exports={};
   const js=ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
-  vm.runInNewContext(js,{exports,Promise,Date,Error,Map,Set,JSON,require:n=>{assert.ok(n in modules,n);return modules[n];},...globals});
+  vm.runInNewContext(js,{exports,Promise,Date,Error,Map,Set,JSON,require:n=>{if(n==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(n in modules,n);return modules[n];},...globals});
   return exports;
 }
 const diag={devWarn(){}}, disk=new Map();
@@ -73,3 +74,4 @@ assert.ok(screen.includes('!deletionVerified || !canPerformRemoteAction()'));
 assert.ok(screen.includes('if (editing) return;'));
 assert.ok(screen.includes('isOfflineDataStale(lastProfileSyncAt)'));
 console.log('PASS: account settings local membership/status observation, known empty, strict persistence, coalescence, logout, late/foreign isolation; remote action and draft guards');
+

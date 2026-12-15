@@ -1,12 +1,12 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 import { devWarn } from '../lib/client-diagnostics';
 import type { User } from '@supabase/supabase-js';
 import type { AppRole } from '../types/app.types';
 import { offlineIdentityStorage } from './offline-identity-storage';
 
-const KEY = 'ucapsa.offline.customer.v2';
-const INSTALL_MARKER = 'ucapsa:offline-customer-install:v2';
-const LEGACY_KEY = 'ucapsa:offline-last-verified-user:v1';
+const KEY = storageKeys.identityGrant;
+const INSTALL_MARKER = storageKeys.identityInstallMarker;
+const LEGACY_KEY = storageKeys.legacyIdentity;
 type CustomerRole = Extract<AppRole, 'client' | 'member'>;
 type LocalIdentity = { version: 2; user_id: string; role: CustomerRole; verified_at: string };
 export type VerifiedLocalCustomer = { user: User; role: CustomerRole };
@@ -31,8 +31,8 @@ export async function rememberVerifiedLocalUser(user: User, role: AppRole): Prom
     await offlineIdentityStorage.write(KEY, raw);
     // The installation marker prevents a Keychain entry that survived uninstall
     // from enabling offline identity in a new installation.
-    await AsyncStorage.setItem(INSTALL_MARKER, record.verified_at);
-    await AsyncStorage.removeItem(LEGACY_KEY);
+    await LocalStorage.setItem(INSTALL_MARKER, record.verified_at);
+    await LocalStorage.removeItem(LEGACY_KEY);
   });
 }
 export async function readVerifiedLocalUser(): Promise<VerifiedLocalCustomer | null> {
@@ -40,7 +40,7 @@ export async function readVerifiedLocalUser(): Promise<VerifiedLocalCustomer | n
   try {
     return await serial(async () => {
       const raw = await offlineIdentityStorage.read(KEY);
-      const marker = await AsyncStorage.getItem(INSTALL_MARKER);
+      const marker = await LocalStorage.getItem(INSTALL_MARKER);
       if (!raw || !marker || epoch !== generation) return null;
       const record = JSON.parse(raw) as Partial<LocalIdentity>;
       // Timestamp is provenance, not a local-access deadline. Clock changes
@@ -62,7 +62,8 @@ export async function clearVerifiedLocalUser(): Promise<void> {
   epoch += 1;
   await serial(async () => {
     // Removing the marker first also invalidates a grant if native deletion fails.
-    await AsyncStorage.multiRemove([INSTALL_MARKER, LEGACY_KEY]);
+    await LocalStorage.multiRemove([INSTALL_MARKER, LEGACY_KEY]);
     await offlineIdentityStorage.remove(KEY);
   });
 }
+

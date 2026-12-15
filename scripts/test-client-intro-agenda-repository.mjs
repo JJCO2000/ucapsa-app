@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -5,7 +6,7 @@ import ts from 'typescript';
 function load(file, modules={}) {
   const exports={};
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController});
+  vm.runInNewContext(code,{exports,require:name=>{if(name==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController});
   return exports;
 }
 const disk=new Map(), keyed=load('src/utils/keyed-async.utils.ts'), complete=load('src/utils/complete-snapshot.utils.ts'), asyncUtils=load('src/utils/async.utils.ts');
@@ -41,3 +42,4 @@ hold=new Promise(r=>release=r);const switched=repo.syncClientIntroAgenda('A');aw
 account='A';hold=new Promise(r=>release=r);const late=repo.syncClientIntroAgenda('A');await drain();await cache.clearClientReadCache('A');release();hold=null;await assert.rejects(late,/Local cache invalidated/);assert.equal(await repo.readClientIntroAgenda('A'),null);
 remote=[];await repo.syncClientIntroAgenda('A');assert.equal((await repo.readClientIntroAgenda('A')).data.length,0);
 console.log('PASS: personal agenda local read, page completeness, committed observations, receipt vs persisted state, refresh/write ordering, account isolation, logout and empty state');
+

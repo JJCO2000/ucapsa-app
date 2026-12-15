@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 import { supabase } from '../lib/supabase';
@@ -12,7 +12,7 @@ export type RestaurantMenuSection = {
   items: RestaurantMenuItem[];
 };
 
-const RESTAURANT_MENU_CACHE_KEY = '@ucapsa:restaurant-menu:v1';
+const RESTAURANT_MENU_CACHE_KEY = storageKeys.restaurantMenu;
 
 export type RestaurantCategoryInput = {
   name: string;
@@ -64,7 +64,7 @@ function isRestaurantMenuSection(value: unknown): value is RestaurantMenuSection
 
 export async function getCachedRestaurantMenu(): Promise<RestaurantMenuSection[] | null> {
   try {
-    const raw = await AsyncStorage.getItem(RESTAURANT_MENU_CACHE_KEY);
+    const raw = await LocalStorage.getItem(RESTAURANT_MENU_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed) || !parsed.every(isRestaurantMenuSection)) {
@@ -80,7 +80,7 @@ export async function getCachedRestaurantMenu(): Promise<RestaurantMenuSection[]
 
 export async function cacheRestaurantMenu(sections: RestaurantMenuSection[]): Promise<void> {
   try {
-    await AsyncStorage.setItem(RESTAURANT_MENU_CACHE_KEY, JSON.stringify(sections));
+    await LocalStorage.setItem(RESTAURANT_MENU_CACHE_KEY, JSON.stringify(sections));
   } catch (error) {
     devWarn('Could not persist restaurant menu cache.', error);
   }
@@ -210,3 +210,4 @@ export async function updateRestaurantItem(itemId: string, input: Partial<Restau
   if (error) throw error;
   return normalizeItem(data);
 }
+

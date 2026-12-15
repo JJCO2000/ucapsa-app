@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 import { getClientCacheGeneration, assertClientCacheGeneration, legacyCustomerValueCacheKey, clientReadKeys, readClientResource, writeClientResource } from './client-read-cache.service';
@@ -38,13 +38,13 @@ export async function readCustomerValueSnapshotCache(
     }
     // Read old installs until the first successful committed write. Never
     // erase the predecessor on a failed refresh.
-    const raw = await AsyncStorage.getItem(legacyCustomerValueCacheKey(userId));
+    const raw = await LocalStorage.getItem(legacyCustomerValueCacheKey(userId));
     assertClientCacheGeneration(userId, generation);
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as unknown;
     if (!isCachePayload(parsed, userId)) {
-      await AsyncStorage.removeItem(legacyCustomerValueCacheKey(userId));
+      await LocalStorage.removeItem(legacyCustomerValueCacheKey(userId));
       return null;
     }
 
@@ -75,3 +75,4 @@ export async function writeCustomerValueSnapshotCache(
     return null;
   }
 }
+

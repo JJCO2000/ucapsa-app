@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -10,7 +11,7 @@ const secureStorage={read:async k=>secure.get(k)??null,write:async(k,v)=>{if(del
 const id='10000000-0000-0000-0000-000000000001';
 const user={id,email:'not-persisted@example.invalid',app_metadata:{role:'admin'}};
 function load(){const exports={};vm.runInNewContext(code,{exports,Date,JSON,Number,Error,Promise,setTimeout,clearTimeout,AbortController,process:{env:{}},require:name=>{
-if(name==='@react-native-async-storage/async-storage')return asyncStorage;
+if(name==='./offline/local-storage')return mockLocalStorage(asyncStorage);
 if(name==='../lib/client-diagnostics')return {devWarn:()=>{}};
 if(name==='./offline-identity-storage')return {offlineIdentityStorage:secureStorage};
 throw Error(name);
@@ -44,3 +45,4 @@ const clearing=grant.clearVerifiedLocalUser();release();await Promise.all([writi
 assert.equal(await grant.readVerifiedLocalUser(),null,'concurrent logout wins over pending write');
 delayWrite=null;await grant.rememberVerifiedLocalUser(user,'client');await grant.clearVerifiedLocalUser();assert.equal(await grant.readVerifiedLocalUser(),null);
 console.log('PASS: secure grant, no legacy trust, weekly/year-old grant retained, reinstall, no staff access, no email or tokens, logout race');
+

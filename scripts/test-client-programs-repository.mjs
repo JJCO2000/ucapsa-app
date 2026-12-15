@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -6,7 +7,7 @@ import ts from 'typescript';
 function load(file, modules={}) {
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const exports={};
-  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController});
+  vm.runInNewContext(code,{exports,require:name=>{if(name==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController});
   return exports;
 }
 const disk=new Map();
@@ -121,3 +122,4 @@ for(const file of files.filter(f=>/\.tsx?$/.test(f)&&!f.includes('client-program
  assert.ok(!/writeClientResource\s*\([\s\S]{0,100}?clientReadKeys\.programs\s*,/.test(source),file+' bypasses canonical programs repository');
 }
 console.log('PASS: program repository single writer, committed observations, stale read/reconciliation order, account scope, sanitization, disk and Home failure');
+

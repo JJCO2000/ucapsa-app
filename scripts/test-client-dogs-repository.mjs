@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -5,7 +6,7 @@ import ts from 'typescript';
 function load(file, modules={}) {
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const exports={};
-  vm.runInNewContext(code,{exports,require:name=>{assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController});
+  vm.runInNewContext(code,{exports,require:name=>{if(name==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(name in modules,name);return {...modules[name],__esModule:true}},Date,Promise,Error,setTimeout,clearTimeout,AbortController});
   return exports;
 }
 const disk=new Map(), keyed=load('src/utils/keyed-async.utils.ts');
@@ -56,3 +57,4 @@ let late;next.push(()=>new Promise(r=>late=r));const pending=repository.syncClie
 assert.equal(await repository.readClientDogs('A'),null);
 assert.ok(events.length>=3);
 console.log('PASS: dog transport completeness, pinned credentials, offline freshness, durable publication, coalescing, creation ordering, failures, account isolation and logout');
+

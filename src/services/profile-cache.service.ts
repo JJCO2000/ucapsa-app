@@ -1,9 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 import type { UserProfile } from '../types/app.types';
-
-const PROFILE_CACHE_PREFIX = 'ucapsa:profile-cache:v1:';
 
 export type CachedProfileRecord = {
   version: 1;
@@ -12,12 +10,12 @@ export type CachedProfileRecord = {
 };
 
 function profileCacheKey(userId: string) {
-  return `${PROFILE_CACHE_PREFIX}${userId}`;
+  return storageKeys.profile(userId);
 }
 
 export async function readCachedProfile(userId: string): Promise<CachedProfileRecord | null> {
   try {
-    const raw = await AsyncStorage.getItem(profileCacheKey(userId));
+    const raw = await LocalStorage.getItem(profileCacheKey(userId));
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as Partial<CachedProfileRecord> | null;
@@ -29,7 +27,7 @@ export async function readCachedProfile(userId: string): Promise<CachedProfileRe
       !cachedProfile ||
       cachedProfile.user_id !== userId
     ) {
-      await AsyncStorage.removeItem(profileCacheKey(userId));
+      await LocalStorage.removeItem(profileCacheKey(userId));
       return null;
     }
 
@@ -53,7 +51,7 @@ export async function writeCachedProfile(profile: UserProfile): Promise<string> 
   };
 
   try {
-    await AsyncStorage.setItem(profileCacheKey(profile.user_id), JSON.stringify(record));
+    await LocalStorage.setItem(profileCacheKey(profile.user_id), JSON.stringify(record));
   } catch (error) {
     devWarn('Could not cache UCAPSA profile.', error);
   }
@@ -63,8 +61,9 @@ export async function writeCachedProfile(profile: UserProfile): Promise<string> 
 
 export async function removeCachedProfile(userId: string): Promise<void> {
   try {
-    await AsyncStorage.removeItem(profileCacheKey(userId));
+    await LocalStorage.removeItem(profileCacheKey(userId));
   } catch (error) {
     devWarn('Could not remove cached UCAPSA profile.', error);
   }
 }
+

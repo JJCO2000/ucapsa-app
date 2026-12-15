@@ -24,7 +24,7 @@ function mustNot(rel, pattern, message) {
 // Offline cold start: local identity may open cached views, never authorize server operations.
 for (const token of [
   'rememberVerifiedLocalUser', 'readVerifiedLocalUser', 'clearVerifiedLocalUser',
-  'offlineIdentityStorage', 'AsyncStorage', 'user_id',
+  'offlineIdentityStorage', 'LocalStorage', 'user_id',
 ]) {
   if (!read('src/services/offline-identity.service.ts').includes(token)) {
     failures.push('No hay identidad local durable o falta control de seguridad: ' + token);
@@ -88,7 +88,7 @@ must('src/app/_layout.tsx', /AppState\.addEventListener\('change'/, 'La app dej�
 must('src/app/_layout.tsx', /flushPendingClientWrites\(user\.id\)/, 'Foreground dejó de reintentar asistencias/visitas, prácticas y exposiciones juntas.');
 
 // Exposición de valor offline: local-first, hora real y retry durable.
-must('src/services/value-exposure-outbox.service.ts', /AsyncStorage/, 'Exposición de valor dejó de usar outbox durable.');
+must('src/services/value-exposure-outbox.service.ts', /LocalStorage/, 'Exposición de valor dejó de usar outbox durable.');
 must('src/services/value-exposure-outbox.service.ts', /p_occurred_at: operation\.occurredAt/, 'Exposición de valor dejó de conservar la hora original.');
 must('src/services/value-exposure-outbox.service.ts', /recordValueExposureDurably/, 'Exposición de valor dejó de persistir antes de intentar red.');
 must('src/services/value-exposure-outbox.service.ts', /flushPendingValueExposures/, 'Exposición de valor perdió retry de la cola.');
@@ -110,7 +110,7 @@ for (const rel of [
 }
 
 // QR offline: cola durable, identidad idempotente y hora real de captura.
-must('src/services/attendance-outbox.service.ts', /AsyncStorage/, 'La cola QR dejó de ser persistente.');
+must('src/services/attendance-outbox.service.ts', /LocalStorage/, 'La cola QR dejó de ser persistente.');
 must('src/services/attendance-sync.service.ts', /p_client_event_id/, 'La sincronización QR perdió client_event_id.');
 must('src/services/attendance-sync.service.ts', /p_captured_at/, 'La sincronización QR dejó de conservar la hora de captura.');
 must('src/services/attendance-outbox.service.ts', /createKeyedMutationSerializer/, 'La cola QR perdió serialización canónica de mutaciones.');
@@ -124,7 +124,7 @@ must('supabase/sql/ucapsa-offline-attendance-outbox.sql', /program_attendances_e
 must('supabase/sql/ucapsa-offline-attendance-outbox.sql', /member_visits_user_client_event_unique_idx/, 'Backend perdió idempotencia de visita por client_event_id.');
 
 // Las colas durables nunca pueden mutar desde una lectura tolerante que convierta
-// un fallo de AsyncStorage o payload corrupto en un falso arreglo vacío.
+// un fallo de LocalStorage o payload corrupto en un falso arreglo vacío.
 must('src/services/attendance-outbox.service.ts', /async function readAttendanceOutboxStrict[\s\S]*parsed\.every[\s\S]*throw new Error/, 'Asistencia perdió la lectura estricta de su outbox.');
 must('src/services/attendance-outbox.service.ts', /replaceAttendanceOperation[\s\S]{0,260}readAttendanceOutboxStrict/, 'Asistencia volvió a reemplazar operaciones desde una lectura tolerante.');
 must('src/services/attendance-outbox.service.ts', /queueClassAttendance[\s\S]{0,320}readAttendanceOutboxStrict/, 'Asistencia volvió a encolar clases desde una lectura tolerante.');
@@ -143,8 +143,8 @@ must('src/services/value-exposure-outbox.service.ts', /queueValueExposure[\s\S]{
 must('src/services/value-exposure-outbox.service.ts', /flushPendingValueExposures[\s\S]{0,180}readValueExposureOutboxStrict/, 'Exposición de valor volvió a sincronizar desde un falso arreglo vacío.');
 
 // Prácticas offline: primero local, luego red; una caída de red conserva el evento para retry.
-must('src/services/practice-outbox.service.ts', /PENDING_PRACTICE_PREFIX/, 'Prácticas perdió su cola local persistente.');
-must('src/services/practice-outbox.service.ts', /AsyncStorage\.setItem\(pendingPracticeKey\(userId\)/, 'Prácticas dejó de persistir la cola por usuario.');
+must('src/services/practice-outbox.service.ts', /storageKeys\.practiceOutbox/, 'Prácticas perdió su cola local persistente.');
+must('src/services/practice-outbox.service.ts', /LocalStorage\.setItem\(pendingPracticeKey\(userId\)/, 'Prácticas dejó de persistir la cola por usuario.');
 must('src/services/practice-sync.service.ts', /await enqueuePending\(pending\)[\s\S]*await withOperationTimeout\(syncOne\(pending\)/, 'Guardar práctica dejó de persistir local antes de intentar red.');
 must('src/services/practice-sync.service.ts', /p_client_event_id: item\.clientEventId/, 'Prácticas perdió client_event_id al sincronizar.');
 must('src/services/practice-sync.service.ts', /p_completed_at: item\.completedAt/, 'Prácticas dejó de conservar la hora real de finalización.');
@@ -245,3 +245,4 @@ if (failures.length) {
 }
 
 console.log('OFFLINE ROUNDTRIP OK: cache-first, refresh remoto, fallback real, warm global, colas y seguridad bancaria revisados.');
+

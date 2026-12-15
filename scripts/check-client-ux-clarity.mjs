@@ -247,7 +247,7 @@ if (!notificationRoute.includes(String.raw`/^\d{4}-\d{2}-\d{2}$/.test(date)`)
 }
 const notificationService = read('src/services/notifications.service.ts');
 if (!notificationService.includes('cancelIntroAgendaLocalRemindersForUser(userId)')
-  || !localReminder.includes('AsyncStorage.multiRemove(keys)')) {
+  || !localReminder.includes('LocalStorage.multiRemove(keys)')) {
   throw new Error('Desactivar alertas de clases debe cancelar avisos introductorios locales.');
 }
 if (!roster.includes('Promise.allSettled([') || !roster.includes('introWarning')) {
@@ -293,8 +293,8 @@ if (!contextualHelp.includes('markTabHelpSeen(userId!, tab)') ||
     !contextualHelp.includes('accessibilityLabel="Cerrar consejo"')) {
   throw new Error('El consejo debe poder cerrarse o iniciar una acción real.');
 }
-if (!helpStorage.includes("'ucapsa-tab-help-v1:' + userId + ':' + tab") ||
-    !helpStorage.includes('AsyncStorage.setItem(tabHelpKey(userId, tab)')) {
+if (!helpStorage.includes("storageKeys.tabHelp(userId, tab)") ||
+    !helpStorage.includes('LocalStorage.setItem(tabHelpKey(userId, tab)')) {
   throw new Error('La preferencia de cada guía debe persistir por cuenta y pestaña.');
 }
 if (!helpPage.includes('clientHelpGuides.map')) throw new Error('Ayuda y pestañas sin fuente única.');
@@ -347,8 +347,8 @@ if (!calendar.includes('!isStaff && user ? <ContextualHelpTip') ||
   throw new Error('El tutorial no debe mostrarse a Superadmin, Admin ni Entrenador.');
 }
 if (!helpStorage.includes("tabHelpKey(userId, tab)") ||
-    !helpStorage.includes('AsyncStorage.getItem') ||
-    !helpStorage.includes('AsyncStorage.setItem')) {
+    !helpStorage.includes('LocalStorage.getItem') ||
+    !helpStorage.includes('LocalStorage.setItem')) {
   throw new Error('Marca local por cuenta y pestaña inválida.');
 }
 
@@ -524,3 +524,4 @@ if (!membershipCopy.includes('active && membership && membershipFresh ? (')
   || !membershipCopy.includes('active && cachedMembership ? (')) {
   throw new Error('Membresía debe separar credencial confirmada de copia local.');
 }
+

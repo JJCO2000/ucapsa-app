@@ -18,11 +18,11 @@ for (const line of [
   }
 }
 
-if (/AsyncStorage|lib\/supabase|\bsupabase\.|\bfunction\s+|\bconst\s+/.test(facade)) {
+if (/AsyncStorage|LocalStorage|lib\/supabase|\bsupabase\.|\bfunction\s+|\bconst\s+/.test(facade)) {
   throw new Error('achievements.service.ts must remain a compatibility facade without implementation.');
 }
 
-if (/AsyncStorage|lib\/supabase|\bsupabase\./.test(domain)) {
+if (/AsyncStorage|LocalStorage|lib\/supabase|\bsupabase\./.test(domain)) {
   throw new Error('achievements.domain.ts must remain pure.');
 }
 
@@ -40,7 +40,7 @@ for (const token of [
 }
 
 for (const token of [
-  'ACHIEVEMENT_CACHE_PREFIX',
+  'storageKeys.achievementPrefix',
   'getCachedAchievementsForUser',
   'getCachedAchievementsForDog',
   'persistAchievementCache',
@@ -95,7 +95,7 @@ for (const [name, text] of [
 if (/\.insert\(|\.update\(|\.upsert\(|\.delete\(|\.rpc\(['"]admin_/.test(read)) {
   throw new Error('Achievement read service regained write/admin operations.');
 }
-if (/AsyncStorage/.test(read) || /AsyncStorage/.test(admin)) {
+if (/AsyncStorage|LocalStorage/.test(read) || /AsyncStorage|LocalStorage/.test(admin)) {
   throw new Error('Achievement cache persistence leaked outside the cache service.');
 }
 
@@ -117,3 +117,4 @@ if (!pkg.includes('"check:achievement-service-boundaries"')) {
 }
 
 console.log('UCAPSA achievement domain/cache/read/admin boundaries: PASS');
+

@@ -16,7 +16,7 @@ const historyRow = fs.readFileSync('src/components/domain/PracticeHistoryRow.tsx
 const sql = fs.readFileSync('supabase/sql/ucapsa-practice-session-rpc.sql', 'utf8');
 const pkg = fs.readFileSync('package.json', 'utf8');
 
-for (const forbidden of ['supabase', 'AsyncStorage', 'withOperationTimeout', 'DEFAULT_WRITE_TIMEOUT_MS']) {
+for (const forbidden of ['supabase', 'AsyncStorage', 'LocalStorage', 'withOperationTimeout', 'DEFAULT_WRITE_TIMEOUT_MS']) {
   if (domain.includes(forbidden)) {
     throw new Error('Practice domain must stay pure; found: ' + forbidden);
   }
@@ -45,7 +45,7 @@ for (const line of [
   }
 }
 
-if (/AsyncStorage|lib\/supabase|\bsupabase\.|\bfunction\s+|\bconst\s+/.test(facade)) {
+if (/AsyncStorage|LocalStorage|lib\/supabase|\bsupabase\.|\bfunction\s+|\bconst\s+/.test(facade)) {
   throw new Error('practice.service.ts must remain a compatibility facade without implementation.');
 }
 
@@ -199,3 +199,4 @@ if (!pkg.includes('"check:practice-service-boundaries"')) {
 }
 
 console.log('UCAPSA practice domain/activity/sync/outbox boundaries: PASS');
+

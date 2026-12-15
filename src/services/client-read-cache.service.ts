@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 import { createKeyedMutationSerializer } from '../utils/keyed-async.utils';
@@ -60,11 +60,9 @@ export type PaymentOfflineSummary = Pick<
 
 export type MemberVisitOfflineSummary = Pick<MemberVisit, 'id' | 'visit_date' | 'visited_at' | 'source'>;
 
-const CACHE_PREFIX = 'ucapsa:client-read:v1:';
-
 // Legacy read key stays byte-for-byte identical until the verified migration.
 export function legacyCustomerValueCacheKey(scope: string): string {
-  return `ucapsa:customer-value:v1:${scope}`;
+  return storageKeys.legacyCustomerValue(scope);
 }
 
 export const clientReadKeys = {
@@ -87,7 +85,7 @@ export const clientReadKeys = {
 } as const;
 
 function key(scope: string, resource: string) {
-  return `${CACHE_PREFIX}${scope}:${resource}`;
+  return storageKeys.clientRead(scope, resource);
 }
 
 const observers = new Map<string, Set<(snapshot: CachedResource<unknown>) => void>>();
@@ -118,7 +116,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 export async function readClientResource<T>(scope: string, resource: string): Promise<CachedResource<T> | null> {
   const generation = getClientCacheGeneration(scope);
   try {
-    const raw = await AsyncStorage.getItem(key(scope, resource));
+    const raw = await LocalStorage.getItem(key(scope, resource));
     // A read that began before logout/revocation cannot return private data.
     assertClientCacheGeneration(scope, generation);
     if (!raw) return null;
@@ -147,7 +145,7 @@ export async function writeClientResource<T>(scope: string, resource: string, da
     };
     let persisted = false;
     try {
-      await AsyncStorage.setItem(key(scope, resource), JSON.stringify(payload));
+      await LocalStorage.setItem(key(scope, resource), JSON.stringify(payload));
       persisted = true;
     } catch (error) {
       // La cache offline nunca debe convertir una lectura remota correcta en error.
@@ -166,10 +164,10 @@ export async function clearClientReadCache(scope: string): Promise<void> {
   cacheGenerations.set(scope, getClientCacheGeneration(scope) + 1);
   return serializeCacheMutation(scope, async () => {
     try {
-      const keys = await AsyncStorage.getAllKeys();
-      const prefix = `${CACHE_PREFIX}${scope}:`;
+      const keys = await LocalStorage.getAllKeys();
+      const prefix = storageKeys.clientReadPrefix(scope);
       const matches = keys.filter((item) => item.startsWith(prefix) || item === legacyCustomerValueCacheKey(scope));
-      if (matches.length > 0) await AsyncStorage.multiRemove(matches);
+      if (matches.length > 0) await LocalStorage.multiRemove(matches);
     } catch (error) {
       // No bloquear logout por un fallo del almacenamiento local.
       devWarn('Could not clear client resource cache.', error);
@@ -220,3 +218,4 @@ export function createPaymentOfflineSummary(overview: MyPaymentOverview): Paymen
     legacy_membership_pending: overview.legacy_membership_pending,
   };
 }
+

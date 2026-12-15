@@ -1,10 +1,11 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 const load=(path,modules={})=>{
  const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true,jsx:ts.JsxEmit.ReactJSX}}).outputText,
- {exports,require:n=>{assert.ok(n in modules,n);return modules[n]},Date,Promise,Error,setTimeout,clearTimeout,console});return exports;
+ {exports,require:n=>{if(n==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(n in modules,n);return modules[n]},Date,Promise,Error,setTimeout,clearTimeout,console});return exports;
 };
 const memory=new Map();let failHistory=false,failQueue=false,failReceipt=false,account='A',generation=0,serverDown=false,serverRows=[],rpcCalls=0,fetchCalls=0,seq=0;
 const storage={getItem:async k=>memory.get(k)??null,setItem:async(k,v)=>{if((failHistory&&k.includes('practice-activity'))||(failQueue&&k.includes('practice-pending'))||(failReceipt&&k.includes('practice-pending')&&v.includes('serverId')))throw Error('disk full');memory.set(k,v)},removeItem:async k=>memory.delete(k)};
@@ -137,3 +138,4 @@ failure=false;button(render(),/Reintentar guardado/).props.onPress();await tick(
 assert.equal(submitted.length,2);assert.equal(submitted[0],submitted[1],'retry submits exactly the frozen original object');
 assert.ok(render().some(v=>label(v).includes('Pendiente de sincronizar')));
 console.log('PASS: actual restricted form callbacks, synchronous double-tap lock, frozen retry and honest pending feedback');
+

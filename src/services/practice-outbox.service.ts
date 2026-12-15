@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 import type { PracticeDifficulty } from '../types/app.types';
@@ -23,7 +23,6 @@ export type PendingPracticeSession = {
   serverId?: string;
 };
 
-const PENDING_PRACTICE_PREFIX = 'ucapsa:practice-pending:v1:';
 const serializePracticeMutation = createKeyedMutationSerializer();
 
 const listeners = new Map<string, Set<() => void>>();
@@ -39,7 +38,7 @@ function publish(userId: string) {
 }
 
 function pendingPracticeKey(userId: string) {
-  return `${PENDING_PRACTICE_PREFIX}${userId}`;
+  return storageKeys.practiceOutbox(userId);
 }
 
 function isValidPendingPracticeSession(item: unknown, userId: string): item is PendingPracticeSession {
@@ -61,7 +60,7 @@ function isValidPendingPracticeSession(item: unknown, userId: string): item is P
 }
 
 export async function readPendingPracticeSessionsStrict(userId: string): Promise<PendingPracticeSession[]> {
-  const raw = await AsyncStorage.getItem(pendingPracticeKey(userId));
+  const raw = await LocalStorage.getItem(pendingPracticeKey(userId));
   if (!raw) return [];
 
   const parsed = JSON.parse(raw) as unknown;
@@ -86,9 +85,9 @@ export async function readPendingPracticeSessions(userId: string): Promise<Pendi
 async function writePendingPracticeSessions(userId: string, items: PendingPracticeSession[]) {
   try {
     if (items.length === 0) {
-      await AsyncStorage.removeItem(pendingPracticeKey(userId));
+      await LocalStorage.removeItem(pendingPracticeKey(userId));
     } else {
-      await AsyncStorage.setItem(pendingPracticeKey(userId), JSON.stringify(items));
+      await LocalStorage.setItem(pendingPracticeKey(userId), JSON.stringify(items));
     }
     publish(userId);
   } catch (error) {
@@ -131,3 +130,4 @@ export async function reconcilePracticeReceipts(userId: string, confirmed: Map<s
     if (remaining.length !== current.length) await writePendingPracticeSessions(userId, remaining);
   });
 }
+

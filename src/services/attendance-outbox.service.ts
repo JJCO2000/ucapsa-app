@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage, { storageKeys } from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 import { getErrorMessage } from '../utils/async.utils';
@@ -32,7 +32,6 @@ export type PendingAttendanceOperation =
   | PendingClassAttendanceOperation
   | PendingMemberVisitOperation;
 
-const ATTENDANCE_OUTBOX_PREFIX = 'ucapsa:attendance-outbox:v1:';
 const serializeOutboxMutation = createKeyedMutationSerializer();
 
 const listeners = new Map<string, Set<(items: PendingAttendanceOperation[]) => void>>();
@@ -51,7 +50,7 @@ function publishOutbox(userId: string, items: PendingAttendanceOperation[]) {
 }
 
 function outboxKey(userId: string) {
-  return `${ATTENDANCE_OUTBOX_PREFIX}${userId}`;
+  return storageKeys.attendanceOutbox(userId);
 }
 
 function localDateKey(value: string) {
@@ -91,7 +90,7 @@ function isValidOperation(
 export async function readAttendanceOutboxStrict(
   userId: string,
 ): Promise<PendingAttendanceOperation[]> {
-  const raw = await AsyncStorage.getItem(outboxKey(userId));
+  const raw = await LocalStorage.getItem(outboxKey(userId));
   if (!raw) return [];
 
   const parsed = JSON.parse(raw) as unknown;
@@ -124,11 +123,11 @@ async function writeOutbox(
 ) {
   try {
     if (items.length === 0) {
-      await AsyncStorage.removeItem(outboxKey(userId));
+      await LocalStorage.removeItem(outboxKey(userId));
       publishOutbox(userId, []);
       return;
     }
-    await AsyncStorage.setItem(outboxKey(userId), JSON.stringify(items));
+    await LocalStorage.setItem(outboxKey(userId), JSON.stringify(items));
     publishOutbox(userId, items);
   } catch (error) {
     throw new Error(
@@ -165,10 +164,10 @@ export async function discardAttendanceOperation(
 
 // Acknowledgement and local read repair are separate durable steps. A crash
 // between them must not lose the obligation to refresh the local projections.
-const refreshKey = (userId: string) => `ucapsa:attendance-refresh:v1:${userId}`;
+const refreshKey = (userId: string) => storageKeys.attendanceRefresh(userId);
 
 export async function readAttendanceRefreshIds(userId: string): Promise<string[]> {
-  const raw = await AsyncStorage.getItem(refreshKey(userId));
+  const raw = await LocalStorage.getItem(refreshKey(userId));
   if (raw === null) return [];
   const ids: unknown = JSON.parse(raw);
   if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) {
@@ -181,7 +180,7 @@ export async function acknowledgeAttendanceOperation(userId: string, operationId
   await serializeOutboxMutation(userId, async () => {
     const current = await readAttendanceOutboxStrict(userId);
     const ids = await readAttendanceRefreshIds(userId);
-    await AsyncStorage.setItem(refreshKey(userId), JSON.stringify([...new Set([...ids, operationId])]));
+    await LocalStorage.setItem(refreshKey(userId), JSON.stringify([...new Set([...ids, operationId])]));
     // Never remove the original durable capture until the repair intent exists.
     await writeOutbox(userId, current.filter(item => item.id !== operationId));
   });
@@ -190,15 +189,15 @@ export async function acknowledgeAttendanceOperation(userId: string, operationId
 export async function clearAttendanceRefreshIds(userId: string, completed: string[]): Promise<void> {
   await serializeOutboxMutation(userId, async () => {
     const remaining = (await readAttendanceRefreshIds(userId)).filter(id => !completed.includes(id));
-    if (remaining.length) await AsyncStorage.setItem(refreshKey(userId), JSON.stringify(remaining));
-    else await AsyncStorage.removeItem(refreshKey(userId));
+    if (remaining.length) await LocalStorage.setItem(refreshKey(userId), JSON.stringify(remaining));
+    else await LocalStorage.removeItem(refreshKey(userId));
   });
 }
 
 export async function clearAttendanceOutbox(userId: string): Promise<void> {
   await serializeOutboxMutation(userId, async () => {
     try {
-      await AsyncStorage.removeItem(outboxKey(userId));
+      await LocalStorage.removeItem(outboxKey(userId));
       publishOutbox(userId, []);
     } catch (error) {
       devWarn('Could not clear attendance outbox.', error);
@@ -274,3 +273,4 @@ export async function queueMemberVisit(input: {
     return operation;
   });
 }
+

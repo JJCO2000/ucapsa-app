@@ -1,3 +1,4 @@
+import { mockLocalStorage } from './support/mock-local-storage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -5,7 +6,7 @@ import ts from 'typescript';
 const load=(file,modules={})=>{
  const exports={};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,
- {exports,require:n=>{assert.ok(n in modules,n);return modules[n]},Date,Promise,Error,AbortController,setTimeout,clearTimeout});
+ {exports,require:n=>{if(n==='./offline/local-storage')return mockLocalStorage(modules['@react-native-async-storage/async-storage']);assert.ok(n in modules,n);return modules[n]},Date,Promise,Error,AbortController,setTimeout,clearTimeout});
  return exports;
 };
 const keys=load('src/utils/keyed-async.utils.ts');
@@ -57,3 +58,4 @@ assert.equal(JSON.stringify(await local.readClientAchievementCatalog('A')),origi
 await repo.syncClientAchievements('A');assert.equal((await local.readClientAchievementCatalog('A')).data.awards.length,0);assert.equal(published,2);
 await cache.clearClientReadCache('A');assert.equal(await local.readClientAchievementCatalog('A'),null);
 console.log('PASS: achievement catalog complete paging, coalesced refresh, fixed token, dog isolation, progress never awards, last disk copy survives network/disk/wrong owner/account change, empty official snapshot, logout');
+

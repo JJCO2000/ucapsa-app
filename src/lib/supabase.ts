@@ -1,6 +1,6 @@
 import 'react-native-url-polyfill/auto';
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import LocalStorage from '../services/offline/local-storage';
 import { Platform } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
 
@@ -32,10 +32,11 @@ if (process.env.EXPO_PUBLIC_UCAPSA_OFFLINE_TEST === 'true' &&
 
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
-    // Native keeps AsyncStorage; the browser uses supabase-js web session storage.
-    ...(Platform.OS !== 'web' ? { storage: AsyncStorage } : {}),
+    // Native uses the compatibility storage contract; browser auth uses supabase-js web session storage.
+    ...(Platform.OS !== 'web' ? { storage: LocalStorage } : {}),
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
   },
 });
+
