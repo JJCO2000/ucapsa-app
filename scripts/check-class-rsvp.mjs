@@ -81,7 +81,9 @@ for (const token of [
   'eligibleCount',
   'declinedCount',
   'noResponseCount',
-  'a las {item.startTime} confirmados',
+  'a las ${item.startTime} confirmados',
+  'item.rosterKnown ?',
+  'Inscripciones sin verificar',
 ]) {
   if (!adminHome.includes(token)) throw new Error('Admin tomorrow summary missing: ' + token);
 }

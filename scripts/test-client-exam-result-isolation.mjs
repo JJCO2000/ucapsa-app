@@ -29,8 +29,9 @@ function deferred() {
   return {promise,resolve,reject};
 }
 function harness({userId='A',dogId='dog1',attemptId='exam1',isAdmin=false}={}) {
+  const generationRef={current:0};
   const resultKey=(!isAdmin && userId && dogId && attemptId)
-    ? [userId,dogId,attemptId].join(':') : '';
+    ? JSON.stringify([userId,dogId,attemptId,generationRef.current]) : '';
   const activeResultKeyRef={current:resultKey},loadRunRef={current:0};
   const state={storedDetail:null,loadedForKey:null,readyForKey:null,
     error:null,usingSavedData:false,savedAt:null};
@@ -38,6 +39,7 @@ function harness({userId='A',dogId='dog1',attemptId='exam1',isAdmin=false}={}) {
   const exports={};
   vm.runInNewContext(compiled,{
     exports,Error,userId,dogId,attemptId,isAdmin,resultKey,activeResultKeyRef,loadRunRef,
+    getClientCacheGeneration:scope=>{assert.equal(scope,userId);return generationRef.current;},
     setStoredDetail:v=>state.storedDetail=v,
     setLoadedForKey:v=>state.loadedForKey=v,
     setReadyForKey:v=>state.readyForKey=v,
@@ -53,7 +55,7 @@ function harness({userId='A',dogId='dog1',attemptId='exam1',isAdmin=false}={}) {
     devWarn:(...args)=>warnings.push(args),
   });
   return {load:exports.makeLoad(),state,local,remote,warnings,activeResultKeyRef,
-    loadRunRef,resultKey};
+    loadRunRef,resultKey,generationRef};
 }
 const detail=(id)=>({data:{official:{exam_code:id},dog_name:'Dog '+id,
   results:[],items:[]},saved_at:id+'-date'});
@@ -121,9 +123,15 @@ async function check() {
     assert.equal(h.state.readyForKey,'');
   }
 
+  {
+    const h=harness();const p=h.load();h.generationRef.current++;
+    h.local[0].resolve(detail('revoked'));await p;
+    assert.equal(h.remote.length,0);assert.equal(h.state.storedDetail,null);
+  }
   for (const token of [
     'const detail = resultKey && loadedForKey === resultKey ? storedDetail : null;',
     'activeResultKeyRef.current === resultKey',
+    'getClientCacheGeneration(userId) === generation',
     'const runId = ++loadRunRef.current',
     'if (!isCurrentRun()) return;',
     'setStoredDetail(null)',

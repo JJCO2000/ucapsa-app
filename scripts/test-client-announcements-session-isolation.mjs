@@ -73,7 +73,7 @@ function settle(h,i,data=null){h.calls.cache[i].resolve(data?{data,saved_at:'cac
   const h=harness(),p=h.load();settle(h,0);await tick();h.calls.remote[0].reject(Error('offline'));await p;
   assert.equal(h.state.offlineEmpty,true);assert.equal(h.state.storedAnnouncements.length,0);
 }
-for(const token of ['const announcements = loadedForScope === cacheScope ? storedAnnouncements : [];','selectedAnnouncement?.scope === cacheScope','announcements.find','subscribeClientAnnouncements(cacheScope','isOfflineDataStale(savedAt)','return () => { loadRunRef.current += 1; };','if (!isCurrentRun()) return;','Promise.allSettled','visible={Boolean(activeSelectedAnnouncement)}'])
+for(const token of ['const announcements = loadedForScope === cacheScope ? storedAnnouncements : [];','selectedAnnouncement?.scope === cacheScope','announcements.find','subscribeClientAnnouncements(cacheScope','isOfflineDataStale(savedAt)','return () => { unsubscribe?.(); loadRunRef.current += 1; };','if (!isCurrentRun()) return;','Promise.allSettled','visible={Boolean(activeSelectedAnnouncement)}'])
   assert.ok(source.includes(token),'Announcement guard missing: '+token);
 assert.ok(!source.includes('writeClientResource('));
 console.log('PASS: local announcement scope, concurrent reads, persisted publications, cache failure and empty state');

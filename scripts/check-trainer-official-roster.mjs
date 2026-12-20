@@ -21,14 +21,18 @@ const start = source.indexOf('function groupRoster(');
 const end = source.indexOf('\nexport default function TrainerClassesTab()', start);
 assert.ok(start >= 0 && end > start, 'Roster grouping function missing');
 const excerpt = source.slice(start, end) + '\nexports.groupRoster = groupRoster;\n';
+const staffDomain = loadModule(fs.readFileSync('src/services/staff-class-summary.domain.ts','utf8'), {
+  require(name) { assert.equal(name, './programs.domain'); return domain; },
+});
 const groupRoster = loadModule(excerpt, {
-  isProgramScheduleActiveOnDate: domain.isProgramScheduleActiveOnDate,
+  groupPublicStaffSchedules: staffDomain.groupPublicStaffSchedules,
 }).groupRoster;
 assert.equal(typeof groupRoster, 'function');
 
 
 for (const token of [
-  "const canMarkAttendance = dateKey === today && !loading && !error",
+  "const officialKnown = !loading && !error && official !== null",
+  "const canMarkAttendance = dateKey === today && officialKnown",
   "if (row.attended || busyId || loading || error || dateKey !== localDateKey()) return;",
   "if (row.absent || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;",
   "if (busyId || loading || error || stagedWarning || row.attended",
@@ -64,6 +68,8 @@ const rows = [
   { scheduleId: 'comandos-only', programCode: 'comandos', startTime: '11:30',
     enrollmentId: 'advanced', programLevel: 'avanzado' },
 ];
+const publicGroups = staffDomain.groupPublicStaffSchedules(official.schedules, programs, official.cancellations, date);
+assert.ok(publicGroups.every(group=>group.rosterKnown===false && !('eligibleCount' in group) && !('confirmedCount' in group)),'Public schedule must not fabricate private attendance counts');
 const grouped = groupRoster(rows, official, date);
 assert.equal(grouped.length, 2, 'Only effective, non-cancelled class times should appear');
 const puppy = grouped.find((g) => g.scheduleId === 'empty-puppy');

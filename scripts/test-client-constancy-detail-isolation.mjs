@@ -24,13 +24,15 @@ function deferred() {
   return {promise,resolve,reject};
 }
 function harness({userId='A',dogId='dog1',seasonId='season1'}={}) {
-  const detailKey=[userId,dogId,seasonId].join(':');
+  const generationRef={current:0};
+  const detailKey=JSON.stringify([userId,dogId,seasonId,generationRef.current]);
   const activeDetailKeyRef={current:detailKey},loadRunRef={current:0};
   const state={detail:null,loadedKey:null,readyKey:null,usingSaved:false,savedAt:null,error:null};
   const cache=[],network=[],warnings=[];
   const exports={};
   vm.runInNewContext(compiled,{
     exports,Error,userId,dogId,seasonId,detailKey,isAdmin:false,activeDetailKeyRef,loadRunRef,
+    getClientCacheGeneration:scope=>{assert.equal(scope,userId);return generationRef.current;},
     setStoredDetail:v=>state.detail=v,
     setLoadedForKey:v=>state.loadedKey=v,
     setReadyForKey:v=>state.readyKey=v,
@@ -41,7 +43,7 @@ function harness({userId='A',dogId='dog1',seasonId='season1'}={}) {
     refreshMyConstancyDetail:()=>{const d=deferred();network.push(d);return d.promise;},
     devWarn:(...args)=>warnings.push(args),
   });
-  return {load:exports.fn,cache,network,state,warnings,activeDetailKeyRef,loadRunRef,detailKey};
+  return {load:exports.fn,cache,network,state,warnings,activeDetailKeyRef,loadRunRef,detailKey,generationRef};
 }
 const result=label=>({data:{dog_id:'dog1',season:{season_id:'season1',season_name:label},
   events:[]},saved_at:label});
@@ -93,9 +95,15 @@ async function test() {
     h.network[0].resolve(result('late-server'));await p;
     assert.equal(h.state.detail.season.season_name,'cache');
   }
+  {
+    const h=harness();const p=h.load();h.generationRef.current++;
+    h.cache[0].resolve(result('revoked'));await p;
+    assert.equal(h.network.length,0);assert.equal(h.state.detail,null);
+  }
   for(const token of [
     'const detail = detailKey && loadedForKey === detailKey ? storedDetail : null',
     'activeDetailKeyRef.current === detailKey',
+    'getClientCacheGeneration(userId) === generation',
     'const runId = ++loadRunRef.current',
     'return () => {',
     'loadRunRef.current += 1;',

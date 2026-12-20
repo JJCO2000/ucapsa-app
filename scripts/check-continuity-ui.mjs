@@ -20,6 +20,7 @@ const summary = read('src/app/client/competition.tsx');
 const detail = read('src/app/client/competition-constancy.tsx');
 const service = read('src/services/continuity-evidence.service.ts');
 const outbox = read('src/services/value-exposure-outbox.service.ts');
+const storageKeys = read('src/services/offline/local-storage-keys.ts');
 const offline = read('src/services/client-offline-sync.service.ts');
 const docs = read('docs/UCAPSA_CONTINUITY_EVIDENCE.md');
 const pkg = read('package.json');
@@ -77,7 +78,7 @@ for (const token of [
 }
 
 for (const token of [
-  'ucapsa:value-exposure-outbox:v1:',
+  'storageKeys.valueExposureOutbox(userId)',
   'queueValueExposure',
   'recordValueExposureDurably',
   'flushPendingValueExposures',
@@ -89,6 +90,7 @@ for (const token of [
 ]) {
   if (!outbox.includes(token)) failures.push('Outbox de exposición perdió contrato: ' + token);
 }
+if (!storageKeys.includes('ucapsa:value-exposure-outbox:v1:')) failures.push('Physical outbox key must remain backwards compatible.');
 for (const token of ['flushPendingValueExposures', 'valueExposureOutbox']) {
   if (!offline.includes(token)) failures.push('Sync offline no vacía exposiciones pendientes: ' + token);
 }

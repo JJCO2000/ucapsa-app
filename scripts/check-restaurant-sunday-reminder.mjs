@@ -61,15 +61,19 @@ assert.ok(sql.includes('public.is_ucapsa_admin()') &&
  sql.includes('ucapsa_config.restaurant_publication') &&
  sql.includes("to anon,authenticated,service_role"),
  'Publication requires private SSOT, Admin and service access');
-assert.ok(publicScreen.includes('const published = await isRestaurantMenuPublished()') &&
- publicScreen.indexOf('await isRestaurantMenuPublished()') <
- publicScreen.indexOf('await getCachedRestaurantMenu()') &&
- publicScreen.includes('if (!published)') &&
- publicScreen.includes('setSections([]);') &&
- publicScreen.includes('await cacheRestaurantMenu([])'),
- 'La caché pública no puede saltarse el control de publicación ni sobrevivir a una revocación');
-assert.ok(service.includes('if (!published) return []'),
- 'Public menu must honor global publication');
+const publicRepo=read('src/services/offline/public-restaurant-repository.ts');
+const publicCore=read('src/services/offline/public-restaurant-repository.core.ts');
+assert.ok(publicScreen.includes('await readPublicRestaurantMenu()') &&
+ publicScreen.indexOf('await readPublicRestaurantMenu()') < publicScreen.indexOf('await refreshPublicRestaurantMenu()') &&
+ publicScreen.includes('latest && !latest.data.published') && publicScreen.includes('setSections([])'),
+ 'La consulta debe abrir la copia local y respetar la revocación cuando se verifica');
+assert.equal((publicRepo.match(/if \(!await publication\(\)\) return \{ published: false, sections: \[\] \};/g)??[]).length,2,
+ 'Publication must be verified before and after fetching live rows');
+assert.ok(publicRepo.includes("rpc('is_restaurant_menu_published')") &&
+ publicCore.includes('if (generation !== hideGeneration && hiddenAt) return hiddenSnapshot()') &&
+ publicCore.includes('await store.replace({ payload: JSON.stringify(hidden)') &&
+ service.includes('await hidePublicRestaurantMenu()'),
+ 'Revocation must win over concurrent reads and persist a hidden snapshot');
 assert.ok(admin.includes('setRestaurantMenuPublished(value)') &&
  admin.includes('visibleProductCount === 0'),
  'Admin must control publication without showing an empty menu');

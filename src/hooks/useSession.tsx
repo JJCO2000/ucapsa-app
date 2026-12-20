@@ -263,7 +263,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         // can retain the same navigation using the protected local customer grant.
         // Never derive the grant from the cached profile alone.
         if (!denied && Platform.OS !== 'web' && isCustomerRole(matchingProfile?.role) && isRecoverableSessionError(error)) {
-          const grant = await withOperationTimeout(readVerifiedLocalUser(), LOCAL_IDENTITY_TIMEOUT_MS, 'local identity').catch(() => null);
+          const grant = await withOperationTimeout(readVerifiedLocalUser(), LOCAL_IDENTITY_TIMEOUT_MS, 'local identity').catch((cause) => { devWarn('Local identity recovery failed; retaining fail-closed session state.', cause); return null; });
           if (current() && grant?.user.id === userId && grant.role === matchingProfile?.role) {
             const cached = await readProfileForStartup(userId);
             if (current() && cached?.profile.user_id === userId && cached.profile.role === grant.role) {

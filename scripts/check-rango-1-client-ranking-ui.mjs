@@ -53,9 +53,10 @@ for (const token of [
   if (!ranking.includes(token)) failures.push('Ranking debe mostrar elegibilidad y pie con posición: ' + token);
 }
 const requiredService = read('src/services/client-competition-required-exams.service.ts');
-for (const token of [".eq('status', 'published')", ".eq('is_required_for_ranking', true)", 'readClientResource', 'writeClientResource']) {
+for (const token of [".eq('status', 'published')", ".eq('is_required_for_ranking', true)", 'readClientResource', 'refreshCompetitionResource(userId, resourceKey(seasonId),', ".setHeader('Authorization', 'Bearer ' + token)", 'count !== data.length']) {
   if (!requiredService.includes(token)) failures.push('Checklist de exámenes requeridos perdió seguridad/cache: ' + token);
 }
+if (requiredService.includes('writeClientResource(')) failures.push('Checklist no debe omitir refresco protegido compartido.');
 if (!summary.includes('Puedes consultar el Ranking aunque todavía no tengas perros registrados.')) {
   failures.push('Ranking debe estar disponible incluso sin perros propios.');
 }
