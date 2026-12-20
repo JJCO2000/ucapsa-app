@@ -1,4 +1,7 @@
 import { PowerSyncDatabase } from '@powersync/react-native';
+import { Platform } from 'react-native';
+import { uuid } from 'expo-modules-core';
+import { keyFromAndroidSecureUuids } from './protected-storage-key';
 import type { LocalStorageBackend } from '../../src/services/offline/local-storage';
 import { createProtectedStorageRouter } from './protected-storage-router';
 import { offlineIdentityStorage } from '../../src/services/offline-identity-storage';
@@ -18,6 +21,9 @@ async function openEncryptedDatabase(filename: string, key: string, namespace: '
   if (!pattern.test(filename) || !/^[0-9a-f]{64}$/.test(key)) {
     throw Error('Invalid protected database configuration.');
   }
+  // Reject a non-SQLCipher binary before it can create a plaintext file.
+  const { isSQLCipher } = await import('@op-engineering/op-sqlite');
+  if (!isSQLCipher()) throw Error('Native SQLCipher required.');
   const db = new PowerSyncDatabase({
     schema: localStorageSchema,
     database: { dbFilename: filename, sqliteOptions: { encryptionKey: key } },
@@ -27,9 +33,13 @@ async function openEncryptedDatabase(filename: string, key: string, namespace: '
     const rows = await db.getAll<{cipher_version?: string}>('PRAGMA cipher_version');
     const cipherVersion = rows[0]?.cipher_version ?? '';
     if (!/^\d+\.\d+/.test(cipherVersion)) throw Error('Native SQLCipher required.');
+    // Reading sqlite_master forces actual decryption; cipher_version alone
+    // only establishes that the library implements SQLCipher.
+    await db.getAll('SELECT name FROM sqlite_master LIMIT 1');
     return { db, cipherVersion, close: () => db.close() };
   } catch (error) {
-    await db.close();
+    // Initialization may itself fail; closing must not mask its original error.
+    try { await db.close(); } catch { /* already failed/closed; no handle is published */ }
     throw error;
   }
 }
@@ -46,10 +56,18 @@ export function openProtectedProbeDatabase(filename: string, key: string) {
 // Provisioning is intentionally outside the current runtime. The caller must
 // verify platform randomness and reserve exclusive access before cutover.
 export async function createNativeProtectedStorageKey(): Promise<string> {
+  // Expo Modules Core 57.0.22 invokes java.util.UUID.randomUUID() on Android.
+  // This native bridge is already in APK #7; Hermes need not expose Web Crypto.
+  if (Platform.OS === 'android') return keyFromAndroidSecureUuids(() => uuid.v4());
   const cryptoProvider = globalThis.crypto;
   if (typeof cryptoProvider?.getRandomValues !== 'function') throw Error('Native secure random unavailable.');
-  const bytes = cryptoProvider.getRandomValues(new Uint8Array(32));
-  return Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+  try {
+    const bytes = cryptoProvider.getRandomValues(new Uint8Array(32));
+    if (bytes.length !== 32 || bytes.every(byte => byte === 0)) throw Error('Invalid secure random output.');
+    return Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+  } catch {
+    throw Error('Native secure random unavailable.');
+  }
 }
 
 /** Only native candidate; not imported by runtime until the device gate passes. */
@@ -68,3 +86,4 @@ function createNativeProtectedStorageCutover(legacy: LocalStorageBackend, exclus
 export function createNativeProtectedStorageRouter(legacy: LocalStorageBackend) {
   return createProtectedStorageRouter(legacy, exclusive => createNativeProtectedStorageCutover(legacy, exclusive));
 }
+

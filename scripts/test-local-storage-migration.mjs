@@ -408,7 +408,13 @@ const probeDeps={
   markCompleted:async()=>{completed=true;},
   open:async(filename,key)=>{
     assert.ok(filename.startsWith('ucapsa-probe-'),'probe cannot open private account DB');
-    return dependencies.open(filename,key);
+    try { return await dependencies.open(filename,key); }
+    catch (error) {
+      // Synthetic SQLite does not implement encryption; model its native
+      // rejection explicitly instead of treating arbitrary exceptions as PASS.
+      if (error.message === 'wrong key') throw Error('file is not a database');
+      throw error;
+    }
   },
 };
 try {
@@ -419,6 +425,12 @@ try {
   await assert.rejects(runProtectedStorageDeviceProbe({...probeDeps,
     open:(filename,_key)=>dependencies.open(filename,databaseKeys.get(filename)),
   }),/PROBE_WRONG_KEY_ACCEPTED/);
+  await assert.rejects(runProtectedStorageDeviceProbe({...probeDeps,
+    open:async(filename,key)=>{
+      if(databaseKeys.get(filename)!==key)throw Error('unrelated I/O failure');
+      return dependencies.open(filename,key);
+    },
+  }),/PROBE_WRONG_KEY_UNCONFIRMED/);
   const record=[...probeRegistry.values()][0];probeRegistry.clear();
   await assert.rejects(runProtectedStorageDeviceProbe(probeDeps),/PROBE_LEDGER_LOST/);
   assert.equal(record.phase,'active');
@@ -468,3 +480,81 @@ assert.equal(statusStore.safeProbeFailure(Error('secret-key-and-private-path')),
 assert.equal(statusStore.safeProbeFailure(Error('PROBE_WRONG_KEY_ACCEPTED')),'FAIL PROBE_WRONG_KEY_ACCEPTED');
 console.log('PASS: isolated in-app probe status, current process only and no secret error disclosure');
 
+
+// Exercise the actual Android key entry point without Web Crypto and verify
+// the native cipher preflight, schema read and failed-init cleanup together.
+const nativeKeyCode=stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-key.ts','utf8'));
+const {keyFromAndroidSecureUuids}=await import(mountUrl(nativeKeyCode));
+const fixtureUuids=[
+  '01234567-89ab-4cde-8fff-12345678abcd',
+  '456789ab-cdef-4123-9aaa-123456780123',
+  '89abcdef-0123-4456-abbb-123456784567',
+  'cdef0123-4567-489a-bccc-1234567889ab',
+];
+const expectedKey='0123456789ababcd456789abcdef012389abcdef01234567cdef0123456789ab';
+assert.equal(expectedKey.length,64);
+let uuidIndex=0;
+assert.equal(keyFromAndroidSecureUuids(()=>fixtureUuids[uuidIndex++]),expectedKey);
+assert.equal(uuidIndex,4);
+for(const bad of [
+  ()=>fixtureUuids[0],
+  ()=>undefined,
+  ()=>fixtureUuids[0].replace('-4cde-','-5cde-'),
+  ()=>fixtureUuids[0].replace('-8fff-','-7fff-'),
+  ()=>{throw Error('private native details')},
+]) assert.throws(()=>keyFromAndroidSecureUuids(bad),/^Error: Native secure random unavailable\.$/);
+
+const {default:ts}=await import('typescript');
+const {default:vm}=await import('node:vm');
+const nativeSource=fs.readFileSync('experiments/offline-powersync/protected-storage-native.ts','utf8');
+const nativeJs=ts.transpileModule(nativeSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+let nativeConstructed=0, nativeClosed=0, nativeChecks=[], cipherEnabled=true, pragmaVersion='4.6.1', pageError=null, initError=null, closeError=null;
+class NativeDbDouble {
+  constructor(options){nativeConstructed++;assert.equal(options.database.sqliteOptions.encryptionKey,expectedKey);}
+  async init(){if(initError)throw initError;}
+  async getAll(query){nativeChecks.push(query);if(query==='PRAGMA cipher_version')return [{cipher_version:pragmaVersion}];if(pageError)throw pageError;return [{name:'test'}];}
+  async close(){nativeClosed++;if(closeError)throw closeError;}
+}
+uuidIndex=0;
+const nativeExports={};
+const nativeMocks={
+  '@powersync/react-native':{PowerSyncDatabase:NativeDbDouble},
+  'react-native':{Platform:{OS:'android'}},
+  'expo-modules-core':{uuid:{v4:()=>fixtureUuids[uuidIndex++]}},
+  './protected-storage-key':{keyFromAndroidSecureUuids},
+  './protected-storage-router':{},
+  '../../src/services/offline-identity-storage':{},
+  './protected-storage-cutover':{},
+  './protected-storage-ledger':{},
+  './local-storage-schema':{localStorageSchema:{}},
+  '@op-engineering/op-sqlite':{isSQLCipher:()=>cipherEnabled},
+};
+vm.runInNewContext(nativeJs,{exports:nativeExports,crypto:undefined,require:name=>{
+  assert.ok(name in nativeMocks,name);return nativeMocks[name];
+}});
+assert.equal(await nativeExports.createNativeProtectedStorageKey(),expectedKey,'actual Android path needs no Web Crypto');
+assert.equal(uuidIndex,4);
+await assert.rejects(nativeExports.createNativeProtectedStorageKey(),/Native secure random unavailable/);
+const probeFilename='ucapsa-probe-00000000-0000-0000-0000-000000000003.sqlite';
+cipherEnabled=false;
+await assert.rejects(nativeExports.openProtectedProbeDatabase(probeFilename,expectedKey),/Native SQLCipher required/);
+assert.equal(nativeConstructed,0,'plaintext binary cannot create any DB');
+cipherEnabled=true;
+await assert.rejects(nativeExports.openProtectedProbeDatabase('ucapsa-private-00000000-0000-0000-0000-000000000003.sqlite',expectedKey),/Invalid protected database configuration/);
+assert.equal(nativeConstructed,0,'probe cannot open account namespace');
+pragmaVersion='';
+await assert.rejects(nativeExports.openProtectedProbeDatabase(probeFilename,expectedKey),/Native SQLCipher required/);
+assert.equal(nativeClosed,1);
+pragmaVersion='4.6.1';
+pageError=Error('file is not a database');
+await assert.rejects(nativeExports.openProtectedProbeDatabase(probeFilename,expectedKey),/file is not a database/);
+assert.equal(nativeClosed,2);
+pageError=null;
+initError=Error('initialization failed');closeError=Error('close failed');
+await assert.rejects(nativeExports.openProtectedProbeDatabase(probeFilename,expectedKey),/initialization failed/);
+initError=null;closeError=null;
+const nativeOpened=await nativeExports.openProtectedProbeDatabase(probeFilename,expectedKey);
+assert.equal(nativeOpened.cipherVersion,'4.6.1');
+assert.equal(nativeChecks.at(-1),'SELECT name FROM sqlite_master LIMIT 1');
+await nativeOpened.close();
+console.log('PASS: Android bridge without Web Crypto, four native random chunks, invalid/repeated UUIDs, unavailable source, native cipher preflight, forced page read, namespace, cleanup and exact error preservation (native doubles)');

@@ -70,8 +70,12 @@ export async function runProtectedStorageDeviceProbe(deps: ProbeDependencies) {
     let unexpectedConnection: Awaited<ReturnType<ProbeDependencies['open']>> | undefined;
     try {
       unexpectedConnection = await deps.open(`ucapsa-probe-${scope}.sqlite`, wrongKey);
-    } catch {
-      wrongKeyRejected = true;
+    } catch (error) {
+      // A missing file, unavailable driver or incidental I/O error must not
+      // be mistaken for proof that SQLCipher rejected the wrong key.
+      const message = error instanceof Error ? error.message : '';
+      wrongKeyRejected = /file is not a database|SQLITE_NOTADB/i.test(message);
+      if (!wrongKeyRejected) throw Error('PROBE_WRONG_KEY_UNCONFIRMED');
     } finally {
       if (unexpectedConnection) await unexpectedConnection.close();
     }
@@ -94,3 +98,4 @@ export async function runProtectedStorageDeviceProbe(deps: ProbeDependencies) {
     if (opened) await controller.lock(scope);
   }
 }
+
