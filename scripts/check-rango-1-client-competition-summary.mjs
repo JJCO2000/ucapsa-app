@@ -18,6 +18,7 @@ const layout = read('src/app/client/_layout.tsx');
 const accountScreen = read('src/app/client/competition.tsx');
 const dogDetail = read('src/app/client/competition-dog.tsx');
 const accountService = read('src/services/client-competition-account.service.ts');
+const sharedRefresh = read('src/services/client-competition-refresh.internal.ts');
 const dogService = read('src/services/client-competition-summary.service.ts');
 const home = read('src/screens/home/HomeExperienceScreen.tsx');
 const homeCards = read('src/screens/home/HomeCards.tsx');
@@ -56,11 +57,22 @@ for (const token of [
   ".in('dog_id', dogIds)",
   ".from('ucapsa_exam_official_results')",
   'readClientResource',
-  'writeClientResource',
+  'refreshCompetitionResource(userId, RESOURCE_KEY,',
   'competition-account',
 ]) {
   if (!accountService.includes(token)) failures.push('Read model de cuenta perdió contrato: ' + token);
 }
+
+// Shared persistence must stay behind the account/epoch guard, not bypass it.
+for (const token of [
+  'getClientCacheGeneration(userId)',
+  'const token = await requireAccount(userId, generation)',
+  'const data = await fetch(token)',
+  'await requireAccount(userId, generation);\n    return writeClientResource(userId, resource, data, true, generation)',
+]) {
+  if (!sharedRefresh.includes(token)) failures.push('Refresco compartido perdió contrato: ' + token);
+}
+if (accountService.includes('writeClientResource(')) failures.push('Cuenta no debe omitir refresco compartido.');
 
 // El detalle ahora comparte la fuente de la cuenta; ambos caminos deben
 // autenticar propietario y buscar al perro concreto, no aceptar ids ajenos.

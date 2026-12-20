@@ -15,7 +15,38 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run verify:release
+      - name: Release gates
+        id: release_gates
+        run: npm run verify:release
+      # On failure, enumerate the same npm gates (no EAS, no deployment) so
+      # one stale assertion cannot hide other independent failures.
+      - name: Diagnose all release gate failures
+        if: ${{ failure() && steps.release_gates.outcome == 'failure' }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { spawnSync } from 'node:child_process';
+          const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
+          const visited = new Set();
+          const failures = [];
+          function run(name) {
+            if (visited.has(name)) return;
+            visited.add(name);
+            const command = scripts[name];
+            if (typeof command !== 'string') throw new Error('Missing npm script: ' + name);
+            const parts = command.split(/\s*&&\s*/);
+            const nested = parts.map(part => /^npm run ([\w:-]+)$/.exec(part));
+            if (nested.every(Boolean)) {
+              for (const match of nested) run(match[1]);
+              return;
+            }
+            const result = spawnSync('npm', ['run', name], { stdio: 'inherit' });
+            if (result.status !== 0) failures.push(name);
+          }
+          run('verify:release');
+          console.log('RELEASE GATE FAILURES:', failures.length ? failures.join(', ') : 'none on diagnostic retry');
+          if (failures.length) process.exitCode = 1;
+          NODE
       # La demo privada de GitHub debe aislar todas las variables públicas y credenciales reales.
       - run: node scripts/github-web-preview.mjs --self-test
       - run: node scripts/check-play-review-provision.mjs
