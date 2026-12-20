@@ -6,7 +6,7 @@ import { ucapsaBrand, ucapsaColorKeyPalette, withAlpha } from '../../constants/b
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Calendar, type DateData } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -21,6 +21,7 @@ import { getVisibleAnnouncements } from '../../services/announcements.service';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
 import { readPublicCalendar, refreshPublicCalendar } from '../../services/offline/public-calendar-repository';
 import { readPublicClasses, refreshPublicClasses } from '../../services/offline/public-classes-repository';
+import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
 import { getVisibleEventOccurrenceCancellations } from '../../services/event-occurrence-cancellations.service';
 import { getVisibleEvents } from '../../services/events.service';
 import { type CalendarClassesOfflineSnapshot } from '../../services/client-read-cache.service';
@@ -341,13 +342,8 @@ function CalendarContent() {
   useFocusEffect(
     useCallback(() => {
       void loadCalendarData();
-      let previousState = AppState.currentState;
-      const subscription = cacheScope === 'public' ? AppState.addEventListener('change', state => {
-        const resumed = state === 'active' && previousState !== 'active';
-        previousState = state;
-        if (resumed) void loadCalendarData();
-      }) : null;
-      return () => { calendarLoadRun.current += 1; subscription?.remove(); };
+      const unsubscribe = cacheScope === 'public' ? subscribeToForegroundReadRecovery(loadCalendarData) : undefined;
+      return () => { calendarLoadRun.current += 1; unsubscribe?.(); };
     }, [cacheScope, loadCalendarData]),
   );
 

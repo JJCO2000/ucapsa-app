@@ -115,27 +115,39 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="home" options={{ href: isStaff ? null : '/home', title: 'Inicio', tabBarIcon: icon('home') }} />
-      <Tabs.Screen name="classes" options={{ href: isClient ? '/classes' : null, title: 'Clases', tabBarIcon: icon('school') }} />
+      <Tabs.Protected guard={isClient}>
+        <Tabs.Screen name="classes" options={{ href: isClient ? '/classes' : null, title: 'Clases', tabBarIcon: icon('school') }} />
+      </Tabs.Protected>
       <Tabs.Screen name="calendar" options={{ href: isStaff ? null : '/calendar', title: isClient ? 'Agenda' : 'Calendario', tabBarIcon: icon('calendar-month') }} />
-      <Tabs.Screen name="dog" options={{ href: isClient ? '/dog' : null, title: 'Mis perros', tabBarIcon: icon('pets') }} />
+      <Tabs.Protected guard={isClient}>
+        <Tabs.Screen name="dog" options={{ href: isClient ? '/dog' : null, title: 'Mis perros', tabBarIcon: icon('pets') }} />
+      </Tabs.Protected>
       <Tabs.Screen name="profile" options={{ href: isStaff ? null : '/profile', title: 'Perfil', tabBarIcon: icon('person') }} />
 
       <Tabs.Screen name="services" options={{ href: isGuest ? '/services' : null, title: 'Servicios', tabBarIcon: icon('grid-view') }} />
-      <Tabs.Screen name="payments" options={{ href: null, title: 'Pagos', tabBarIcon: icon('account-balance-wallet') }} />
+      <Tabs.Protected guard={isClient}>
+        <Tabs.Screen name="payments" options={{ href: null, title: 'Pagos', tabBarIcon: icon('account-balance-wallet') }} />
+      </Tabs.Protected>
       <Tabs.Screen name="announcements" options={{ href: isGuest ? '/announcements' : null, title: 'Avisos', tabBarIcon: icon('campaign') }} />
-      <Tabs.Screen name="membership" options={{ href: null, title: 'Mi UCAPSA', tabBarIcon: icon('workspace-premium') }} />
+      <Tabs.Protected guard={isClient}>
+        <Tabs.Screen name="membership" options={{ href: null, title: 'Mi UCAPSA', tabBarIcon: icon('workspace-premium') }} />
+      </Tabs.Protected>
 
+      <Tabs.Protected guard={adminWorkspace}>
       <Tabs.Screen name="admin-home" options={{ href: adminWorkspace ? '/admin-home' : null, title: 'Inicio', tabBarIcon: icon('home') }} />
       <Tabs.Screen name="admin-clients" options={{ href: adminWorkspace ? '/admin-clients' : null, title: 'Clientes', tabBarIcon: icon('people-alt') }} />
       <Tabs.Screen name="admin-classes" options={{ href: adminWorkspace ? '/admin-classes' : null, title: 'Clases', tabBarIcon: icon('school') }} />
       <Tabs.Screen name="admin-payments" options={{ href: adminWorkspace ? '/admin-payments' : null, title: 'Pagos', tabBarIcon: icon('payments') }} />
       <Tabs.Screen name="admin-communication" options={{ href: null, title: 'Comunic.', tabBarIcon: icon('campaign') }} />
       <Tabs.Screen name="admin-more" options={{ href: adminWorkspace ? '/admin-more' : null, title: 'Gestión', tabBarIcon: icon('grid-view') }} />
+      </Tabs.Protected>
 
+      <Tabs.Protected guard={trainerWorkspace}>
       <Tabs.Screen name="trainer-home" options={{ href: trainerWorkspace ? '/trainer-home' : null, title: 'Inicio', tabBarIcon: icon('home') }} />
       <Tabs.Screen name="trainer-classes" options={{ href: trainerWorkspace ? '/trainer-classes' : null, title: 'Clases', tabBarIcon: icon('school') }} />
       <Tabs.Screen name="trainer-exams" options={{ href: trainerWorkspace ? '/trainer-exams' : null, title: 'Exámenes', tabBarIcon: icon('assignment') }} />
       <Tabs.Screen name="trainer-more" options={{ href: trainerWorkspace ? '/trainer-more' : null, title: 'Más', tabBarIcon: icon('more-horiz') }} />
+      </Tabs.Protected>
     </Tabs>
   );
 }

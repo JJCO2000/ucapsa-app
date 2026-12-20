@@ -73,17 +73,36 @@ function RootNavigator() {
     if (Platform.OS !== 'web' && user && (usingCachedProfile || isOfflineFallback)) {
       return <PublicStartupShell startupError="Confirma tu cuenta para continuar." onRetry={retryStartup} onSignOut={() => void signOut().catch(error => devWarn('Could not sign out.', error))} />;
     }
-    if (Platform.OS !== 'web' && (loading || startupError)) {
+    if (Platform.OS !== 'web' && user && (loading || startupError)) {
       return <PublicStartupShell startupError={startupError} onRetry={retryStartup} />;
     }
-    if (loading) return <LoadingScreen message="Preparando UCAPSA..." />;
-    if (startupError) return <LoadingScreen message={startupError} onRetry={retryStartup} />;
+    if (Platform.OS === 'web' && loading) return <LoadingScreen message="Preparando UCAPSA..." />;
+    if (Platform.OS === 'web' && startupError) return <LoadingScreen message={startupError} onRetry={retryStartup} />;
   }
 
+  // After the disk-only identity check, an anonymous native visitor can use
+  // the original public routes even while Auth is pending or unreachable.
+  // Hidden tab links alone are not an access gate: deep links to account and
+  // staff routes must also be excluded until an identity is allowed above.
   return (
     <WebAppShell>
-      <Stack screenOptions={{ headerShown: false }} />
-      {!hasLocalCustomerAccess && !usingCachedProfile && !isOfflineFallback ? <PreregistrationLinkPrompt /> : null}
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Protected guard={Platform.OS === 'web' || Boolean(user)}>
+          <Stack.Screen name="account-settings" />
+          <Stack.Screen name="achievements" />
+          <Stack.Screen name="attendance" />
+          <Stack.Screen name="client" />
+          <Stack.Screen name="admin" />
+          <Stack.Screen name="request-membership" />
+          <Stack.Screen name="verify-phone" />
+          <Stack.Screen name="staff/dog-notes" />
+          <Stack.Screen name="staff/exam-attempt" />
+          <Stack.Screen name="staff/exam-report" />
+          <Stack.Screen name="staff/preregister-dog" />
+          <Stack.Screen name="staff/training-report" />
+        </Stack.Protected>
+      </Stack>
+      {Boolean(user) && !hasLocalCustomerAccess && !usingCachedProfile && !isOfflineFallback ? <PreregistrationLinkPrompt /> : null}
     </WebAppShell>
   );
 }

@@ -15,6 +15,7 @@ import { getVisibleAnnouncements } from '../../services/announcements.service';
 import { readClientAnnouncements, subscribeClientAnnouncements, syncClientAnnouncements } from '../../services/client-announcements.repository';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
+import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
 import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
 import type { Announcement } from '../../types/app.types';
 
@@ -119,8 +120,9 @@ function AnnouncementsContent() {
   useFocusEffect(
     useCallback(() => {
       void loadAnnouncements();
-      return () => { loadRunRef.current += 1; };
-    }, [loadAnnouncements]),
+      const unsubscribe = cacheScope === 'public' ? subscribeToForegroundReadRecovery(loadAnnouncements) : undefined;
+      return () => { unsubscribe?.(); loadRunRef.current += 1; };
+    }, [cacheScope, loadAnnouncements]),
   );
 
   async function onRefresh() {

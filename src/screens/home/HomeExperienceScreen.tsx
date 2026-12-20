@@ -19,6 +19,7 @@ import { readClientAnnouncements, subscribeClientAnnouncements, syncClientAnnoun
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { readPublicAnnouncements, refreshPublicAnnouncements } from '../../services/offline/public-announcement-repository';
+import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
 import { useClientClassRsvp } from '../../hooks/useClientClassRsvp';
 import { tomorrowDateKey, type ClassRsvpResponse } from '../../services/class-rsvp.service';
 import { readCustomerValueSnapshotCache, writeCustomerValueSnapshotCache } from '../../services/customer-value-cache.service';
@@ -214,10 +215,12 @@ export default function HomeExperienceScreen() {
 
   useFocusEffect(useCallback(() => {
     void load();
+    const unsubscribe = !user ? subscribeToForegroundReadRecovery(load) : undefined;
     return () => {
+      unsubscribe?.();
       loadRunRef.current += 1;
     };
-  }, [load, preregistrationSyncVersion]));
+  }, [load, preregistrationSyncVersion, user]));
 
   useFocusEffect(useCallback(() => {
     let active = true;

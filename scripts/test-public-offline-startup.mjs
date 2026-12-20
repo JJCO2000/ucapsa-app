@@ -91,8 +91,9 @@ assert.ok(textOf(tree).includes('sin conexión'));
 let state, platform;
 const noop = () => {};
 const native = { AppState: { currentState: 'active' }, Platform: {get OS(){return platform;}} };
+const Stack = Object.assign(() => null, {Screen:'StackScreen',Protected:'ProtectedStack'});
 const root = load('src/app/_layout.tsx', {
-  'expo-router': {Stack:'Stack'}, 'expo-status-bar':{StatusBar:'StatusBar'},
+  'expo-router': {Stack}, 'expo-status-bar':{StatusBar:'StatusBar'},
   '../../experiments/offline-powersync/OfflinePreviewPanel':{OfflinePreviewPanel:'OfflinePreviewPanel'},
   'react': {useEffect:noop,useRef:value=>({current:value})}, 'react-native':native,
   '../components/domain/PreregistrationLinkPrompt':{PreregistrationLinkPrompt:'PreregistrationLinkPrompt'},
@@ -119,10 +120,10 @@ for (platform of ['android','ios','web']) {
     const actual = root();
     if (loading || startupError) {
       assert.equal(actual.type, platform === 'web' ? 'LoadingScreen' : PublicStartupShell);
-      assert.ok(!flatten(actual).some(n => n.type === 'Stack' || n.type === 'PreregistrationLinkPrompt'));
+      assert.ok(!flatten(actual).some(n => n.type === Stack || n.type === 'PreregistrationLinkPrompt'));
     } else {
       assert.equal(actual.type,'WebAppShell');
-      assert.ok(flatten(actual).some(n=>n.type==='Stack'));
+      assert.ok(flatten(actual).some(n=>n.type===Stack));
     }
   }
 }
@@ -135,30 +136,63 @@ for (platform of ['android','ios']) {
   state=verified;
   const online=root();
   assert.equal(online.type,'WebAppShell');
-  const originalStack=flatten(online).find(n=>n.type==='Stack');
+  const originalStack=flatten(online).find(n=>n.type===Stack);
   assert.ok(originalStack);
   for (const loading of [false,true]) {
     state={...verified,loading,isOfflineFallback:true,localReadOnly:true,usingCachedProfile:true};
     const offline=root();
     assert.equal(offline.type,online.type);
-    assert.deepEqual(flatten(offline).find(n=>n.type==='Stack'),originalStack);
+    assert.deepEqual(flatten(offline).find(n=>n.type===Stack),originalStack);
     assert.ok(!flatten(offline).some(n=>n.type==='PreregistrationLinkPrompt'));
   }
   state=verified;
-  assert.deepEqual(flatten(root()).find(n=>n.type==='Stack'),originalStack);
+  assert.deepEqual(flatten(root()).find(n=>n.type===Stack),originalStack);
   // A cached profile alone, a missing identity, or stale staff privileges
   // do not constitute a verified local customer grant.
   for (const patch of [
-    {localReadOnly:false}, {user:null,loading:true}, {isStaff:true}, {startupError:'revoked'},
+    {localReadOnly:false}, {isStaff:true}, {startupError:'revoked'},
   ]) {
     state={...verified,isOfflineFallback:true,usingCachedProfile:true,localReadOnly:true,...patch};
     const result=root();
     assert.equal(result.type,PublicStartupShell);
-    assert.ok(!flatten(result).some(n=>n.type==='Stack'));
+    assert.ok(!flatten(result).some(n=>n.type===Stack));
+  }
+}
+// The original visitor navigator stays mounted after disk identity resolution,
+// even before Auth answers, during a timeout, or after reconnect. Private links
+// must be denied by the navigator, not merely hidden from the tab bar.
+const allowed = node => {
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node.flatMap(allowed);
+  if (['ProtectedStack','ProtectedTabs'].includes(node.type) && !node.props.guard) return [];
+  return [node,...allowed(node.props?.children)];
+};
+const publicRootRoutes = ['(tabs)','index','+not-found','auth/login','auth/register','auth/forgot-password','auth/update-password','guest-service','privacy','terms','restaurant','reviews'];
+function rootRoutes(dir='src/app',prefix='') {
+  return fs.readdirSync(dir,{withFileTypes:true}).flatMap(entry => {
+    const name=prefix+entry.name;
+    if (entry.isDirectory()) return fs.existsSync(path.join(dir,entry.name,'_layout.tsx')) ? [name] : rootRoutes(path.join(dir,entry.name),name+'/');
+    return entry.isFile() && /\.tsx$/.test(name) && entry.name!=='_layout.tsx' ? [name.slice(0,-4)] : [];
+  });
+}
+for (platform of ['android','ios']) {
+  const visitor={user:null,role:null,isStaff:false,isAdmin:false,isTrainer:false,localIdentityReady:true,localReadOnly:false,usingCachedProfile:false,isOfflineFallback:false,loading:false,startupError:null,retryStartup:onRetry};
+  state=visitor;
+  const online=flatten(root()).find(n=>n.type===Stack);
+  assert.ok(online);
+  const denied=flatten(online).filter(n=>n.type==='ProtectedStack'&&!n.props.guard).flatMap(n=>flatten(n).filter(c=>c.type==='StackScreen').map(c=>c.props.name));
+  assert.deepEqual([...publicRootRoutes,...denied].sort(),rootRoutes().sort(),'new root routes require explicit public/private classification');
+  for (const patch of [{loading:true,usingCachedProfile:true},{startupError:'timeout',usingCachedProfile:true},{isOfflineFallback:true},{}]) {
+    state={...visitor,...patch};
+    const actual=root();
+    assert.equal(actual.type,'WebAppShell');
+    assert.deepEqual(flatten(actual).find(n=>n.type===Stack),online);
+    assert.equal(allowed(actual).filter(n=>n.type==='StackScreen').length,0,'no private deep links for visitor');
+    assert.ok(!flatten(actual).some(n=>n.type==='PreregistrationLinkPrompt'));
   }
 }
 // Exercise the real tab layout for both customer roles, not merely the root.
-const Tabs = Object.assign(() => null, {Screen:'TabScreen'});
+const Tabs = Object.assign(() => null, {Screen:'TabScreen',Protected:'ProtectedTabs'});
 const tabLayout = load('src/app/(tabs)/_layout.tsx', {
   '@expo/vector-icons/MaterialIcons':'Icon', 'expo-router':{Tabs,Slot:'Slot'},
   'react-native':{...native,View:'View'}, 'react-native-safe-area-context':{useSafeAreaInsets:()=>({bottom:20})},
@@ -176,4 +210,65 @@ for (platform of ['android','ios']) for (const role of ['client','member']) {
   state={...state,localReadOnly:false,isOfflineFallback:false,usingCachedProfile:false};
   assert.deepEqual(visible(),online);
 }
-console.log('PASS: native public startup, original customer navigator online/offline/reconnect, no unverified private router, web unchanged.');
+for (platform of ['android','ios']) {
+  state={user:null,role:null,isStaff:false,isAdmin:false,isTrainer:false};
+  const visitorTabs=tabLayout();
+  const publicTabs=allowed(visitorTabs).filter(n=>n.type==='TabScreen').map(n=>n.props.name);
+  assert.deepEqual(publicTabs,['home','calendar','profile','services','announcements']);
+  const allTabs=flatten(visitorTabs).filter(n=>n.type==='TabScreen').map(n=>n.props.name);
+  assert.deepEqual(allTabs.sort(),fs.readdirSync('src/app/(tabs)').filter(n=>n.endsWith('.tsx')&&n!=='_layout.tsx').map(n=>n.slice(0,-4)).sort(),'new tab routes require explicit public/private classification');
+  for (const patch of [{loading:true},{startupError:'timeout',isOfflineFallback:true},{}]) {
+    state={...state,...patch};
+    assert.deepEqual(allowed(tabLayout()).filter(n=>n.type==='TabScreen').map(n=>n.props.name),publicTabs);
+  }
+}
+// The guest guard must not change the authorized staff navigation or expose
+// staff-only routes to a customer. This does not grant staff offline access.
+for (platform of ['android','ios']) for (const role of ['trainer','admin','super_admin']) {
+  const admin=role!=='trainer';
+  state={user:{id:'authorized-staff'},role,isStaff:true,isAdmin:admin,isTrainer:!admin};
+  const tree=tabLayout();
+  const visible=allowed(tree).filter(n=>n.type==='TabScreen'&&n.props.options.href!==null).map(n=>n.props.name);
+  assert.deepEqual(visible,admin?['admin-home','admin-clients','admin-classes','admin-payments','admin-more']:['trainer-home','trainer-classes','trainer-exams','trainer-more']);
+  assert.ok(!allowed(tree).some(n=>n.type==='TabScreen'&&n.props.name===(admin?'trainer-home':'admin-home')));
+}
+// The real visitor profile must offer the original actions instead of an
+// Auth-wait spinner, including an inline retry after failed recovery.
+const profile=load('src/app/(tabs)/profile.tsx',{
+  '@expo/vector-icons/MaterialIcons':'Icon','expo-router':{Redirect:'Redirect',router:{}},
+  'react-native':{...native,Image:'Image',Pressable:'Pressable',Text:'Text',View:'View',StyleSheet:{create:x=>x}},
+  '../../components/ui/KeyboardAwareScreen':{KeyboardAwareScreen:'Screen'},
+  '../../components/ui/ContextualHelpTip':{ContextualHelpTip:'Help'},
+  '../../components/ui/SocialLinksRow':{SocialLinksRow:'Social'},
+  '../../components/ui/OfflineDataNotice':{OfflineDataNotice:'Notice'},
+  '../../constants/brand':brand,'../../constants/ucapsaFormats':{resolveUcapsaFormat:()=>({key:'visitor'})},
+  '../../hooks/useSession':{useSession:()=>state},'../../hooks/useMemberAppearance':{useMemberAppearance:()=>({memberTheme:'classic'})},
+  '../../../assets/images/brand/ucapsa-wordmark.png':'image',
+}).default;
+for (platform of ['android','ios']) {
+  state={user:null,loading:true,localIdentityReady:true,startupError:null,retryStartup:onRetry};
+  assert.ok(textOf(profile()).includes('Iniciar sesión'));
+  assert.ok(!textOf(profile()).includes('Cargando sesión'));
+  state={...state,loading:false,startupError:'timeout'};
+  const retry=flatten(profile()).find(n=>n.type==='Notice');
+  assert.equal(retry.props.onRetry,onRetry);
+}
+// All public readers share a single focus-scoped lifecycle/network trigger.
+let lifecycleListener, networkListener, removals=0, refreshCount=0;
+const appState={currentState:'active',addEventListener(_event,fn){lifecycleListener=fn;return {remove(){removals++;}};}};
+const recover=load('src/services/foreground-read-recovery.service.ts',{
+  'react-native':{AppState:appState},'../lib/client-diagnostics':{devWarn:noop},
+  './network-recovery.service':{subscribeToNetworkRecovery(fn){networkListener=fn;return ()=>{removals++;};}},
+}).subscribeToForegroundReadRecovery;
+const unsubscribe=recover(async()=>{refreshCount++;});
+assert.equal(refreshCount,0,'no implicit polling or duplicate initial read');
+networkListener(); assert.equal(refreshCount,1);
+appState.currentState='background';lifecycleListener('background');networkListener();assert.equal(refreshCount,1);
+appState.currentState='active';lifecycleListener('active');assert.equal(refreshCount,2);
+lifecycleListener('active');assert.equal(refreshCount,2);
+unsubscribe();networkListener();appState.currentState='background';lifecycleListener('background');appState.currentState='active';lifecycleListener('active');
+assert.equal(refreshCount,2);assert.equal(removals,2);
+for(const path of ['src/screens/home/HomeExperienceScreen.tsx','src/app/(tabs)/announcements.tsx','src/app/(tabs)/calendar.tsx']) {
+  assert.ok(fs.readFileSync(path,'utf8').includes('subscribeToForegroundReadRecovery('),`${path} must reuse the focused recovery trigger`);
+}
+console.log('PASS: original native visitor/customer navigator online/offline/reconnect, private deep links denied, visitor retry, web unchanged.');

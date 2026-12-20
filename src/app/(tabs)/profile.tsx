@@ -1,10 +1,11 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router } from 'expo-router';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ContextualHelpTip } from '../../components/ui/ContextualHelpTip';
 import { SocialLinksRow } from '../../components/ui/SocialLinksRow';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
 import { ucapsaBrand } from '../../constants/brand';
 import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
@@ -13,12 +14,12 @@ import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 const wordmark = require('../../../assets/images/brand/ucapsa-wordmark.png');
 
 export default function ProfileScreen() {
-  const { loading, user, profile, role, isAdmin } = useSession();
+  const { loading, localIdentityReady, startupError, retryStartup, user, profile, role, isAdmin } = useSession();
   const { memberTheme } = useMemberAppearance();
   const format = resolveUcapsaFormat({ user, role, isAdmin, memberTheme });
   const premium = Boolean(user) && format.key === 'member';
 
-  if (loading) {
+  if (loading && (user || !localIdentityReady || Platform.OS === 'web')) {
     return (
       <KeyboardAwareScreen style={[styles.screen, { backgroundColor: format.background }]}>
         <Text style={[styles.title, { color: format.text }]}>Perfil</Text>
@@ -150,6 +151,9 @@ export default function ProfileScreen() {
         <Text style={styles.muted}>Si ya entrenas con UCAPSA, entra para ver clases, asistencias, logros, perros y pagos.</Text>
       </View>
 
+      {startupError && Platform.OS !== 'web' ? (
+        <OfflineDataNotice label="Tu cuenta no está disponible todavía." onRetry={retryStartup} />
+      ) : null}
       <Pressable style={styles.primaryButton} onPress={() => router.push('/auth/login' as never)}>
         <Text style={styles.primaryButtonText}>Iniciar sesión</Text>
       </Pressable>
