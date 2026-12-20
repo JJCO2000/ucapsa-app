@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 const code=ts.transpileModule(fs.readFileSync('src/hooks/useSession.tsx','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const asyncUtils={};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/utils/async.utils.ts','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,{exports:asyncUtils,Error});
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
 const drain=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
 const A='10000000-0000-0000-0000-000000000001', B='20000000-0000-0000-0000-000000000002';
@@ -38,7 +39,7 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android',v
     '../services/preregistration-link-requests.service':{requestMyPreregistrationLinkReview:noop},
     '../services/offline-identity.service':{clearVerifiedLocalUser:async()=>{clears++},isCustomerRole:r=>r==='client'||r==='member',readVerifiedLocalUser:async()=>grant,rememberVerifiedLocalUser:async()=>{remembers++}},
     '../services/profile-cache.service':{readCachedProfile:async id=>cacheRead?cacheRead(id):cache(id),writeCachedProfile:async()=>new Date().toISOString(),removeCachedProfile:noop},
-    '../utils/async.utils':{withOperationTimeout:(p,ms,label)=>{if(!timeoutLabels.includes(label))return p;const gate=deferred();timeouts.set(label,gate);return Promise.race([p,gate.promise])},isLikelyNetworkError:e=>String(e).includes('network')||String(e).includes('_timeout')},
+    '../utils/async.utils':{withOperationTimeout:(p,ms,label)=>{if(!timeoutLabels.includes(label))return p;const gate=deferred();timeouts.set(label,gate);return Promise.race([p,gate.promise])},isRecoverableSessionError:asyncUtils.isRecoverableSessionError},
   };
   const exports={};vm.runInNewContext(code,{exports,require:n=>{assert.ok(n in module,n);return module[n]},Date,Promise,Error,setTimeout:()=>0,clearTimeout:()=>{},setInterval:()=>0,clearInterval:()=>{}});
   async function settle(){for(let n=0;n<25;n++){if(dirty){dirty=false;ix=0;state=exports.SessionProvider({children:null}).props.value;for(const e of effects){if(e?.pending){e.pending=false;e.cleanup?.();e.cleanup=e.fn();}}}await drain();if(!dirty)break;}return state}
@@ -230,3 +231,28 @@ h.event('SIGNED_OUT',null);await h.settle();
 logoutDisk.resolve(grant);s=await h.settle();
 assert.equal(s.user,null);assert.equal(s.localReadOnly,false);
 console.log('PASS: early Auth events preserve matching local identity, mismatched identity and logout fail closed.');
+
+// Cached Auth and a plaintext profile cannot replace the verified device grant.
+for (const role of ['client','member']) {
+  const remote = deferred();
+  h = harness({profiles:{[A]:{...customer(A,role),remote}}});
+  await h.settle();
+  h.initial.resolve({data:{session:{user:{id:A}}},error:null});
+  s = await h.settle();
+  assert.equal(s.role,null,'cached profile alone must not authorize private navigation');
+  remote.reject(Error('network timeout'));s=await h.settle();
+  assert.equal(s.role,null);assert.equal(s.localReadOnly,false);
+}
+// A second cached read must not promote a previously verified client.
+const heldProfile=deferred();
+let reads=0;
+const clientGrant={user:{id:A},role:'client'};
+h=harness({grant:clientGrant,profiles:{[A]:{...customer(A,'member'),remote:heldProfile}},
+  cacheRead:async()=>({profile:customer(A,++reads===1?'client':'member'),cachedAt:'2026-12-13'})});
+s=await h.settle();assert.equal(s.role,'client');
+h.initial.resolve({data:{session:{user:{id:A}}},error:null});
+s=await h.settle();
+assert.notEqual(s.role,'member','cache must not elevate a verified client to member');
+heldProfile.reject(Error('network timeout'));s=await h.settle();
+assert.notEqual(s.role,'member');
+console.log('PASS: private cold navigation requires matching verified identity and role, not cached Auth/profile alone.');

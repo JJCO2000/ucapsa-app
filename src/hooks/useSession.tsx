@@ -21,11 +21,12 @@ import {
   isCustomerRole,
   readVerifiedLocalUser,
   rememberVerifiedLocalUser,
+  type VerifiedLocalCustomer,
 } from '../services/offline-identity.service';
 import { readCachedProfile, removeCachedProfile, writeCachedProfile } from '../services/profile-cache.service';
 import type { AppRole, UserProfile } from '../types/app.types';
 import { subscribeToNetworkRecovery } from '../services/network-recovery.service';
-import { withOperationTimeout, isLikelyNetworkError } from '../utils/async.utils';
+import { withOperationTimeout, isRecoverableSessionError } from '../utils/async.utils';
 
 const LOCAL_IDENTITY_TIMEOUT_MS = 1_500;
 const SESSION_BOOT_TIMEOUT_MS = 4_000;
@@ -77,12 +78,6 @@ function isStaffRole(role: unknown): role is StaffRole {
   return role === 'trainer' || role === 'admin' || role === 'super_admin';
 }
 
-function isRecoverableSessionError(error: unknown) {
-  const candidate = error as { status?: number; code?: string; name?: string } | null;
-  if (candidate?.status === 401 || candidate?.status === 403
-      || ['42501', 'PGRST301', 'invalid_grant', 'session_not_found', 'refresh_token_not_found'].includes(candidate?.code ?? '')) return false;
-  return isLikelyNetworkError(error) || candidate?.name === 'AuthRetryableFetchError';
-}
 
 function shouldReloadProfile(event: string) {
   return event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'MFA_CHALLENGE_VERIFIED';
@@ -90,7 +85,7 @@ function shouldReloadProfile(event: string) {
 
 export function SessionProvider({ children }: SessionProviderProps) {
   const [session, setSession] = useState<Session | null>(null);
-  const [offlineUser, setOfflineUser] = useState<User | null>(null);
+  const [offlineGrant, setOfflineGrant] = useState<VerifiedLocalCustomer | null>(null);
   // Process-local proof only. Never restored from a cached profile or disk.
   const [verifiedStaffSession, setVerifiedStaffSession] = useState<VerifiedStaffSession | null>(null);
   const verifiedStaffRef = useRef<VerifiedStaffSession | null>(null);
@@ -117,16 +112,18 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
   // The verified local customer identity enables the original navigation and authorized local reads; all server requests
   // still rely on Supabase Auth's real session and RLS.
-  const user = session?.user ?? (isOfflineFallback ? offlineUser : null);
+  const user = session?.user ?? (isOfflineFallback ? offlineGrant?.user ?? null : null);
   // Cached profile is presentation-only and must belong to the active identity.
   const matchingProfile = profile?.user_id === user?.id ? profile : null;
   const hasVerifiedStaffSession = Platform.OS !== 'web' && Boolean(session?.user && verifiedStaffSession
     && verifiedStaffSession.userId === session.user.id && matchingProfile?.role === verifiedStaffSession.role);
   const staffSessionContinuity = hasVerifiedStaffSession && (usingCachedProfile || isOfflineFallback);
+  const hasVerifiedCustomerGrant = Platform.OS !== 'web' && Boolean(offlineGrant && user?.id === offlineGrant.user.id
+    && matchingProfile?.role === offlineGrant.role);
   const role = staffSessionContinuity ? verifiedStaffSession!.role : (usingCachedProfile || isOfflineFallback || !session)
-    ? (Platform.OS !== 'web' && isCustomerRole(matchingProfile?.role) ? matchingProfile.role : null)
+    ? (hasVerifiedCustomerGrant ? offlineGrant!.role : null)
     : matchingProfile?.role ?? null;
-  const localReadOnly = Boolean(offlineUser && user?.id === offlineUser.id && isCustomerRole(role));
+  const localReadOnly = hasVerifiedCustomerGrant && isCustomerRole(role);
   const isAdmin = role === 'admin' || role === 'super_admin';
   const isTrainer = role === 'trainer';
   const isStaff = isAdmin || isTrainer;
@@ -144,7 +141,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     if (activeAccountRef.current !== userId || isRecoverableSessionError(error)) return false;
     profileGenerationRef.current += 1;
     updateVerifiedStaffSession(null);
-    setOfflineUser(null);
+    setOfflineGrant(null);
     setProfile(null);
     setUsingCachedProfile(true);
     setLastProfileSyncAt(null);
@@ -187,7 +184,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     }
     setUsingCachedProfile(false);
     setIsOfflineFallback(false);
-    setOfflineUser(null);
+    setOfflineGrant(null);
     // getSession may return a locally cached user; only getUser verifies it
     // against Auth before issuing a device-local customer read grant.
     if (Platform.OS !== 'web') {
@@ -267,7 +264,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
           if (current() && grant?.user.id === userId && grant.role === matchingProfile?.role) {
             const cached = await readProfileForStartup(userId);
             if (current() && cached?.profile.user_id === userId && cached.profile.role === grant.role) {
-              setOfflineUser(grant.user);
+              setOfflineGrant(grant);
               setProfile(cached.profile);
               setUsingCachedProfile(true);
               setLastProfileSyncAt(cached.cachedAt);
@@ -301,7 +298,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     startupRunRef.current += 1;
     activeAccountRef.current = null;
     updateVerifiedStaffSession(null);
-    setOfflineUser(null);
+    setOfflineGrant(null);
     setSession(null);
     setProfile(null);
     setIsOfflineFallback(false);
@@ -316,7 +313,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
     const { error: signOutError } = await signOutLocal().catch(error => { devWarn('Local sign out failed.', error); return { error }; });
     if (signOutError) { setStartupError('No se pudo cerrar la cuenta. Reintenta.'); throw signOutError; }
-    setOfflineUser(null);
+    setOfflineGrant(null);
     if (currentUserId) {
       await Promise.allSettled([
         removeCachedProfile(currentUserId),
@@ -353,7 +350,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       // Read first, then publish only after the bounded operation resolves.
       // A late native read cannot resurrect an identity after timeout/logout.
       let localReadFailed = false;
-      let openedLocally = false;
+      let openedLocally: { grant: VerifiedLocalCustomer; cached: NonNullable<Awaited<ReturnType<typeof readCachedProfile>>> } | null = null;
       if (Platform.OS !== 'web') {
         try {
           const local = await withOperationTimeout((async () => {
@@ -366,13 +363,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
           if (local && current()) {
             activeAccountRef.current = local.grant.user.id;
             setSession(null);
-            setOfflineUser(local.grant.user);
+            setOfflineGrant(local.grant);
             setProfile(local.cached.profile);
             setUsingCachedProfile(true);
             setLastProfileSyncAt(local.cached.cachedAt);
             setIsOfflineFallback(true);
             setLoading(false);
-            openedLocally = true;
+            openedLocally = local;
           }
         } catch (error) {
           localReadFailed = true;
@@ -381,7 +378,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       }
       if (isMounted && startupRunRef.current === runId) setLocalIdentityReady(true);
       if (!current()) return;
-      if (!openedLocally) { setOfflineUser(null); setProfile(null); setUsingCachedProfile(true); setIsOfflineFallback(false); }
+      if (!openedLocally) { setOfflineGrant(null); setProfile(null); setUsingCachedProfile(true); setIsOfflineFallback(false); }
 
       try {
         const { data, error } = await withOperationTimeout(
@@ -398,7 +395,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
           if (activeAccountRef.current && activeAccountRef.current !== nextSession.user.id) {
             void clearVerifiedLocalUser().catch(cause => devWarn('Could not invalidate previous local identity.', cause));
             setProfile(null);
-            setOfflineUser(null);
+            setOfflineGrant(null);
           }
           activeAccountRef.current = nextSession.user.id;
           setUsingCachedProfile(true);
@@ -415,7 +412,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
           if (!localReadFailed) void clearVerifiedLocalUser().catch(cause => devWarn('Could not clear unused grant.', cause));
           activeAccountRef.current = null;
           setIsOfflineFallback(false);
-          setOfflineUser(null);
+          setOfflineGrant(null);
           setProfile(null);
           setUsingCachedProfile(localReadFailed);
           setLastProfileSyncAt(null);
@@ -424,7 +421,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
         }
 
         const userId = nextSession.user.id;
-        const cached = await readProfileForStartup(userId);
+        const cached = openedLocally?.grant.user.id === userId
+          ? openedLocally.cached : await readProfileForStartup(userId);
 
         if (!current()) return;
 
@@ -494,7 +492,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         updateVerifiedStaffSession(null);
         activeAccountRef.current = null;
         setSession(null);
-        setOfflineUser(null);
+        setOfflineGrant(null);
         setProfile(null);
         setIsOfflineFallback(false);
         setStartupError(STARTUP_ERROR_MESSAGE);
@@ -530,7 +528,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         setUsingCachedProfile(false);
         setLastProfileSyncAt(null);
         setIsOfflineFallback(false);
-        setOfflineUser(null);
+        setOfflineGrant(null);
         setLoading(false);
         return;
       }
@@ -549,7 +547,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
           void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate previous local identity.', error));
         }
         setProfile(null);
-        setOfflineUser(null);
+        setOfflineGrant(null);
         setLastProfileSyncAt(null);
       }
       setSession(nextSession);
@@ -584,11 +582,11 @@ export function SessionProvider({ children }: SessionProviderProps) {
           setUsingCachedProfile(true);
           setLastProfileSyncAt(cached.cachedAt);
           if (grant?.user.id === userId && cached.profile.user_id === userId && cached.profile.role === grant.role) {
-            setOfflineUser(grant.user);
+            setOfflineGrant(grant);
             setIsOfflineFallback(true);
           } else {
             // A cache without a matching grant cannot confer local access.
-            setOfflineUser(null);
+            setOfflineGrant(null);
           }
         }
         setLocalIdentityReady(true);

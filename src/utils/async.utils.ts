@@ -67,6 +67,14 @@ export function isLikelyNetworkError(error: unknown) {
   );
 }
 
+export function isRecoverableSessionError(error: unknown) {
+  const candidate = error as { status?: number; code?: string; name?: string } | null;
+  if (candidate?.status === 401 || candidate?.status === 403
+      || ['42501', 'PGRST301', 'invalid_grant', 'session_not_found', 'refresh_token_not_found'].includes(candidate?.code ?? '')) return false;
+  return isLikelyNetworkError(error) || candidate?.name === 'AuthRetryableFetchError';
+}
+
+
 export function friendlyReadError(fallback: string) {
   return `${fallback} Revisa tu conexión e intenta de nuevo.`;
 }

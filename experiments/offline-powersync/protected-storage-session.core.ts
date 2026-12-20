@@ -11,6 +11,7 @@ type Dependencies = {
   readGrant: () => Promise<VerifiedProtectedLocalAccount | null>;
   readProfile: (scope: string, backend: LocalStorageBackend) => Promise<CachedProfileRecord | null>;
   verifyRemote: (scope: string) => Promise<{ user: User; profile: UserProfile }>;
+  isRecoverableError: (error: unknown) => boolean;
   isAppRole: (role: unknown) => boolean;
   writeProfile: (profile: UserProfile, backend: LocalStorageBackend) => Promise<string>;
   rememberGrant: (user: User, role: AppRole, assertCurrent: () => void) => Promise<void>;
@@ -25,6 +26,7 @@ type Dependencies = {
  */
 export function createProtectedStorageSession(deps: Dependencies) {
   let generation = 0;
+  let verification = 0;
   let scope: string | null = null;
   function lock() {
     const previous = scope;
@@ -71,15 +73,38 @@ export function createProtectedStorageSession(deps: Dependencies) {
   }
 
   async function openVerifiedAccount(userId: string, assertCallerCurrent: () => void, permitProvision: boolean) {
+    // Verification is network work, not a prerequisite for continued local
+    // reads of the already opened same account. Never lock it merely because
+    // the connection failed. Known account changes still lock immediately.
+    if (scope && scope !== userId) await invalidate();
+    const verificationId = ++verification;
+    const baseline = generation;
+    const assertVerificationCurrent = () => {
+      if (verificationId !== verification || baseline !== generation) throw Error('Protected session changed.');
+      assertCallerCurrent();
+    };
+    let verified: Awaited<ReturnType<Dependencies['verifyRemote']>>;
+    try {
+      assertVerificationCurrent();
+      verified = await deps.verifyRemote(userId);
+      assertVerificationCurrent();
+      if (verified.user.id !== userId || verified.profile.user_id !== userId || !deps.isAppRole(verified.profile.role)) {
+        throw Error('Protected provisioning requires verified account identity.');
+      }
+    } catch (error) {
+      // An explicit rejection cannot leave a valid grant for the next cold
+      // boot. A stale request must never revoke a newer account or attempt.
+      if (generation === baseline && verificationId === verification) {
+        assertCallerCurrent();
+        if (!deps.isRecoverableError(error)) await invalidate();
+      }
+      throw error;
+    }
+    const {user, profile} = verified;
     const attempt = begin(assertCallerCurrent);
     try {
       await attempt.closing;
       attempt.assertCurrent();
-      const {user, profile} = await deps.verifyRemote(userId);
-      attempt.assertCurrent();
-      if (user.id !== userId || profile.user_id !== userId || !deps.isAppRole(profile.role)) {
-        throw Error('Protected provisioning requires verified account identity.');
-      }
       scope = userId;
       // No target DB is exposed and no grant is issued until fresh profile
       // is durably committed and read back in the encrypted candidate.

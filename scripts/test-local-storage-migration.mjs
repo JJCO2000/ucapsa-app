@@ -265,8 +265,10 @@ try {
   router=makeRouter();
   let grant={user:{id:D},role:'member',purpose:'protected-local-read'}, verified={user:{id:D},profile}, remoteCalls=0;
   let grantRead=async()=>grant;
+  let remoteError=null, remoteOverride=null;
+  const {isRecoverableSessionError}=await import(asUrl(stripTypeScriptTypes(fs.readFileSync('src/utils/async.utils.ts','utf8'))));
   const sessionDeps={router,readGrant:()=>grantRead(),readProfile:readCachedProfile,
-    verifyRemote:async()=>{remoteCalls++;return verified},isAppRole:role=>['client','member','trainer','admin','super_admin'].includes(role),
+    verifyRemote:async()=>{remoteCalls++;if(remoteOverride)return remoteOverride;if(remoteError)throw remoteError;return verified},isRecoverableError:isRecoverableSessionError,isAppRole:role=>['client','member','trainer','admin','super_admin'].includes(role),
     writeProfile:writeCachedProfileToBackend,
     rememberGrant:async(user,role,assertCurrent)=>{assertCurrent();grant={user,role,purpose:'protected-local-read'}},
     clearGrant:async()=>{grant=null}};
@@ -289,6 +291,17 @@ try {
   assert.equal(restored.cached.profile.user_id,D);
   assert.equal(remoteCalls,oldRemote);
   assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
+  remoteError=Error('network request failed');
+  await assert.rejects(bridge.openVerifiedAccount(D,()=>{},false),/network request failed/);
+  assert.equal(grant.role,'member','transient refresh preserves persistent grant');
+  assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
+  remoteError=Object.assign(Error('network request failed'),{status:403});
+  await assert.rejects(bridge.openVerifiedAccount(D,()=>{},false),/network request failed/);
+  assert.equal(grant,null,'explicit denial revokes persistent grant');
+  assert.equal(await bridge.restoreAccount(()=>{}),null);
+  await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
+  remoteError=null;
+  await bridge.openVerifiedAccount(D,()=>{},false);
   grant={user:{id:D},role:'client',purpose:'protected-local-read'};
   await assert.rejects(bridge.restoreAccount(()=>{}),/does not match/);
   let profileEntered, profileRelease;
@@ -334,6 +347,21 @@ try {
     assert.equal(local.grant.role,role);
     assert.equal(remoteCalls,before,'cold restore performs zero remote calls');
     assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
+    remoteError=Error('network request failed');
+    await assert.rejects(bridge.openVerifiedAccount(D,()=>{},false),/network request failed/);
+    assert.equal(grant.role,role,'transient revalidation never replaces the existing role');
+    assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
+    remoteError=null;
+    // Old denial arriving after a new successful verification cannot revoke it.
+    let rejectOld;
+    remoteOverride=new Promise((_,reject)=>{rejectOld=reject});
+    const old=bridge.openVerifiedAccount(D,()=>{},false);
+    const oldRejected=assert.rejects(old,/Protected session changed|permission denied/);
+    remoteOverride=null;
+    await bridge.openVerifiedAccount(D,()=>{},false);
+    rejectOld(Object.assign(Error('permission denied'),{status:403}));
+    await oldRejected;
+    assert.equal(grant.role,role);
     await bridge.invalidate();
     assert.equal(grant,null);
     assert.equal(await bridge.restoreAccount(()=>{}),null);
