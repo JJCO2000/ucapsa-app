@@ -46,3 +46,6 @@ console.log('PASS: UCAPSA TEST OTA isolation, startup no network wait, fingerpri
 
 import { runSelfTests } from './verify-test-ota-target.mjs';
 runSelfTests();
+
+assert.ok(workflow.includes("((inputs.test_ota_action == '' || inputs.test_ota_action == 'none') && !inputs.confirm_free_quota)"),'Missing action from mobile defaults to verification only on P0 branch and without quota confirmation');
+assert.ok(workflow.includes("inputs.test_ota_action == 'publish' && inputs.confirm_free_quota"),'Publication always requires explicit named action');

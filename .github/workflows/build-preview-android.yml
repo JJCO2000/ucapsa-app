@@ -107,6 +107,7 @@ jobs:
       github.ref == 'refs/heads/fix/offline-unified-navigation-p0' &&
       !inputs.enable_test_ota &&
       (inputs.test_ota_action == 'verify' ||
+       ((inputs.test_ota_action == '' || inputs.test_ota_action == 'none') && !inputs.confirm_free_quota) ||
        (inputs.test_ota_action == 'publish' && inputs.confirm_free_quota))
     runs-on: ubuntu-latest
     timeout-minutes: 25
