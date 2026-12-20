@@ -442,12 +442,30 @@ function inspectWorkflow(rel) {
   }
 
   if (/\beas(?:-cli)?\s+update\b/i.test(runText)) {
-    if (rel !== '.github/workflows/publish-preview.yml') {
-      failures.push(`${rel}: EAS Update solo puede existir en publish-preview.yml.`);
+    const testOta = rel === '.github/workflows/build-preview-android.yml';
+    if (rel !== '.github/workflows/publish-preview.yml' && !testOta) {
+      failures.push(`${rel}: EAS Update requiere un workflow manual autorizado.`);
+    }
+    if (testOta) {
+      const required = [
+        "github.event_name == 'workflow_dispatch'",
+        "github.ref == 'refs/heads/fix/offline-unified-navigation-p0'",
+        "inputs.test_ota_action == 'none'",
+        "!inputs.enable_test_ota",
+        "inputs.test_ota_action == 'publish' && inputs.confirm_free_quota",
+        'eas build:view 99541f83-6b02-490d-8d69-c73617b7b77e',
+        'node scripts/verify-test-ota-target.mjs',
+        'eas fingerprint:generate --build-profile preview-ota --platform android',
+        'eas update --channel ucapsa-test-offline --platform android',
+      ];
+      for (const token of required) if (!source.includes(token)) failures.push(`TEST OTA: missing ${token}`);
+      const updateCommands = runText.split(/\r?\n/).filter(line=>/^\s*eas(?:-cli)?\s+update\b/i.test(line));
+      if (updateCommands.length !== 1 || !/^\s*eas update --channel ucapsa-test-offline --platform android\b/.test(updateCommands[0])) failures.push('TEST OTA: unexpected publish command.');
+      if (events.size !== 1 || !events.has('workflow_dispatch')) failures.push('TEST OTA must be manual only.');
     }
     for (const token of [
       'eas-version: 20.3.0',
-      '--channel preview',
+      testOta ? '--channel ucapsa-test-offline' : '--channel preview',
       '--platform android',
       '--environment preview',
       '--non-interactive',

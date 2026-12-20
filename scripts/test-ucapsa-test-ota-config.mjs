@@ -43,3 +43,6 @@ const workflow=fs.readFileSync('.github/workflows/build-preview-android.yml','ut
 for(const token of ["workflow_dispatch:","github.actor == 'JJCO2000'","github.ref == 'refs/heads/fix/offline-unified-navigation-p0'","inputs.enable_test_ota && inputs.confirm_free_quota","--profile preview-ota","npm run verify:release"]) assert.ok(workflow.includes(token),token);
 assert.ok(!/^\s*(push|pull_request|schedule):/m.test(workflow),'No automatic build trigger.');
 console.log('PASS: UCAPSA TEST OTA isolation, startup no network wait, fingerprint, old profiles unchanged, explicit Android/owner/manual build gate');
+
+import { runSelfTests } from './verify-test-ota-target.mjs';
+runSelfTests();

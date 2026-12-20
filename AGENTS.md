@@ -30,6 +30,8 @@ Rules:
 
 The Preview OTA workflow `.github/workflows/publish-preview.yml` has one explicit exception: besides `workflow_dispatch`, it may react to the deliberate command `/publish-preview` only when the comment is created by `JJCO2000` on issue `#28`. The workflow must continue checking the exact event, action, issue number, actor and command, must check out canonical `main`, and must publish only to the `preview` channel/environment. Any broader `issue_comment` publication trigger requires an explicit policy change.
 
+**Excepción manual TEST del 20-dic-2026:** el propietario autorizó únicamente la corrección OTA Android de UCAPSA TEST aislado, sin costo y sin recompilar. El workflow Android Preview en la rama fix/offline-unified-navigation-p0 puede ejecutar un preflight sólo lectura y, con autorización manual de publicación y cuota confirmada, publicar exclusivamente en ucapsa-test-offline tras validar APK #7, runtime, fingerprint y mapeo de canal. Las alternativas build y OTA son mutuamente excluyentes. Ningún trigger automático ni cambio al workflow Preview/Main existente. Cualquier APK/runtime distinto exige nueva autorización y validación.
+
 ## Offline-first by design (approved 2026-12-13)
 
 - **Offline-first is a permanent architectural requirement**, not a per-screen fallback. Public navigation and authorized, available local reads must not wait for the network, successful session refresh, or a remote request to fail. Preserve existing authorization boundaries; never unlock private or staff data with a cached role alone.

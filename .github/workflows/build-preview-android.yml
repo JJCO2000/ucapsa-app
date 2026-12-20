@@ -8,9 +8,17 @@ on:
         type: boolean
         default: false
       confirm_free_quota:
-        description: "Confirmo cuota gratuita disponible y autorizo esta compilación"
+        description: "Confirmo cuota gratuita disponible y autorizo la operación elegida"
         type: boolean
         default: false
+      test_ota_action:
+        description: "UCAPSA TEST: verificar runtime o publicar OTA (sin APK)"
+        type: choice
+        options:
+          - none
+          - verify
+          - publish
+        default: none
 
 permissions:
   contents: read
@@ -23,7 +31,7 @@ jobs:
   build:
     name: Verify and build Android Preview APK
     if: >
-      github.actor == 'JJCO2000' &&
+      github.actor == 'JJCO2000' && inputs.test_ota_action == 'none' &&
       ((!inputs.enable_test_ota && github.ref == 'refs/heads/test/ucapsa-offline-preview') ||
        (inputs.enable_test_ota && inputs.confirm_free_quota &&
         github.ref == 'refs/heads/fix/offline-unified-navigation-p0'))
@@ -90,3 +98,57 @@ jobs:
       - name: Build isolated UCAPSA TEST OTA APK
         if: ${{ inputs.enable_test_ota && inputs.confirm_free_quota }}
         run: eas build --platform android --profile preview-ota --non-interactive --wait
+
+  test_ota:
+    name: UCAPSA TEST isolated OTA (no APK)
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == 'JJCO2000' &&
+      github.ref == 'refs/heads/fix/offline-unified-navigation-p0' &&
+      !inputs.enable_test_ota &&
+      (inputs.test_ota_action == 'verify' ||
+       (inputs.test_ota_action == 'publish' && inputs.confirm_free_quota))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: preview
+    steps:
+      - name: Checkout requested work branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the exact authorized application correction
+        run: git diff --exit-code 8d488732023d4c89065a6e67a7afb1dfcb75d398 HEAD -- src experiments app.config.js app.json config eas.json package.json package-lock.json plugins assets android ios
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Setup EAS
+        uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8
+        with:
+          eas-version: 20.3.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Install dependencies
+        run: npm ci
+      - name: Release gates
+        run: npm run verify:release
+      - name: Derive exact TEST environment from existing build profile
+        shell: bash
+        run: |
+          node scripts/verify-test-ota-target.mjs --env >> "$GITHUB_ENV"
+      - name: Verify installed APK runtime and isolated channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          eas build:view 99541f83-6b02-490d-8d69-c73617b7b77e --json > "$RUNNER_TEMP/test-build.json"
+          eas channel:list --limit 25 --json --non-interactive > "$RUNNER_TEMP/test-channels.json"
+          eas fingerprint:generate --build-profile preview-ota --platform android --json --non-interactive > "$RUNNER_TEMP/test-fingerprint.json"
+          node scripts/verify-test-ota-target.mjs "$RUNNER_TEMP/test-build.json" "$RUNNER_TEMP/test-channels.json" "$RUNNER_TEMP/test-fingerprint.json"
+      - name: Publish Android TEST OTA only
+        if: ${{ inputs.test_ota_action == 'publish' && inputs.confirm_free_quota }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          eas update --channel ucapsa-test-offline --platform android --message "UCAPSA TEST P0 $(git rev-parse --short HEAD)" --environment preview --non-interactive
