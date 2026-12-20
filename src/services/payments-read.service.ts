@@ -39,8 +39,8 @@ export async function getMyPaymentOverview(expectedUserId: string, signal?: Abor
     (() => {
       const query = supabase.from('memberships').select('current_payment_status')
         .eq('user_id',userId).order('created_at',{ascending:false}).order('id',{ascending:false})
-        .limit(1).maybeSingle().setHeader('Authorization','Bearer ' + token);
-      return signal ? query.abortSignal(signal) : query;
+        .limit(1).setHeader('Authorization','Bearer ' + token);
+      return (signal ? query.abortSignal(signal) : query).maybeSingle();
     })(),
   ]);
   if (membershipResult.error) throw membershipResult.error;
