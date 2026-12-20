@@ -6,6 +6,7 @@ import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ContextualHelpTip } from '../../components/ui/ContextualHelpTip';
 import { SocialLinksRow } from '../../components/ui/SocialLinksRow';
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { ProtectedStorageTestStatus } from '../../../experiments/offline-powersync/ProtectedStorageTestStatus';
 import { ucapsaBrand } from '../../constants/brand';
 import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useSession } from '../../hooks/useSession';
@@ -139,6 +140,7 @@ export default function ProfileScreen() {
           format={format}
           onPress={() => router.push('/account-settings?from=profile' as never)}
         />
+        <ProtectedStorageTestStatus color={format.muted} />
       </KeyboardAwareScreen>
     );
   }
@@ -167,6 +169,7 @@ export default function ProfileScreen() {
       </Pressable>
 
       <SocialLinksRow premium={false} />
+      <ProtectedStorageTestStatus color={format.muted} />
     </KeyboardAwareScreen>
   );
 }
@@ -279,3 +282,4 @@ const styles = StyleSheet.create({
   tertiaryButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
   tertiaryButtonText: { color: ucapsaBrand.colors.muted, fontWeight: '800', fontSize: 14, textAlign: 'center' },
 });
+

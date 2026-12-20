@@ -396,7 +396,25 @@ try {
   fs.rmSync(vaultDir,{recursive:true,force:true});
 }
 const probeNative=fs.readFileSync('experiments/offline-powersync/protected-storage-device-probe.native.ts','utf8');
-assert.ok(probeNative.includes("Platform.OS !== 'android'") && probeNative.includes("EXPO_PUBLIC_UCAPSA_OFFLINE_TEST !== 'true'") && probeNative.includes("com.jjcc2000.ucapsaapp.test"));
+assert.ok(probeNative.includes("Platform.OS === 'android'") && probeNative.includes("EXPO_PUBLIC_UCAPSA_OFFLINE_TEST === 'true'") && probeNative.includes("com.jjcc2000.ucapsaapp.test"));
 assert.ok(probeNative.includes('prefix + key'));
 assert.ok(fs.readFileSync('experiments/offline-powersync/OfflinePreviewPanel.tsx','utf8').includes('return null;'));
 console.log('PASS: isolated preview probe orchestration, reopen, wrong-key negative control, missing ledger, no alternate UI (native execution pending)');
+
+// The diagnostic is process-local and only reports whitelisted codes.
+const statusSource=stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-probe-status.ts','utf8'));
+const statusUrl='data:text/javascript,'+encodeURIComponent(statusSource);
+const statusStore=await import(statusUrl);
+assert.equal(statusStore.readProbeStatus(),'NOT_STARTED');
+let notifications=0;
+const stop=statusStore.subscribeProbeStatus(()=>{notifications++});
+statusStore.publishProbeStatus('RUNNING');statusStore.publishProbeStatus('RUNNING');
+assert.equal(notifications,1);
+statusStore.publishProbeStatus('PASS_FIRST_RUN');assert.equal(statusStore.readProbeStatus(),'PASS_FIRST_RUN');
+stop();statusStore.publishProbeStatus('PASS_PROCESS_REOPEN');assert.equal(notifications,2);
+const newProcess=await import(statusUrl+'#new-process');
+assert.equal(newProcess.readProbeStatus(),'NOT_STARTED','never display old PASS as a new process result');
+assert.equal(statusStore.safeProbeFailure(Error('Native SQLCipher required.')),'FAIL CIPHER_UNAVAILABLE');
+assert.equal(statusStore.safeProbeFailure(Error('secret-key-and-private-path')),'FAIL NATIVE_OR_STORAGE_FAILURE');
+assert.equal(statusStore.safeProbeFailure(Error('PROBE_WRONG_KEY_ACCEPTED')),'FAIL PROBE_WRONG_KEY_ACCEPTED');
+console.log('PASS: isolated in-app probe status, current process only and no secret error disclosure');

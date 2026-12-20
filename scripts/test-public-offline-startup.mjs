@@ -248,6 +248,7 @@ for (platform of ['android','ios']) for (const role of ['trainer','admin','super
 // The real visitor profile must offer the original actions instead of an
 // Auth-wait spinner, including an inline retry after failed recovery.
 const profile=load('src/app/(tabs)/profile.tsx',{
+  '../../../experiments/offline-powersync/ProtectedStorageTestStatus':{ProtectedStorageTestStatus:'ProtectedStorageTestStatus'},
   '@expo/vector-icons/MaterialIcons':'Icon','expo-router':{Redirect:'Redirect',router:{}},
   'react-native':{...native,Image:'Image',Pressable:'Pressable',Text:'Text',View:'View',StyleSheet:{create:x=>x}},
   '../../components/ui/KeyboardAwareScreen':{KeyboardAwareScreen:'Screen'},
@@ -375,3 +376,4 @@ rosterSession={...rosterSession,capabilities:{canUseTrainingWorkspace:false}};
 assert.equal(renderRoster().type,'Redirect');
 console.log('PASS: staff original roster, public disk fallback, no invented counts, reconnection, disabled private writes.');
 console.log('PASS: original native visitor/customer navigator online/offline/reconnect, private deep links denied, visitor retry, web unchanged.');
+
