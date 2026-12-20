@@ -13,10 +13,10 @@ export type ClientAccountCompetitionSeason = {
  * El catálogo de temporadas es independiente de perros, intentos y puntos.
  * Las reglas RLS sólo exponen temporadas no borrador a clientes.
  */
-export async function getPublishedCompetitionSeasons(): Promise<ClientAccountCompetitionSeason[]> {
+export async function getPublishedCompetitionSeasons(token: string): Promise<ClientAccountCompetitionSeason[]> {
   const { data, error } = await supabase
     .from('ucapsa_competition_seasons')
-    .select('id,code,name,status,starts_at,ends_at')
+    .select('id,code,name,status,starts_at,ends_at').setHeader('Authorization', 'Bearer ' + token)
     .neq('status', 'draft')
     .order('starts_at', { ascending: false });
   if (error) throw error;
@@ -29,3 +29,4 @@ export async function getPublishedCompetitionSeasons(): Promise<ClientAccountCom
     season_ends_at: season.ends_at,
   }));
 }
+

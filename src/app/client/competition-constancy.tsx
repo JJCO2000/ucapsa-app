@@ -1,3 +1,4 @@
+import { getClientCacheGeneration } from '../../services/client-read-cache.service';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -61,7 +62,7 @@ export default function ClientCompetitionConstancyScreen() {
 
   const userId = user?.id ?? '';
   const detailKey = !isAdmin && userId && dogId && seasonId
-    ? [userId, dogId, seasonId].join(':') : '';
+    ? JSON.stringify([userId, dogId, seasonId, getClientCacheGeneration(userId)]) : '';
   const activeDetailKeyRef = useRef(detailKey);
   activeDetailKeyRef.current = detailKey;
   const loadRunRef = useRef(0);
@@ -80,8 +81,10 @@ export default function ClientCompetitionConstancyScreen() {
 
   const load = useCallback(async () => {
     const runId = ++loadRunRef.current;
+    const generation = getClientCacheGeneration(userId);
     const isCurrentRun = () => loadRunRef.current === runId
-      && activeDetailKeyRef.current === detailKey;
+      && activeDetailKeyRef.current === detailKey
+      && getClientCacheGeneration(userId) === generation;
     if (!userId || isAdmin) return;
 
     setStoredDetail(null);
@@ -108,9 +111,14 @@ export default function ClientCompetitionConstancyScreen() {
       setLoadedForKey(detailKey);
       setSavedAt(cached.saved_at);
     }
+    // Local hydration is complete independently of the network.
+    setReadyForKey(detailKey);
+    setUsingSavedData(Boolean(cached));
+    if (!cached) setError('No hay una copia guardada de este detalle.');
     try {
       const fresh = await refreshMyConstancyDetail(userId, dogId, seasonId);
       if (!isCurrentRun()) return;
+      setError(null);
       setStoredDetail(fresh.data);
       setLoadedForKey(detailKey);
       setSavedAt(fresh.saved_at);
@@ -329,3 +337,4 @@ const styles = StyleSheet.create({
   noteCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderRadius: 15, borderWidth: 1, padding: 11, marginTop: 12 },
   noteText: { flex: 1, fontSize: 10, lineHeight: 15, fontWeight: '800' },
 });
+

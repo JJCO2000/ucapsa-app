@@ -1,3 +1,4 @@
+import { getClientCacheGeneration } from '../../services/client-read-cache.service';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -35,7 +36,7 @@ export default function ClientCompetitionExamResultScreen() {
 
   const userId = user?.id ?? '';
   const resultKey = !isAdmin && userId && dogId && attemptId
-    ? [userId, dogId, attemptId].join(':') : '';
+    ? JSON.stringify([userId, dogId, attemptId, getClientCacheGeneration(userId)]) : '';
   const activeResultKeyRef = useRef(resultKey);
   activeResultKeyRef.current = resultKey;
   const loadRunRef = useRef(0);
@@ -52,8 +53,10 @@ export default function ClientCompetitionExamResultScreen() {
 
   const load = useCallback(async () => {
     const runId = ++loadRunRef.current;
+    const generation = getClientCacheGeneration(userId);
     const isCurrentRun = () => loadRunRef.current === runId
-      && activeResultKeyRef.current === resultKey;
+      && activeResultKeyRef.current === resultKey
+      && getClientCacheGeneration(userId) === generation;
     if (!userId || isAdmin) return;
 
     setStoredDetail(null);
@@ -82,9 +85,14 @@ export default function ClientCompetitionExamResultScreen() {
       setSavedAt(cached.saved_at);
     }
 
+    // Local hydration is complete independently of the network.
+    setReadyForKey(resultKey);
+    setUsingSavedData(Boolean(cached));
+    if (!cached) setError('No hay una copia guardada de este detalle.');
     try {
       const fresh = await refreshMyOfficialExamDetail(userId, dogId, attemptId);
       if (!isCurrentRun()) return;
+      setError(null);
       setStoredDetail(fresh.data);
       setLoadedForKey(resultKey);
       setSavedAt(fresh.saved_at);
@@ -231,3 +239,4 @@ const styles = StyleSheet.create({
   noteCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderRadius: 15, borderWidth: 1, padding: 11, marginTop: 12 },
   noteText: { flex: 1, fontSize: 10, lineHeight: 15, fontWeight: '800' },
 });
+

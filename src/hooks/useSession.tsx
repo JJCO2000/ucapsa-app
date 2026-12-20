@@ -187,6 +187,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
                 setIsOfflineFallback(true);
               }
             }).catch(error => {
+              devWarn('Could not verify staff identity.', error);
               if (current() && !isRecoverableStaffNetworkError(error)) {
                 updateVerifiedStaffSession(null);
                 setProfile(null);
@@ -789,3 +790,4 @@ export function useSession() {
 
   return context;
 }
+

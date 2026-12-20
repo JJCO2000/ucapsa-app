@@ -1,7 +1,7 @@
+import { refreshCompetitionResource } from './client-competition-refresh.internal';
 import { supabase } from '../lib/supabase';
 import {
   readClientResource,
-  writeClientResource,
   type CachedResource,
 } from './client-read-cache.service';
 import type {
@@ -55,6 +55,7 @@ async function fetchMyOfficialExamDetail(
   userId: string,
   dogId: string,
   attemptId: string,
+  token: string,
 ): Promise<ClientOfficialExamDetail> {
   const cleanDogId = dogId.trim();
   const cleanAttemptId = attemptId.trim();
@@ -64,7 +65,7 @@ async function fetchMyOfficialExamDetail(
 
   const dogResult = await supabase
     .from('dogs')
-    .select('id,name,user_id')
+    .select('id,name,user_id').setHeader('Authorization', 'Bearer ' + token)
     .eq('id', cleanDogId)
     .eq('user_id', userId)
     .single();
@@ -73,7 +74,7 @@ async function fetchMyOfficialExamDetail(
 
   const officialResult = await supabase
     .from('ucapsa_exam_official_results')
-    .select('*')
+    .select('*').setHeader('Authorization', 'Bearer ' + token)
     .eq('dog_id', cleanDogId)
     .eq('attempt_id', cleanAttemptId)
     .single();
@@ -86,13 +87,13 @@ async function fetchMyOfficialExamDetail(
   const [itemsResult, resultsResult] = await Promise.all([
     supabase
       .from('ucapsa_exam_items')
-      .select('*')
+      .select('*').setHeader('Authorization', 'Bearer ' + token)
       .eq('exam_id', officialResult.data.exam_id)
       .order('sort_order', { ascending: true })
       .order('item_number', { ascending: true }),
     supabase
       .from('ucapsa_exam_item_results')
-      .select('*')
+      .select('*').setHeader('Authorization', 'Bearer ' + token)
       .eq('attempt_id', cleanAttemptId),
   ]);
 
@@ -113,12 +114,7 @@ export async function refreshMyOfficialExamDetail(
   dogId: string,
   attemptId: string,
 ): Promise<CachedResource<ClientOfficialExamDetail>> {
-  const detail = await fetchMyOfficialExamDetail(userId, dogId, attemptId);
-  return writeClientResource(
-    userId,
-    competitionExamResourceKey(dogId, attemptId),
-    detail,
-  );
+  return refreshCompetitionResource(userId, competitionExamResourceKey(dogId, attemptId), token => fetchMyOfficialExamDetail(userId, dogId, attemptId, token));
 }
 
 export async function getMyOfficialExamDetail(
@@ -150,3 +146,4 @@ export async function getMyOfficialExamDetail(
     throw error;
   }
 }
+

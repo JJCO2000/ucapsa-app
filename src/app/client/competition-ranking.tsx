@@ -1,3 +1,4 @@
+import { getClientCacheGeneration } from '../../services/client-read-cache.service';
 import { syncClientDogRows } from '../../services/client-dogs.repository';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -72,7 +73,7 @@ export default function ClientCompetitionRankingScreen() {
   const [storedError, setError] = useState<string | null>(null);
 
   const userId = user?.id ?? '';
-  const resultKey = userId && !isAdmin && seasonId ? JSON.stringify([userId, seasonId]) : '';
+  const resultKey = userId && !isAdmin && seasonId ? JSON.stringify([userId, seasonId, getClientCacheGeneration(userId)]) : '';
   const activeResultKeyRef = useRef(resultKey);
   activeResultKeyRef.current = resultKey;
   const loadRunRef = useRef(0);
@@ -80,6 +81,8 @@ export default function ClientCompetitionRankingScreen() {
   // Read-only presentation guard: photos, member standings and cached score
   // are never painted for another account or another season.
   const isCurrentResult = Boolean(resultKey && loadedForKey === resultKey);
+  const loadedKeyRef = useRef(loadedForKey);
+  loadedKeyRef.current = loadedForKey;
   const rows = isCurrentResult ? storedRows : [];
   const myCompetition = isCurrentResult ? storedMyCompetition : null;
   const scoreUnavailable = isCurrentResult && storedScoreUnavailable;
@@ -93,19 +96,23 @@ export default function ClientCompetitionRankingScreen() {
 
   const load = useCallback(async () => {
     const runId = ++loadRunRef.current;
+    const generation = getClientCacheGeneration(userId);
     if (!resultKey || !userId || isAdmin || !seasonId) return;
     const isCurrentRun = () => loadRunRef.current === runId
-      && activeResultKeyRef.current === resultKey;
-    setLoadedForKey(resultKey);
-    setRows([]);
-    setMyCompetition(null);
-    setScoreUnavailable(false);
-    setRequiredExams(null);
-    setMyDogs([]);
-    setLocalReady(false);
-    setError(null);
-    setUsingSavedData(false);
-    setSavedAt(null);
+      && activeResultKeyRef.current === resultKey
+      && getClientCacheGeneration(userId) === generation;
+    if (loadedKeyRef.current !== resultKey) {
+      setLoadedForKey(resultKey);
+      setRows([]);
+      setMyCompetition(null);
+      setScoreUnavailable(false);
+      setRequiredExams(null);
+      setMyDogs([]);
+      setLocalReady(false);
+      setError(null);
+      setUsingSavedData(false);
+      setSavedAt(null);
+    }
 
     const [rankingCacheResult, accountCacheResult, requiredCacheResult] = await Promise.allSettled([
       getCachedCompetitionLeaderboard(userId, seasonId),
@@ -129,8 +136,12 @@ export default function ClientCompetitionRankingScreen() {
     if (cachedRanking) {
       setRows(cachedRanking.data);
       setSavedAt(cachedRanking.saved_at);
-      setLocalReady(true);
+      setUsingSavedData(true);
+      setError(null);
+    } else {
+      setError('No hay una clasificación guardada.');
     }
+    setLocalReady(true);
     if (cachedAccount) {
       setMyCompetition(cachedAccount.data);
       setMyDogs(cachedAccount.data.dogs.map((dog) => ({
@@ -140,6 +151,10 @@ export default function ClientCompetitionRankingScreen() {
         avatarColor: DEFAULT_DOG_AVATAR_COLOR,
         photoUrl: null,
       })));
+    } else {
+      setMyCompetition(null);
+      setMyDogs([]);
+      setScoreUnavailable(true);
     }
 
     const [rankingResult, dogsResult, accountResult, requiredResult] = await Promise.allSettled([
@@ -151,9 +166,23 @@ export default function ClientCompetitionRankingScreen() {
     if (!isCurrentRun()) return;
     if (requiredResult.status === 'fulfilled') setRequiredExams(requiredResult.value.data);
     if (accountResult.status === 'fulfilled') {
+      setScoreUnavailable(false);
       setMyCompetition(accountResult.value.data);
     } else if (!cachedAccount) {
       setScoreUnavailable(true);
+    }
+    if (rankingResult.status === 'fulfilled') {
+      setError(null);
+      setRows(rankingResult.value.data);
+      setSavedAt(rankingResult.value.saved_at);
+      setUsingSavedData(accountResult.status === 'rejected' && Boolean(cachedAccount));
+      setLocalReady(true);
+    } else if (cachedRanking) {
+      setUsingSavedData(true);
+      setSavedAt(cachedRanking.saved_at);
+    } else {
+      const cause = rankingResult.reason;
+      setError(cause instanceof Error ? cause.message : 'No se pudo cargar el Ranking.');
     }
     if (dogsResult.status === 'fulfilled') {
       const photoUrls = await getPrivateDogPhotoUrls(
@@ -171,21 +200,7 @@ export default function ClientCompetitionRankingScreen() {
         photoUrl: photoUrls[dog.id] ?? null,
       })));
     }
-    if (rankingResult.status === 'fulfilled') {
-      setRows(rankingResult.value.data);
-      setSavedAt(rankingResult.value.saved_at);
-      setUsingSavedData(accountResult.status === 'rejected' && Boolean(cachedAccount));
-      setLocalReady(true);
-      return;
-    }
-    setLocalReady(true);
-    if (cachedRanking) {
-      setUsingSavedData(true);
-      setSavedAt(cachedRanking.saved_at);
-    } else {
-      const cause = rankingResult.reason;
-      setError(cause instanceof Error ? cause.message : 'No se pudo cargar el Ranking.');
-    }
+
   }, [isAdmin, resultKey, seasonId, userId]);
 
   useFocusEffect(useCallback(() => {
@@ -541,3 +556,4 @@ const styles = StyleSheet.create({
   footerReason: { fontSize: 10, lineHeight: 14, fontWeight: '700' },
   footerPoints: { fontSize: 15, fontWeight: '900' },
 });
+

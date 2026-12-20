@@ -1,7 +1,7 @@
+import { refreshCompetitionResource } from './client-competition-refresh.internal';
 import { supabase } from '../lib/supabase';
 import {
   readClientResource,
-  writeClientResource,
   type CachedResource,
 } from './client-read-cache.service';
 import type { ClientCompetitionLeaderboardRow } from './client-competition.types';
@@ -47,17 +47,14 @@ export async function refreshCompetitionLeaderboard(
     throw new Error('Falta el usuario o la temporada.');
   }
 
-  const { data, error } = await supabase.rpc('get_ucapsa_competition_leaderboard', {
-    p_season_id: cleanSeasonId,
+  return refreshCompetitionResource(userId, competitionLeaderboardResourceKey(cleanSeasonId), async token => {
+    const { data, error } = await supabase.rpc('get_ucapsa_competition_leaderboard', {
+      p_season_id: cleanSeasonId,
+    }).setHeader('Authorization', 'Bearer ' + token);
+    if (error) throw error;
+    if (!isCompetitionLeaderboard(data, cleanSeasonId)) throw new Error('Invalid leaderboard snapshot.');
+    return data;
   });
-  if (error) throw error;
-
-  const rows = (data ?? []) as ClientCompetitionLeaderboardRow[];
-  return writeClientResource(
-    userId,
-    competitionLeaderboardResourceKey(cleanSeasonId),
-    rows,
-  );
 }
 
 export async function getCompetitionLeaderboard(
@@ -88,3 +85,4 @@ export async function getCompetitionLeaderboard(
     throw error;
   }
 }
+

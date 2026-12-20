@@ -1,7 +1,7 @@
+import { refreshCompetitionResource } from './client-competition-refresh.internal';
 import { supabase } from '../lib/supabase';
 import {
   readClientResource,
-  writeClientResource,
   type CachedResource,
 } from './client-read-cache.service';
 import type {
@@ -52,6 +52,7 @@ async function fetchMyConstancyDetail(
   userId: string,
   dogId: string,
   seasonId: string,
+  token: string,
 ): Promise<ClientConstancyDetail> {
   const cleanDogId = dogId.trim();
   const cleanSeasonId = seasonId.trim();
@@ -61,7 +62,7 @@ async function fetchMyConstancyDetail(
 
   const dogResult = await supabase
     .from('dogs')
-    .select('id,name,user_id')
+    .select('id,name,user_id').setHeader('Authorization', 'Bearer ' + token)
     .eq('id', cleanDogId)
     .eq('user_id', userId)
     .single();
@@ -71,14 +72,14 @@ async function fetchMyConstancyDetail(
   const [inputResult, eventsResult] = await Promise.all([
     supabase
       .from('ucapsa_competition_ranges')
-      .select('*')
+      .select('*').setHeader('Authorization', 'Bearer ' + token)
       .eq('dog_id', cleanDogId)
       .eq('season_id', cleanSeasonId)
       .eq('owner_user_id', userId)
       .single(),
     supabase
       .from('ucapsa_constancy_events')
-      .select('*')
+      .select('*').setHeader('Authorization', 'Bearer ' + token)
       .eq('dog_id', cleanDogId)
       .eq('season_id', cleanSeasonId)
       .order('event_date', { ascending: false })
@@ -101,12 +102,7 @@ export async function refreshMyConstancyDetail(
   dogId: string,
   seasonId: string,
 ): Promise<CachedResource<ClientConstancyDetail>> {
-  const detail = await fetchMyConstancyDetail(userId, dogId, seasonId);
-  return writeClientResource(
-    userId,
-    competitionConstancyResourceKey(dogId, seasonId),
-    detail,
-  );
+  return refreshCompetitionResource(userId, competitionConstancyResourceKey(dogId, seasonId), token => fetchMyConstancyDetail(userId, dogId, seasonId, token));
 }
 
 export async function getMyConstancyDetail(
@@ -138,3 +134,4 @@ export async function getMyConstancyDetail(
     throw error;
   }
 }
+

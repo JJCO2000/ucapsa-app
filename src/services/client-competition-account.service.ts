@@ -1,3 +1,4 @@
+import { refreshCompetitionResource } from './client-competition-refresh.internal';
 import { syncClientDogRows } from './client-dogs.repository';
 import { supabase } from '../lib/supabase';
 import {
@@ -6,7 +7,6 @@ import {
 } from './client-competition-season.service';
 import {
   readClientResource,
-  writeClientResource,
   type CachedResource,
 } from './client-read-cache.service';
 import type {
@@ -53,24 +53,25 @@ export async function getCachedMyCompetitionAccount(
 
 async function fetchMyCompetitionAccount(
   userId: string,
+  token: string,
 ): Promise<ClientAccountCompetitionSnapshot> {
   const cleanUserId = userId.trim();
   if (!cleanUserId) throw new Error('Falta el usuario.');
 
-  const [dogs, seasons] = await Promise.all([syncClientDogRows(cleanUserId), getPublishedCompetitionSeasons()]);
+  const [dogs, seasons] = await Promise.all([syncClientDogRows(cleanUserId), getPublishedCompetitionSeasons(token)]);
   if (dogs.length === 0) return { dogs: [], seasons };
 
   const dogIds = dogs.map((dog) => dog.id);
   const [rangesResult, examsResult] = await Promise.all([
     supabase
       .from('ucapsa_competition_ranges')
-      .select('*')
+      .select('*').setHeader('Authorization', 'Bearer ' + token)
       .eq('owner_user_id', cleanUserId)
       .in('dog_id', dogIds)
       .order('season_starts_at', { ascending: false }),
     supabase
       .from('ucapsa_exam_official_results')
-      .select('*')
+      .select('*').setHeader('Authorization', 'Bearer ' + token)
       .in('dog_id', dogIds)
       .order('published_at', { ascending: false }),
   ]);
@@ -95,8 +96,7 @@ async function fetchMyCompetitionAccount(
 export async function refreshMyCompetitionAccount(
   userId: string,
 ): Promise<CachedResource<ClientAccountCompetitionSnapshot>> {
-  const snapshot = await fetchMyCompetitionAccount(userId);
-  return writeClientResource(userId, RESOURCE_KEY, snapshot);
+  return refreshCompetitionResource(userId, RESOURCE_KEY, token => fetchMyCompetitionAccount(userId, token));
 }
 
 export async function getMyCompetitionAccount(
@@ -142,3 +142,4 @@ export function getAccountCompetitionSeasons(
     String(right.season_starts_at ?? '').localeCompare(String(left.season_starts_at ?? '')),
   );
 }
+
