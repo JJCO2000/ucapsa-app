@@ -2,7 +2,7 @@ name: UCAPSA quality gates
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/offline-unified-navigation-p0]
   pull_request:
 
 jobs:
