@@ -91,6 +91,8 @@ function RootNavigator() {
   return (
     <WebAppShell>
       <Stack screenOptions={{ headerShown: false }}>
+        {/* Keep the public entry first, including when auth changes the available screens. */}
+        <Stack.Screen name="index" />
         <Stack.Protected guard={Platform.OS === 'web' || Boolean(user)}>
           <Stack.Screen name="account-settings" />
           <Stack.Screen name="achievements" />

@@ -14,6 +14,7 @@ import { UCAPSA_ACCOUNT_DELETION_PUBLIC_URL } from '../constants/legal';
 import { phoneVerificationEnabled } from '../constants/phoneVerification';
 import { preregistrationEnabled } from '../constants/preregistrationFeature';
 import { useSession } from '../hooks/useSession';
+import { useAccountSettingsNavigation } from '../hooks/useAccountSettingsNavigation';
 import { devWarn } from '../lib/client-diagnostics';
 import { showPlatformDialog } from '../utils/staff-dialog';
 import { deleteMyAccount, getAccountDeletionStatusLabel, isAccountDeletionOpen } from '../services/account-deletion.service';
@@ -58,6 +59,7 @@ function AccountSettingsContent() {
     status: membership.status, start_date: membership.start_date,
   }) === 'active');
   const section = normalizeSection(params.section, isAdmin, isTrainer);
+  const back = useAccountSettingsNavigation({ isAdmin, isTrainer, fromProfile, hasSection: Boolean(section) });
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [contactEmail, setContactEmail] = useState('');
@@ -333,16 +335,8 @@ function AccountSettingsContent() {
   }
 
   function openSection(next: SettingsSection) {
-    router.push(`/account-settings?section=${next}${fromProfile ? '&from=profile' : ''}` as never);
-  }
-
-  function back() {
-    if (fromProfile) {
-      router.replace('/profile' as never);
-      return;
-    }
-    if (section) router.replace('/account-settings' as never);
-    else router.back();
+    // Subsections are states of the same screen, not copies on the stack.
+    router.setParams({ section: next });
   }
 
   if (loading) {
@@ -352,7 +346,7 @@ function AccountSettingsContent() {
   if (!user) {
     return (
       <KeyboardAwareScreen>
-        <Header title="Ajustes" subtitle="Inicia sesión para gestionar tu cuenta." onBack={() => router.back()} premium={false} format={format} />
+        <Header title="Ajustes" subtitle="Inicia sesión para gestionar tu cuenta." onBack={back} premium={false} format={format} />
         <Pressable style={styles.primaryButton} onPress={() => router.replace('/auth/login' as never)}><Text style={styles.primaryButtonText}>Iniciar sesión</Text></Pressable>
       </KeyboardAwareScreen>
     );

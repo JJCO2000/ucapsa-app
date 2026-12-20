@@ -192,6 +192,7 @@ for (platform of ['android','ios']) {
   state=visitor;
   const online=flatten(root()).find(n=>n.type===Stack);
   assert.ok(online);
+  assert.equal(flatten(online).find(n=>n.type==='StackScreen').props.name,'index','the first registered route must be public, never account settings');
   const denied=flatten(online).filter(n=>n.type==='ProtectedStack'&&!n.props.guard).flatMap(n=>flatten(n).filter(c=>c.type==='StackScreen').map(c=>c.props.name));
   assert.deepEqual([...publicRootRoutes,...denied].sort(),rootRoutes().sort(),'new root routes require explicit public/private classification');
   for (const patch of [{loading:true,usingCachedProfile:true},{startupError:'timeout',usingCachedProfile:true},{isOfflineFallback:true},{}]) {
@@ -199,7 +200,7 @@ for (platform of ['android','ios']) {
     const actual=root();
     assert.equal(actual.type,'WebAppShell');
     assert.deepEqual(flatten(actual).find(n=>n.type===Stack),online);
-    assert.equal(allowed(actual).filter(n=>n.type==='StackScreen').length,0,'no private deep links for visitor');
+    assert.deepEqual(allowed(actual).filter(n=>n.type==='StackScreen').map(n=>n.props.name),['index'],'only the public entry is explicitly available to visitors');
     assert.ok(!flatten(actual).some(n=>n.type==='PreregistrationLinkPrompt'));
   }
 }
