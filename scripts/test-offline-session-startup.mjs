@@ -7,7 +7,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 const drain=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
 const A='10000000-0000-0000-0000-000000000001', B='20000000-0000-0000-0000-000000000002';
 const customer=(id,role='member')=>({id,user_id:id,role});
-function harness({grant=null,initial=deferred(),profiles={},platform='android',verifiedUserId=A}={}) {
+function harness({grant=null,initial=deferred(),profiles={},platform='android',verifiedUserId,timeoutLabels=[],verifiedResponse,cacheRead}={}) {
   let ix=0,dirty=true,state,callback,recovery,clears=0,remembers=0,fetches=0;
   const slots=[],effects=[],refs=[];
   const depsEqual=(a,b)=>a&&b&&a.length===b.length&&a.every((v,i)=>Object.is(v,b[i]));
@@ -19,7 +19,8 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android',v
     useEffect(fn,deps){const at=ix++;if(!depsEqual(effects[at]?.deps,deps)){const old=effects[at];effects[at]={deps,cleanup:old?.cleanup,fn,pending:true}}},
   };
   const noop=async()=>{};
-  let sessionResponse=initial.promise;
+  let sessionResponse=initial.promise, currentAuthId=A;
+  const timeouts=new Map();
   const cache=id=>profiles[id] ? {profile:profiles[id],cachedAt:'2026-12-13'} : null;
   const module={
     'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},
@@ -28,7 +29,7 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android',v
     '../constants/preregistrationFeature':{preregistrationEnabled:false},
     '../lib/client-diagnostics':{devWarn:()=>{}},
     '../services/achievements.service':{clearAchievementCacheForUser:noop},
-    '../services/auth.service':{getCurrentSession:()=>sessionResponse,getVerifiedCurrentUser:async()=>({data:{user:{id:verifiedUserId}},error:null}),signOutLocal:async()=>({error:null}),subscribeToAuthState:cb=>{callback=cb;return {data:{subscription:{unsubscribe(){}}}}}},
+    '../services/auth.service':{getCurrentSession:()=>sessionResponse,getVerifiedCurrentUser:async()=>verifiedResponse??({data:{user:{id:verifiedUserId??currentAuthId}},error:null}),signOutLocal:async()=>({error:null}),subscribeToAuthState:cb=>{callback=cb;return {data:{subscription:{unsubscribe(){}}}}}},
     '../services/network-recovery.service':{subscribeToNetworkRecovery:cb=>{recovery=cb;return ()=>{}}},
     '../services/home-cache.service':{clearHomeCache:noop},'../services/client-read-cache.service':{clearClientReadCache:noop},'../services/local-dog-photos.service':{clearLocalDogPhotos:noop},'../services/practice.service':{clearPracticeActivityCache:noop},
     '../services/notifications.service':{disableStoredExpoPushToken:noop},
@@ -36,12 +37,12 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android',v
     '../services/dog-preregistration.service':{claimMyFirstPreregisteredDogs:noop,claimMyPreregisteredDogs:noop,previewMyPreregisteredDogs:noop},
     '../services/preregistration-link-requests.service':{requestMyPreregistrationLinkReview:noop},
     '../services/offline-identity.service':{clearVerifiedLocalUser:async()=>{clears++},isCustomerRole:r=>r==='client'||r==='member',readVerifiedLocalUser:async()=>grant,rememberVerifiedLocalUser:async()=>{remembers++}},
-    '../services/profile-cache.service':{readCachedProfile:async id=>cache(id),writeCachedProfile:async()=>new Date().toISOString(),removeCachedProfile:noop},
-    '../utils/async.utils':{withOperationTimeout:p=>p,isLikelyNetworkError:e=>String(e).includes('network')},
+    '../services/profile-cache.service':{readCachedProfile:async id=>cacheRead?cacheRead(id):cache(id),writeCachedProfile:async()=>new Date().toISOString(),removeCachedProfile:noop},
+    '../utils/async.utils':{withOperationTimeout:(p,ms,label)=>{if(!timeoutLabels.includes(label))return p;const gate=deferred();timeouts.set(label,gate);return Promise.race([p,gate.promise])},isLikelyNetworkError:e=>String(e).includes('network')||String(e).includes('_timeout')},
   };
   const exports={};vm.runInNewContext(code,{exports,require:n=>{assert.ok(n in module,n);return module[n]},Date,Promise,Error,setTimeout:()=>0,clearTimeout:()=>{},setInterval:()=>0,clearInterval:()=>{}});
   async function settle(){for(let n=0;n<25;n++){if(dirty){dirty=false;ix=0;state=exports.SessionProvider({children:null}).props.value;for(const e of effects){if(e?.pending){e.pending=false;e.cleanup?.();e.cleanup=e.fn();}}}await drain();if(!dirty)break;}return state}
-  return {settle,initial,reconnect:()=>recovery(),setSessionResponse:value=>{sessionResponse=Promise.resolve(value)},event:(...a)=>callback(...a),get clears(){return clears},get remembers(){return remembers},get fetches(){return fetches}};
+  return {settle,initial,reconnect:()=>recovery(),setSessionResponse:value=>{sessionResponse=Promise.resolve(value)},event:(...a)=>{currentAuthId=a[1]?.user?.id??null;callback(...a)},timeout:label=>timeouts.get(label).reject(Error(label+'_timeout')),get clears(){return clears},get remembers(){return remembers},get fetches(){return fetches}};
 }
 const grant={user:{id:A,created_at:new Date(Date.now()-7*86400000).toISOString()},role:'member'};
 const pendingGrant=deferred();
@@ -145,3 +146,55 @@ const afterSwitch=deferred();downgradeProfiles[B]={...customer(B),remote:afterSw
 h.event('SIGNED_IN',{user:{id:B}});s=await h.settle();
 assert.equal(s.user.id,B);assert.equal(s.staffSessionContinuity,false);assert.equal(s.isStaff,false);
 afterSwitch.resolve(customer(B));s=await h.settle();assert.equal(s.role,'member');
+
+// Disk-only boot is bounded, without waiting for Auth or accepting a late grant.
+const stalled=deferred();
+h=harness({grant:stalled.promise,profiles:{[A]:customer(A)},timeoutLabels:['local identity startup']});
+s=await h.settle();assert.equal(s.localIdentityReady,false);
+h.timeout('local identity startup');s=await h.settle();
+assert.equal(s.localIdentityReady,true);assert.equal(s.user,null);assert.equal(s.localReadOnly,false);
+stalled.resolve(grant);s=await h.settle();assert.equal(s.user,null,'late grant must never publish after expiry');
+h.initial.resolve({data:{session:null},error:null});s=await h.settle();
+assert.equal(h.clears,0,'disk timeout is not revocation');assert.equal(s.loading,false);
+h.reconnect();s=await h.settle();assert.equal(s.localReadOnly,true,'event retry restores disk grant');
+// A stalled second cache read must not prevent a remote profile load.
+h=harness({cacheRead:()=>new Promise(()=>{}),profiles:{[A]:customer(A)},timeoutLabels:['local profile']});
+await h.settle();h.initial.resolve({data:{session:{user:{id:A}}},error:null});
+s=await h.settle();assert.equal(h.fetches,0);h.timeout('local profile');s=await h.settle();
+assert.equal(s.role,'member');assert.equal(h.fetches,1);
+// Same explicit rejection across initial Auth, cached profile refresh and running customer.
+for(const status of [401,403]){
+  const denied=()=>Object.assign(Error('network policy denied'),{status});
+  h=harness({grant,profiles:{[A]:customer(A)}});await h.settle();
+  h.initial.resolve({data:{session:null},error:denied()});s=await h.settle();
+  assert.equal(s.localReadOnly,false);assert.equal(s.user,null);assert.ok(h.clears);
+  const bootDenied=deferred();
+  h=harness({grant,profiles:{[A]:{...customer(A),remote:bootDenied}}});await h.settle();
+  h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+  assert.equal(s.localReadOnly,true);
+  bootDenied.reject(denied());s=await h.settle();
+  assert.equal(s.localReadOnly,false);assert.equal(s.role,null);assert.ok(h.clears);
+  const p={[A]:customer(A)};
+  h=harness({grant,profiles:p});await h.settle();h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+  const failure=deferred();p[A]={...customer(A),remote:failure};const refresh=s.refreshProfile().catch(()=>{});
+  failure.reject(denied());await refresh;s=await h.settle();
+  assert.equal(s.role,null);assert.equal(s.localReadOnly,false);assert.ok(h.clears);
+  const eventDenied=deferred();p[A]={...customer(A),remote:eventDenied};h.event('USER_UPDATED',{user:{id:A}});await h.settle();
+  eventDenied.reject(denied());s=await h.settle();assert.equal(s.role,null);assert.equal(s.localReadOnly,false);
+}
+h=harness({grant,profiles:{[A]:customer(A)},verifiedResponse:{data:{user:null},error:{status:403,message:'network policy denied'}}});
+await h.settle();h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+assert.equal(s.localReadOnly,false);assert.equal(s.role,null);assert.ok(h.clears);assert.equal(h.remembers,0);
+console.log('PASS: bounded disk startup, late grant discarded, event retry, bounded cached profile, explicit 401/403 and verified identity denial.');
+// A late successful profile from startup must not re-authorize after a newer denial.
+const staleBoot=deferred(), newestDenied=deferred();
+const raceProfiles={[A]:{...customer(A),remote:staleBoot}};
+h=harness({grant,profiles:raceProfiles});await h.settle();
+h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+raceProfiles[A]={...customer(A),remote:newestDenied};
+const newer=s.refreshProfile().catch(()=>{});
+newestDenied.reject({status:403,message:'network policy denied'});await newer;s=await h.settle();
+assert.equal(s.role,null);assert.equal(s.localReadOnly,false);
+staleBoot.resolve(customer(A));s=await h.settle();
+assert.equal(s.role,null);assert.equal(s.localReadOnly,false);assert.equal(h.remembers,0);
+console.log('PASS: revoked identity cannot be restored by an older successful profile response.');

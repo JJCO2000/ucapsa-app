@@ -31,8 +31,8 @@ for (const token of [
   }
 }
 for (const token of [
-  'restoreLocalCustomerIdentity', 'readCachedProfile(stored.id)',
-  'setOfflineUser(stored)', 'setIsOfflineFallback(true)', 'clearVerifiedLocalUser()',
+  'local identity startup', 'readCachedProfile(grant.user.id)',
+  'setOfflineUser(local.grant.user)', 'setIsOfflineFallback(true)', 'clearVerifiedLocalUser()',
 ]) {
   if (!read('src/hooks/useSession.tsx').includes(token)) {
     failures.push('Arranque offline necesita caché validada y logout limpio: ' + token);
