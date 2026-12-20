@@ -19,7 +19,7 @@ import { subscribeToNetworkRecovery } from '../services/network-recovery.service
 import { flushPendingClientWrites, warmClientOfflineData } from '../services/client-offline-sync.service';
 
 function RootNavigator() {
-  const { loading, localIdentityReady, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback, localReadOnly, staffSessionContinuity, usingCachedProfile, signOut } = useSession();
+  const { loading, localIdentityReady, startupError, retryStartup, user, role, protectedStorageRequired, isStaff, isTrainer, isOfflineFallback, localReadOnly, staffSessionContinuity, usingCachedProfile, signOut } = useSession();
   const appStateRef = useRef(AppState.currentState);
   useNotificationNavigation(!loading && !startupError && !isOfflineFallback && Boolean(user) && !usingCachedProfile && !localReadOnly && (!isStaff || isTrainer));
 
@@ -66,14 +66,22 @@ function RootNavigator() {
   // and server-side authorization still control synchronization and privileged
   // operations. Unknown identities and unverified staff fail closed as before.
   const hasLocalCustomerAccess = Platform.OS !== 'web' && Boolean(user) && !isStaff && localReadOnly && !startupError;
-  // Preserve a running native staff navigator only after live Auth/profile
-  // verification for that same process/account. No cold-boot staff grant,
-  // new remote privileges or private offline queue is introduced here.
+  // SessionProvider authorizes staff continuity either from a live proof or
+  // from a matching V3 grant and open protected database when the certified
+  // runtime is selected. Both use this original Stack, not a second UI.
+  // A local grant does not authorize remote operations.
   const hasStaffSessionContinuity = Platform.OS !== 'web' && Boolean(user) && isStaff && staffSessionContinuity && !startupError;
   if (!hasLocalCustomerAccess && !hasStaffSessionContinuity) {
     // Do not flash the public shell while the protected local identity is being
     // read from disk. This wait is local only, not a server/session refresh.
     if (Platform.OS !== 'web' && !localIdentityReady) return <LoadingScreen message="Preparando UCAPSA..." />;
+    // Auth can exist before protected provisioning completes. With the new
+    // adapter selected, a cached Auth user alone cannot access customer tabs
+    // or deep links while the account database/role is still locked.
+    if (protectedStorageRequired && user && !role && loading) return <LoadingScreen message="Preparando UCAPSA..." />;
+    if (protectedStorageRequired && user && !role) {
+      return <PublicStartupShell startupError="Confirma tu cuenta para continuar." onRetry={retryStartup} onSignOut={() => void signOut().catch(error => devWarn('Could not sign out.', error))} />;
+    }
     if (Platform.OS !== 'web' && user && (usingCachedProfile || isOfflineFallback)) {
       return <PublicStartupShell startupError="Confirma tu cuenta para continuar." onRetry={retryStartup} onSignOut={() => void signOut().catch(error => devWarn('Could not sign out.', error))} />;
     }

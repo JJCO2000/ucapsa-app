@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { selectLocalStorage } from './local-storage-selection';
 export { storageKeys } from './local-storage-keys';
 
 /** Common persistence contract for the existing local repositories and outboxes. */
@@ -13,7 +14,7 @@ export interface LocalStorageBackend {
 
 // Compatibility adapter. Native protected SQLite must pass the device migration
 // gate before this implementation is replaced. No silent fallback or dual writes.
-const localStorage: LocalStorageBackend = {
+const legacyStorage: LocalStorageBackend = {
   getItem: key => AsyncStorage.getItem(key),
   setItem: (key, value) => AsyncStorage.setItem(key, value),
   removeItem: key => AsyncStorage.removeItem(key),
@@ -21,4 +22,7 @@ const localStorage: LocalStorageBackend = {
   multiGet: keys => AsyncStorage.multiGet([...keys]),
   multiRemove: keys => AsyncStorage.multiRemove([...keys]),
 };
-export default localStorage;
+const selection = selectLocalStorage(legacyStorage);
+export const protectedStorageRouter = selection.router;
+export default selection.storage;
+

@@ -246,6 +246,26 @@ for (platform of ['android','ios']) for (const role of ['trainer','admin','super
   assert.ok(!allowed(tree).some(n=>n.type==='TabScreen'&&n.props.name===(admin?'trainer-home':'admin-home')));
   if(admin) for(const name of ['trainer-classes','trainer-exams']) assert.ok(allowed(tree).some(n=>n.type==='TabScreen'&&n.props.name===name),'Admin retains shared training deep links');
 }
+// The same original Root and Tabs are used after protected cold boot.
+for (platform of ['android']) for (const role of ['client','member','trainer','admin','super_admin']) {
+  const isTrainer=role==='trainer',isAdmin=role==='admin'||role==='super_admin',isStaff=isTrainer||isAdmin;
+  state={role,user:{id:'verified'},protectedStorageRequired:true,isStaff,isAdmin,isTrainer,loading:false,localIdentityReady:true,startupError:null,
+    localReadOnly:false,staffSessionContinuity:false,isOfflineFallback:false,usingCachedProfile:false};
+  const rootOnline=flatten(root()).find(n=>n.type===Stack);
+  const tabsOnline=allowed(tabLayout()).filter(n=>n.type==='TabScreen').map(n=>n.props.name);
+  const visibleOnline=allowed(tabLayout()).filter(n=>n.type==='TabScreen'&&n.props.options.href!==null).map(n=>n.props.name);
+  const initialOnline=tabLayout().props.initialRouteName;
+  state={...state,loading:true,localReadOnly:true,staffSessionContinuity:isStaff,isOfflineFallback:true,usingCachedProfile:true};
+  assert.deepEqual(flatten(root()).find(n=>n.type===Stack),rootOnline);
+  assert.deepEqual(allowed(tabLayout()).filter(n=>n.type==='TabScreen').map(n=>n.props.name),tabsOnline);
+  assert.deepEqual(allowed(tabLayout()).filter(n=>n.type==='TabScreen'&&n.props.options.href!==null).map(n=>n.props.name),visibleOnline);
+  assert.equal(tabLayout().props.initialRouteName,initialOnline);
+  assert.ok(!flatten(root()).some(n=>n.type==='PreregistrationLinkPrompt'));
+  state={...state,loading:false,localReadOnly:false,staffSessionContinuity:false,role:null};
+  assert.equal(root().type,PublicStartupShell,'revoked local identity cannot keep private routes');
+  state={...state,usingCachedProfile:false,isOfflineFallback:false};
+  assert.equal(root().type,PublicStartupShell,'Auth alone cannot enter the private tabs when protected storage is selected');
+}
 // The real visitor profile must offer the original actions instead of an
 // Auth-wait spinner, including an inline retry after failed recovery.
 const profile=load('src/app/(tabs)/profile.tsx',{

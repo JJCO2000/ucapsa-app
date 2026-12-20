@@ -28,9 +28,11 @@ export function createProtectedStorageSession(deps: Dependencies) {
   let generation = 0;
   let verification = 0;
   let scope: string | null = null;
+  let activeRole: AppRole | null = null;
   function lock() {
     const previous = scope;
     scope = null;
+    activeRole = null;
     generation++;
     return previous ? deps.router.lock(previous) : Promise.resolve();
   }
@@ -38,14 +40,16 @@ export function createProtectedStorageSession(deps: Dependencies) {
   function begin(assertCallerCurrent: () => void) {
     const closing = lock();
     const g = generation;
+    let published = false;
     const assertCurrent = () => {
       if (g !== generation) throw Error('Protected session changed.');
-      assertCallerCurrent();
+      if (!published) assertCallerCurrent();
     };
-    return { g, closing, assertCurrent };
+    const publish = () => { assertCurrent(); published = true; };
+    return { g, closing, assertCurrent, publish };
   }
 
-  async function restoreAccount(assertCallerCurrent: () => void) {
+  async function restoreAccount(assertCallerCurrent: () => void, expectedAccount?: string) {
     const attempt = begin(assertCallerCurrent);
     try {
       await attempt.closing;
@@ -53,6 +57,10 @@ export function createProtectedStorageSession(deps: Dependencies) {
       const grant = await deps.readGrant();
       attempt.assertCurrent();
       if (!grant || grant.purpose !== 'protected-local-read' || !deps.isAppRole(grant.role)) return null;
+      if (expectedAccount && grant.user.id !== expectedAccount) {
+        await deps.clearGrant();
+        return null;
+      }
       scope = grant.user.id;
       const validated: { cached?: CachedProfileRecord } = {};
       await deps.router.open({ scope, assertCurrent: attempt.assertCurrent }, false, async candidate => {
@@ -65,6 +73,8 @@ export function createProtectedStorageSession(deps: Dependencies) {
       });
       attempt.assertCurrent();
       if (!validated.cached) throw Error('Protected profile not validated.');
+      attempt.publish();
+      activeRole = grant.role;
       return { grant, cached: validated.cached };
     } catch (error) {
       if (attempt.g === generation) await lock();
@@ -101,6 +111,32 @@ export function createProtectedStorageSession(deps: Dependencies) {
       throw error;
     }
     const {user, profile} = verified;
+    // Refresh a matching open account in place. A routine reconnect does not
+    // close the router, remount navigation, or interrupt concurrent reads.
+    if (scope === userId && activeRole === profile.role) {
+      const lease = deps.router.acquireProtectedAccount(userId);
+      try {
+        assertVerificationCurrent();
+        lease.assertCurrent();
+        await deps.writeProfile(profile, deps.router.storage);
+        assertVerificationCurrent();
+        lease.assertCurrent();
+        const cached = await deps.readProfile(userId, deps.router.storage);
+        assertVerificationCurrent();
+        lease.assertCurrent();
+        if (!cached || cached.profile.user_id !== userId || cached.profile.role !== profile.role) {
+          throw Error('Protected profile commit not verified.');
+        }
+        return { user, profile: cached.profile, cached };
+      } catch (error) {
+        if (generation === baseline && verificationId === verification) {
+          assertCallerCurrent();
+          await invalidate();
+        }
+        throw error;
+      }
+    }
+
     const attempt = begin(assertCallerCurrent);
     try {
       await attempt.closing;
@@ -110,6 +146,7 @@ export function createProtectedStorageSession(deps: Dependencies) {
       // is durably committed and read back in the encrypted candidate.
       await deps.clearGrant();
       attempt.assertCurrent();
+      const validated: { cached?: CachedProfileRecord } = {};
       await deps.router.open({ scope, assertCurrent: attempt.assertCurrent }, permitProvision, async candidate => {
         await deps.writeProfile(profile, candidate);
         attempt.assertCurrent();
@@ -118,11 +155,15 @@ export function createProtectedStorageSession(deps: Dependencies) {
         if (!committed || committed.profile.user_id !== userId || committed.profile.role !== profile.role) {
           throw Error('Protected profile commit not verified.');
         }
+        validated.cached = committed;
         await deps.rememberGrant(user, profile.role, attempt.assertCurrent);
         attempt.assertCurrent();
       });
       attempt.assertCurrent();
-      return {user, profile};
+      if (!validated.cached) throw Error('Protected profile not validated.');
+      attempt.publish();
+      activeRole = profile.role;
+      return { user, profile: validated.cached.profile, cached: validated.cached };
     } catch (error) {
       if (attempt.g === generation) await lock();
       throw error;
@@ -137,6 +178,12 @@ export function createProtectedStorageSession(deps: Dependencies) {
     await Promise.all([closing, clearing]);
   }
 
-  return { restoreAccount, openVerifiedAccount, lock, invalidate };
+  function canReadAccount(userId: string, role?: AppRole) {
+    if (scope !== userId || !activeRole || (role && activeRole !== role)) return false;
+    try { deps.router.acquireProtectedAccount(userId).assertCurrent(); return true; }
+    catch { return false; }
+  }
+
+  return { restoreAccount, openVerifiedAccount, lock, invalidate, canReadAccount };
 }
 

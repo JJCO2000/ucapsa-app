@@ -5,10 +5,10 @@ import ts from 'typescript';
 const code=ts.transpileModule(fs.readFileSync('src/hooks/useSession.tsx','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const asyncUtils={};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/utils/async.utils.ts','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,{exports:asyncUtils,Error});
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
-const drain=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
+const drain=async()=>{for(let i=0;i<100;i++)await Promise.resolve();};
 const A='10000000-0000-0000-0000-000000000001', B='20000000-0000-0000-0000-000000000002';
 const customer=(id,role='member')=>({id,user_id:id,role});
-function harness({grant=null,initial=deferred(),profiles={},platform='android',verifiedUserId,timeoutLabels=[],verifiedResponse,cacheRead}={}) {
+function harness({grant=null,initial=deferred(),profiles={},platform='android',verifiedUserId,timeoutLabels=[],verifiedResponse,cacheRead,protectedRuntime=null}={}) {
   let ix=0,dirty=true,state,callback,recovery,clears=0,remembers=0,fetches=0;
   const slots=[],effects=[],refs=[];
   const depsEqual=(a,b)=>a&&b&&a.length===b.length&&a.every((v,i)=>Object.is(v,b[i]));
@@ -38,6 +38,7 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android',v
     '../services/dog-preregistration.service':{claimMyFirstPreregisteredDogs:noop,claimMyPreregisteredDogs:noop,previewMyPreregisteredDogs:noop},
     '../services/preregistration-link-requests.service':{requestMyPreregistrationLinkReview:noop},
     '../services/offline-identity.service':{clearVerifiedLocalUser:async()=>{clears++},isCustomerRole:r=>r==='client'||r==='member',readVerifiedLocalUser:async()=>grant,rememberVerifiedLocalUser:async()=>{remembers++}},
+    '../services/offline/protected-session-runtime': {protectedSessionRuntime:protectedRuntime},
     '../services/profile-cache.service':{readCachedProfile:async id=>cacheRead?cacheRead(id):cache(id),writeCachedProfile:async()=>new Date().toISOString(),removeCachedProfile:noop},
     '../utils/async.utils':{withOperationTimeout:(p,ms,label)=>{if(!timeoutLabels.includes(label))return p;const gate=deferred();timeouts.set(label,gate);return Promise.race([p,gate.promise])},isRecoverableSessionError:asyncUtils.isRecoverableSessionError},
   };
@@ -256,3 +257,77 @@ assert.notEqual(s.role,'member','cache must not elevate a verified client to mem
 heldProfile.reject(Error('network timeout'));s=await h.settle();
 assert.notEqual(s.role,'member');
 console.log('PASS: private cold navigation requires matching verified identity and role, not cached Auth/profile alone.');
+
+// The selected runtime uses the actual candidate coordinator and router,
+// not a fabricated grant returned directly to the SessionProvider.
+function importTs(file, modules={}) {
+  const exports={};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,
+    {exports,require:n=>{assert.ok(n in modules,n);return modules[n]},Error,Promise,Date});
+  return exports;
+}
+const keyModule=importTs('src/services/offline/local-storage-keys.ts');
+const {createProtectedStorageRouter}=importTs('experiments/offline-powersync/protected-storage-router.ts',{'../../src/services/offline/local-storage-keys':keyModule});
+const {createProtectedStorageSession}=importTs('experiments/offline-powersync/protected-storage-session.core.ts');
+function disk(initial=[]) {
+  const m=new Map(initial);
+  return {getItem:async k=>m.get(k)??null,setItem:async(k,v)=>{m.set(k,v)},removeItem:async k=>{m.delete(k)},getAllKeys:async()=>[...m.keys()],multiGet:async keys=>keys.map(k=>[k,m.get(k)??null]),multiRemove:async keys=>keys.forEach(k=>m.delete(k))};
+}
+function protectedFixture(role) {
+  let identity={user:{id:A},role,purpose:'protected-local-read'}, remoteRole=role, remoteError, remoteCalls=0, opens=0;
+  const key=keyModule.storageKeys.profile;
+  const cache=({user_id,role})=>({version:1,cachedAt:'2026-12-20T00:00:00Z',profile:{user_id,role}});
+  const stores=new Map([[A,disk([[key(A),JSON.stringify(cache({user_id:A,role}))]])]]);
+  const router=createProtectedStorageRouter(disk(),()=>({
+    async openAccount(access,permit){opens++;if(!stores.has(access.scope)){assert.ok(permit);stores.set(access.scope,disk());}return stores.get(access.scope)},
+    async lock(){},async revoke(){},
+  }));
+  const readProfile=async(id,backend=router.storage)=>{const raw=await backend.getItem(key(id));return raw?JSON.parse(raw):null};
+  const runtime=createProtectedStorageSession({router,readGrant:async()=>identity,readProfile,
+    verifyRemote:async id=>{remoteCalls++;if(remoteError)throw remoteError;return {user:{id},profile:{user_id:id,role:remoteRole}}},
+    isRecoverableError:asyncUtils.isRecoverableSessionError,isAppRole:r=>['client','member','trainer','admin','super_admin'].includes(r),
+    writeProfile:async(profile,backend)=>{await backend.setItem(key(profile.user_id),JSON.stringify(cache(profile)));return '2026-12-20T00:00:00Z'},
+    rememberGrant:async(user,role,check)=>{check();identity={user,role,purpose:'protected-local-read'}},clearGrant:async()=>{identity=null},
+  });
+  return {runtime,router,readProfile,setRole:r=>{remoteRole=r},setError:e=>{remoteError=e},get calls(){return remoteCalls},get opens(){return opens}};
+}
+for(const role of ['client','member','trainer','admin','super_admin']){
+  const f=protectedFixture(role);
+  h=harness({protectedRuntime:f.runtime,cacheRead:id=>f.readProfile(id),profiles:{[A]:customer(A,role)}});
+  s=await h.settle();
+  assert.equal(s.role,role);assert.equal(s.user.id,A);assert.equal(s.session,null);
+  assert.equal(s.localReadOnly,true);assert.equal(s.loading,false);
+  assert.equal(s.staffSessionContinuity,['trainer','admin','super_admin'].includes(role));
+  assert.equal(f.calls,0,'protected cold startup performs no network verification');
+  assert.equal(h.fetches,0,'old profile transport not used for protected startup');
+  h.initial.resolve({data:{session:null},error:Error('network timeout')});s=await h.settle();
+  assert.equal(s.role,role);
+  const lease=f.router.acquireProtectedAccount(A), opens=f.opens;
+  h.event('SIGNED_IN',{user:{id:A}});s=await h.settle();
+  assert.equal(s.role,role);assert.equal(s.localReadOnly,false);assert.equal(s.session.user.id,A);
+  assert.equal(f.opens,opens,'same-role Auth refresh keeps account database open');
+  lease.assertCurrent(); // original lease survives successful remote revalidation
+  f.setError(Error('network request failed'));
+  await s.refreshProfile().catch(()=>{});s=await h.settle();
+  assert.equal(s.role,role);assert.equal(s.localReadOnly,true);
+  lease.assertCurrent();
+  f.setError(Object.assign(Error('network request failed'),{status:403}));
+  await s.refreshProfile().catch(()=>{});s=await h.settle();
+  assert.equal(s.role,null);assert.equal(s.localReadOnly,false);
+  assert.throws(()=>lease.assertCurrent());
+  assert.equal(await f.runtime.restoreAccount(()=>{}),null);
+}
+// A restored staff grant is unusable by a second account and the old lease
+// is revoked as soon as Auth switches, not after remote work completes.
+const f=protectedFixture('admin');
+h=harness({protectedRuntime:f.runtime,cacheRead:id=>f.readProfile(id),profiles:{[A]:customer(A,'admin'),[B]:customer(B,'client')}});
+s=await h.settle();assert.equal(s.role,'admin');
+const previousLease=f.router.acquireProtectedAccount(A);
+f.setRole('client');
+h.event('SIGNED_IN',{user:{id:B}});s=await h.settle();
+assert.equal(s.user.id,B);assert.equal(s.role,'client');assert.equal(s.isAdmin,false);
+assert.throws(()=>previousLease.assertCurrent());
+await s.signOut();s=await h.settle();
+assert.equal(s.user,null);assert.equal(s.role,null);
+assert.equal(await f.runtime.restoreAccount(()=>{}),null);
+console.log('PASS: real provider + protected coordinator/router all five roles, cold local read, no V2, no duplicate profile transport, same lease on reconnect, denial, switch and logout.');

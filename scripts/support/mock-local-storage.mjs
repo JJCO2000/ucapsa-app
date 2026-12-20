@@ -18,6 +18,8 @@ function load(path, modules = {}) {
 export function mockLocalStorage(legacy) {
   return load('src/services/offline/local-storage.ts', {
     '@react-native-async-storage/async-storage': { __esModule: true, default: legacy.default ?? legacy },
+    './local-storage-selection': load('src/services/offline/local-storage-selection.ts'),
     './local-storage-keys': load('src/services/offline/local-storage-keys.ts'),
   });
 }
+

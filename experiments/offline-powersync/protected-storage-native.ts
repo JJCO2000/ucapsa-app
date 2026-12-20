@@ -70,7 +70,7 @@ export async function createNativeProtectedStorageKey(): Promise<string> {
   }
 }
 
-/** Only native candidate; not imported by runtime until the device gate passes. */
+/** Native candidate; never instantiated by runtime before the device gate passes. */
 function createNativeProtectedStorageCutover(legacy: LocalStorageBackend, exclusiveLegacy: <T>(scope: string, callback: () => Promise<T>) => Promise<T>) {
   return createProtectedStorageCutover({
     ...createProtectedStorageLedger(offlineIdentityStorage, legacy),

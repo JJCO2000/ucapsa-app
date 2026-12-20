@@ -586,3 +586,48 @@ assert.equal(nativeOpened.cipherVersion,'4.6.1');
 assert.equal(nativeChecks.at(-1),'SELECT name FROM sqlite_master LIMIT 1');
 await nativeOpened.close();
 console.log('PASS: Android bridge without Web Crypto, four native random chunks, invalid/repeated UUIDs, unavailable source, native cipher preflight, forced page read, namespace, cleanup and exact error preservation (native doubles)');
+
+// Source-gated selection occurs once at module startup; both the adapter
+// and session runtime consume exactly the selected router, never two stores.
+const selectionSource=fs.readFileSync('src/services/offline/local-storage-selection.native.ts','utf8');
+assert.ok(selectionSource.includes('const PROTECTED_ANDROID_TEST_CERTIFIED = false;'),'manual device certification is required before enabling migration');
+let selectionCalls=0;
+const nativeSelection=(certified,platform,pkg,flag)=>{
+  const source=certified?selectionSource.replace('PROTECTED_ANDROID_TEST_CERTIFIED = false','PROTECTED_ANDROID_TEST_CERTIFIED = true'):selectionSource;
+  const exports={};
+  const modules={
+    'expo-constants':{__esModule:true,default:{expoConfig:{android:{package:pkg}}}},
+    'react-native':{Platform:{OS:platform}},
+    '../../../experiments/offline-powersync/protected-storage-native':{createNativeProtectedStorageRouter:legacy=>{selectionCalls++;return {storage:{protected:true},legacy}}},
+  };
+  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,
+    {exports,require:n=>{assert.ok(n in modules,n);return modules[n]},process:{env:{EXPO_PUBLIC_UCAPSA_OFFLINE_TEST:flag}}});
+  return exports;
+};
+const legacyDouble={};
+for(const [certified,platform,pkg,flag] of [
+  [false,'android','com.jjcc2000.ucapsaapp.test','true'],
+  [true,'android','com.jjcc2000.ucapsaapp','true'],
+  [true,'ios','com.jjcc2000.ucapsaapp.test','true'],
+  [true,'android','com.jjcc2000.ucapsaapp.test','false'],
+]){
+  const choice=nativeSelection(certified,platform,pkg,flag).selectLocalStorage(legacyDouble);
+  assert.equal(choice.router,null);assert.equal(choice.storage,legacyDouble);
+}
+assert.equal(selectionCalls,0);
+const choice=nativeSelection(true,'android','com.jjcc2000.ucapsaapp.test','true').selectLocalStorage(legacyDouble);
+assert.equal(choice.storage,choice.router.storage);
+assert.equal(choice.router.legacy,legacyDouble);
+assert.equal(selectionCalls,1);
+const sessionSelectionSource=fs.readFileSync('src/services/offline/protected-session-runtime.native.ts','utf8');
+const sessionSelectionJs=ts.transpileModule(sessionSelectionSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+let bridgeCalls=0;
+for(const router of [null,choice.router]){
+  const exports={};vm.runInNewContext(sessionSelectionJs,{exports,require:n=>({
+    './local-storage':{protectedStorageRouter:router},
+    '../../../experiments/offline-powersync/protected-storage-session.native':{createNativeProtectedStorageSession:r=>{bridgeCalls++;assert.equal(r,choice.router);return {router:r}}},
+  })[n]});
+  assert.equal(exports.protectedSessionRuntime?.router??null,router);
+}
+assert.equal(bridgeCalls,1);
+console.log('PASS: migration selection locked by source, Android TEST only, adapter and session share one router, no secondary storage.');

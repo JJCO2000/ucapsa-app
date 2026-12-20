@@ -6,7 +6,8 @@ import { isRecoverableSessionError } from '../../src/utils/async.utils';
 import { createProtectedStorageSession } from './protected-storage-session.core';
 import type { createNativeProtectedStorageRouter } from './protected-storage-native';
 
-// No application import until the SQLCipher device gate is certified. Both
+// Instantiated only when the source-controlled Android TEST gate selects
+// the protected adapter. Both
 // identity and profile must be verified by the existing server services before
 // first provisioning; no new token handling or permission model.
 export function createNativeProtectedStorageSession(router: ReturnType<typeof createNativeProtectedStorageRouter>) {
