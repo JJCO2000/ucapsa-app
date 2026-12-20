@@ -16,9 +16,9 @@ let account=A, mode='ok', calls=[];
 const payments=Array.from({length:1201},(_,i)=>({id:'p'+i,user_id:A,amount:1,concept:'Class',status:'paid',payment_method:'transfer',paid_at:null,period_label:null,notes:null,voided_at:null,registered_by:'private-admin',obligation_id:'c'}));
 const obligations=[{id:'c',user_id:A,amount:2000,concept:'Class',cancelled_at:null,period_start:null,period_end:null,due_date:'2020-01-01',currency:'MXN',notes:'Authorized note'}];
 const backend={auth:{getSession:async()=>({data:{session:account?{user:{id:account},access_token:'token-'+account}:null}}),getUser:async token=>{assert.equal(token,'token-'+A);return {data:{user:{id:A}}}}},from(table){
- let start=0,end=199,owner,header;
- const builder={select(_fields,options){if(table!=='memberships')assert.equal(options.count,'exact');return builder},eq(k,v){if(k==='user_id')owner=v;return builder},is(){return builder},order(){return builder},range(a,b){start=a;end=b;return builder},limit(){return builder},maybeSingle(){return builder},abortSignal(){return builder},setHeader(k,v){header=v;return builder},
- then(resolve,reject){calls.push({table,owner,header,start,end});assert.equal(owner,A);assert.equal(header,'Bearer token-'+A);
+ let start=0,end=199,owner,header,single=false,signalAttached=false;
+ const builder={select(_fields,options){if(table!=='memberships')assert.equal(options.count,'exact');return builder},eq(k,v){if(k==='user_id')owner=v;return builder},is(){return builder},order(){return builder},range(a,b){start=a;end=b;return builder},limit(){return builder},maybeSingle(){single=true;return builder},abortSignal(signal){assert.ok(!single,'abortSignal must precede maybeSingle');assert.ok(signal instanceof AbortSignal);signalAttached=true;return builder},setHeader(k,v){header=v;return builder},
+ then(resolve,reject){calls.push({table,owner,header,start,end,signalAttached});assert.equal(owner,A);assert.equal(header,'Bearer token-'+A);
   let data=table==='payments'?payments:obligations;
   let count=data.length;data=data.slice(start,Math.min(start+73,end+1)); // server row cap
   if(mode==='drift'&&table==='payments'&&start>0)count++;
@@ -30,7 +30,8 @@ const backend={auth:{getSession:async()=>({data:{session:account?{user:{id:accou
  return builder;
 }};
 const transport=load('src/services/payments-read.service.ts',{'../lib/supabase':{supabase:backend},'../utils/complete-snapshot.utils':complete});
-const overview=await transport.getMyPaymentOverview(A);
+const overview=await transport.getMyPaymentOverview(A,new AbortController().signal);
+assert.ok(calls.every(call=>call.signalAttached),'every remote query must carry cancellation');
 assert.equal(overview.payments.length,1201);assert.equal(overview.outstanding_total,799);assert.equal(overview.overdue_count,1);assert.ok(calls.length>16);
 for(const invalid of ['drift','foreign','duplicate','error']){mode=invalid;await assert.rejects(transport.getMyPaymentOverview(A));}
 mode='ok';account=B;await assert.rejects(transport.getMyPaymentOverview(A),/Account changed/);account=A;
