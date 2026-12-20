@@ -75,3 +75,6 @@ assert.ok(screen.includes('if (editing) return;'));
 assert.ok(screen.includes('isOfflineDataStale(lastProfileSyncAt)'));
 console.log('PASS: account settings local membership/status observation, known empty, strict persistence, coalescence, logout, late/foreign isolation; remote action and draft guards');
 
+
+// Run the physical-navigation regression without changing the APK's fingerprinted package scripts.
+await import('./test-account-settings-navigation.mjs');

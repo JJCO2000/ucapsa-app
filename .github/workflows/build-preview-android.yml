@@ -120,7 +120,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Require the exact authorized application correction
-        run: git diff --exit-code 8d488732023d4c89065a6e67a7afb1dfcb75d398 HEAD -- src experiments app.config.js app.json config eas.json package.json package-lock.json plugins assets android ios
+        run: |
+          git diff --exit-code 8d488732023d4c89065a6e67a7afb1dfcb75d398 HEAD -- src experiments app.config.js app.json config eas.json plugins assets android ios
+          git diff --exit-code 0c7728f8e77299162c291fb8aa7eb0a9fa915edf HEAD -- package.json package-lock.json
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -146,7 +148,8 @@ jobs:
           eas build:view 99541f83-6b02-490d-8d69-c73617b7b77e --json > "$RUNNER_TEMP/test-build.json"
           eas channel:list --limit 25 --json --non-interactive > "$RUNNER_TEMP/test-channels.json"
           eas fingerprint:generate --build-profile preview-ota --platform android --json --non-interactive > "$RUNNER_TEMP/test-fingerprint.json"
-          node scripts/verify-test-ota-target.mjs "$RUNNER_TEMP/test-build.json" "$RUNNER_TEMP/test-channels.json" "$RUNNER_TEMP/test-fingerprint.json"
+          eas env:exec preview 'EXPO_NO_DOTENV=1 node node_modules/expo-updates/bin/cli.js runtimeversion:resolve --platform android --workflow managed > "$RUNNER_TEMP/test-runtime.json"' --non-interactive
+          node scripts/verify-test-ota-target.mjs "$RUNNER_TEMP/test-build.json" "$RUNNER_TEMP/test-channels.json" "$RUNNER_TEMP/test-fingerprint.json" "$RUNNER_TEMP/test-runtime.json"
       - name: Publish Android TEST OTA only
         if: ${{ inputs.test_ota_action == 'publish' && inputs.confirm_free_quota }}
         shell: bash
