@@ -514,8 +514,9 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
     const { data: listener } = subscribeToAuthState((event, nextSession) => {
       if (!isMounted || event === 'INITIAL_SESSION' || signingOutRef.current) return;
-      // A real auth event supersedes the pending disk identity check.
-      setLocalIdentityReady(true);
+      // A real auth event supersedes the pending disk identity check, but
+      // don't render a public fallback before its replacement disk read.
+      if (Platform.OS === 'web' || !nextSession?.user) setLocalIdentityReady(true);
 
       if (!nextSession?.user) {
         authEventAttemptRef.current += 1;
@@ -534,13 +535,19 @@ export function SessionProvider({ children }: SessionProviderProps) {
         return;
       }
 
-      const switched = activeAccountRef.current !== nextSession.user.id;
+      const previousAccount = activeAccountRef.current;
+      const switched = previousAccount !== nextSession.user.id;
       if (switched) {
         authEventAttemptRef.current += 1;
         startupRunRef.current += 1;
         activeAccountRef.current = nextSession.user.id;
         updateVerifiedStaffSession(null);
-        void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate previous local identity.', error));
+        // A native Auth event can precede disk bootstrap. An unknown active
+        // account is not necessarily a different account; compare the protected
+        // grant before deleting it. A known switch still invalidates immediately.
+        if (previousAccount !== null || Platform.OS === 'web') {
+          void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate previous local identity.', error));
+        }
         setProfile(null);
         setOfflineUser(null);
         setLastProfileSyncAt(null);
@@ -558,14 +565,33 @@ export function SessionProvider({ children }: SessionProviderProps) {
       const userId = nextSession.user.id;
 
       void (async () => {
+        const eventCurrent = () => isMounted && authEventAttemptRef.current === eventAttempt
+          && activeAccountRef.current === userId && !signingOutRef.current;
+        const grant = Platform.OS !== 'web' && (!switched || previousAccount === null)
+          ? await withOperationTimeout(readVerifiedLocalUser(), LOCAL_IDENTITY_TIMEOUT_MS, 'local identity auth event')
+            .catch(error => { devWarn('Local identity unavailable after Auth event.', error); return null; })
+          : null;
+        if (!eventCurrent()) return;
+        if (Platform.OS !== 'web' && (grant ? grant.user.id !== userId : previousAccount === null)) {
+          // No matching protected identity: do not expose the former account.
+          void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate mismatched local identity.', error));
+        }
         const cached = await readProfileForStartup(userId);
-        if (!isMounted || authEventAttemptRef.current !== eventAttempt) return;
+        if (!eventCurrent()) return;
 
         if (cached && verifiedStaffRef.current?.userId !== userId) {
           setProfile(cached.profile);
           setUsingCachedProfile(true);
           setLastProfileSyncAt(cached.cachedAt);
+          if (grant?.user.id === userId && cached.profile.user_id === userId && cached.profile.role === grant.role) {
+            setOfflineUser(grant.user);
+            setIsOfflineFallback(true);
+          } else {
+            // A cache without a matching grant cannot confer local access.
+            setOfflineUser(null);
+          }
         }
+        setLocalIdentityReady(true);
 
         const profileAttempt = ++profileGenerationRef.current;
         const currentProfile = () => isMounted && authEventAttemptRef.current === eventAttempt
@@ -833,4 +859,5 @@ export function useSession() {
 
   return context;
 }
+
 

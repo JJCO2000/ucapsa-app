@@ -198,3 +198,35 @@ assert.equal(s.role,null);assert.equal(s.localReadOnly,false);
 staleBoot.resolve(customer(A));s=await h.settle();
 assert.equal(s.role,null);assert.equal(s.localReadOnly,false);assert.equal(h.remembers,0);
 console.log('PASS: revoked identity cannot be restored by an older successful profile response.');
+
+
+// Auth can emit TOKEN_REFRESHED/SIGNED_IN before the disk-only boot read
+// finishes. Neither event is evidence that the saved account changed.
+for (const event of ['TOKEN_REFRESHED', 'SIGNED_IN']) {
+  const disk = deferred(), remote = deferred();
+  h=harness({grant:disk.promise,profiles:{[A]:{...customer(A),remote}}});
+  await h.settle();
+  h.event(event,{user:{id:A}});
+  s=await h.settle();
+  assert.equal(s.localIdentityReady,false,'do not choose public fallback while replacement local read is pending');
+  disk.resolve(grant);s=await h.settle();
+  assert.equal(h.clears,0,'matching grant must survive early Auth event');
+  assert.equal(s.localReadOnly,true,'matching grant must restore original navigation');
+  remote.reject(Error('network timeout'));s=await h.settle();
+  assert.equal(s.localReadOnly,true);
+  assert.equal(s.role,'member');
+}
+// A pending disk read must never authorize another user or restore after logout.
+const otherDisk=deferred(), otherRemote=deferred();
+h=harness({grant:otherDisk.promise,profiles:{[A]:customer(A),[B]:{...customer(B),remote:otherRemote}}});
+await h.settle();h.event('SIGNED_IN',{user:{id:B}});await h.settle();
+otherDisk.resolve(grant);s=await h.settle();
+assert.equal(s.user.id,B);assert.equal(s.localReadOnly,false);assert.ok(h.clears);
+otherRemote.reject(Error('network timeout'));await h.settle();
+const logoutDisk=deferred();
+h=harness({grant:logoutDisk.promise,profiles:{[A]:customer(A)}});
+await h.settle();h.event('SIGNED_IN',{user:{id:A}});await h.settle();
+h.event('SIGNED_OUT',null);await h.settle();
+logoutDisk.resolve(grant);s=await h.settle();
+assert.equal(s.user,null);assert.equal(s.localReadOnly,false);
+console.log('PASS: early Auth events preserve matching local identity, mismatched identity and logout fail closed.');
