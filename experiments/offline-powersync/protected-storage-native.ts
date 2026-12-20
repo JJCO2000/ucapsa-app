@@ -12,8 +12,9 @@ import { localStorageSchema } from './local-storage-schema';
  * A successful init alone is insufficient: inspect the actual cipher.
  * Device test (wrong key, restart, loss and backups) remains mandatory.
  */
-export async function openProtectedAccountDatabase(filename: string, key: string) {
-  if (!/^ucapsa-private-[0-9a-f-]{36}\.sqlite$/.test(filename) || !/^[0-9a-f]{64}$/.test(key)) {
+async function openEncryptedDatabase(filename: string, key: string, namespace: 'private' | 'probe') {
+  const pattern = new RegExp('^ucapsa-' + namespace + '-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.sqlite$');
+  if (!pattern.test(filename) || !/^[0-9a-f]{64}$/.test(key)) {
     throw Error('Invalid protected database configuration.');
   }
   const db = new PowerSyncDatabase({
@@ -30,6 +31,15 @@ export async function openProtectedAccountDatabase(filename: string, key: string
     await db.close();
     throw error;
   }
+}
+
+export function openProtectedAccountDatabase(filename: string, key: string) {
+  return openEncryptedDatabase(filename, key, 'private');
+}
+
+// Synthetic probe files use a distinct physical namespace; no customer DB.
+export function openProtectedProbeDatabase(filename: string, key: string) {
+  return openEncryptedDatabase(filename, key, 'probe');
 }
 
 // Provisioning is intentionally outside the current runtime. The caller must

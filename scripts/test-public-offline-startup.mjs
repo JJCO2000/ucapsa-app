@@ -158,6 +158,18 @@ for (platform of ['android','ios']) {
     assert.ok(!flatten(result).some(n=>n.type===Stack));
   }
 }
+// A staff role freshly verified in this process keeps the original Stack
+// on transient failure. Cold cached staff and revoked staff remain blocked.
+for (platform of ['android','ios']) {
+  const verifiedStaff={loading:false,localIdentityReady:true,startupError:null,retryStartup:onRetry,user:{id:'staff'},isStaff:true,isTrainer:true,isOfflineFallback:false,localReadOnly:false,usingCachedProfile:false,staffSessionContinuity:false};
+  state=verifiedStaff;
+  const original=flatten(root()).find(n=>n.type===Stack);
+  state={...verifiedStaff,isOfflineFallback:true,usingCachedProfile:true,staffSessionContinuity:true};
+  assert.deepEqual(flatten(root()).find(n=>n.type===Stack),original);
+  assert.ok(!flatten(root()).some(n=>n.type==='PreregistrationLinkPrompt'));
+  state={...state,staffSessionContinuity:false};assert.equal(root().type,PublicStartupShell);
+  state={...state,staffSessionContinuity:true,startupError:'revoked'};assert.equal(root().type,PublicStartupShell);
+}
 // The original visitor navigator stays mounted after disk identity resolution,
 // even before Auth answers, during a timeout, or after reconnect. Private links
 // must be denied by the navigator, not merely hidden from the tab bar.

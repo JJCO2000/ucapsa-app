@@ -45,6 +45,7 @@ type SessionContextValue = {
   lastProfileSyncAt: string | null;
   isOfflineFallback: boolean;
   localReadOnly: boolean;
+  staffSessionContinuity: boolean;
   preregistrationSyncVersion: number;
   preregistrationLinkOffer: number | null;
   preregistrationLinkedNotice: number | null;
@@ -69,6 +70,19 @@ type SessionProviderProps = {
   children: ReactNode;
 };
 
+type StaffRole = Extract<AppRole, 'trainer' | 'admin' | 'super_admin'>;
+type VerifiedStaffSession = { userId: string; role: StaffRole };
+function isStaffRole(role: unknown): role is StaffRole {
+  return role === 'trainer' || role === 'admin' || role === 'super_admin';
+}
+
+function isRecoverableStaffNetworkError(error: unknown) {
+  const candidate = error as { status?: number; code?: string; name?: string } | null;
+  if (candidate?.status === 401 || candidate?.status === 403
+      || ['42501', 'PGRST301', 'invalid_grant', 'session_not_found', 'refresh_token_not_found'].includes(candidate?.code ?? '')) return false;
+  return isLikelyNetworkError(error) || candidate?.name === 'AuthRetryableFetchError';
+}
+
 function shouldReloadProfile(event: string) {
   return event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'MFA_CHALLENGE_VERIFIED';
 }
@@ -76,6 +90,9 @@ function shouldReloadProfile(event: string) {
 export function SessionProvider({ children }: SessionProviderProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [offlineUser, setOfflineUser] = useState<User | null>(null);
+  // Process-local proof only. Never restored from a cached profile or disk.
+  const [verifiedStaffSession, setVerifiedStaffSession] = useState<VerifiedStaffSession | null>(null);
+  const verifiedStaffRef = useRef<VerifiedStaffSession | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   // Initial disk-only check; never wait for Auth/network to choose the first view.
@@ -102,7 +119,10 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const user = session?.user ?? (isOfflineFallback ? offlineUser : null);
   // Cached profile is presentation-only and must belong to the active identity.
   const matchingProfile = profile?.user_id === user?.id ? profile : null;
-  const role = (usingCachedProfile || isOfflineFallback || !session)
+  const hasVerifiedStaffSession = Platform.OS !== 'web' && Boolean(session?.user && verifiedStaffSession
+    && verifiedStaffSession.userId === session.user.id && matchingProfile?.role === verifiedStaffSession.role);
+  const staffSessionContinuity = hasVerifiedStaffSession && (usingCachedProfile || isOfflineFallback);
+  const role = staffSessionContinuity ? verifiedStaffSession!.role : (usingCachedProfile || isOfflineFallback || !session)
     ? (Platform.OS !== 'web' && isCustomerRole(matchingProfile?.role) ? matchingProfile.role : null)
     : matchingProfile?.role ?? null;
   const localReadOnly = Boolean(offlineUser && user?.id === offlineUser.id && isCustomerRole(role));
@@ -111,12 +131,29 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const isStaff = isAdmin || isTrainer;
   const capabilities = useMemo(() => getRoleCapabilities(role), [role]);
 
-  async function applyFreshProfile(userId: string, nextProfile: UserProfile | null) {
+  function updateVerifiedStaffSession(proof: VerifiedStaffSession | null) {
+    verifiedStaffRef.current = proof;
+    setVerifiedStaffSession(proof);
+  }
+
+  function invalidateStaffOnDefinitiveFailure(userId: string, error: unknown) {
+    if (verifiedStaffRef.current?.userId === userId && !isRecoverableStaffNetworkError(error)) {
+      updateVerifiedStaffSession(null);
+      setProfile(null);
+      setUsingCachedProfile(true);
+    }
+  }
+
+  async function applyFreshProfile(userId: string, nextProfile: UserProfile | null, allowStaffProof = true) {
     if (signingOutRef.current || activeAccountRef.current !== userId || (nextProfile && nextProfile.user_id !== userId)) return;
     const generation = authEventAttemptRef.current;
     const profileGeneration = ++profileGenerationRef.current;
     const current = () => profileGenerationRef.current === profileGeneration && !signingOutRef.current && activeAccountRef.current === userId && authEventAttemptRef.current === generation;
     if (!current() || (nextProfile && nextProfile.user_id !== userId)) return;
+    if (!nextProfile || !isStaffRole(nextProfile.role)
+        || verifiedStaffRef.current?.userId !== userId || verifiedStaffRef.current?.role !== nextProfile.role) {
+      updateVerifiedStaffSession(null);
+    }
     if (nextProfile) {
       const syncedAt = await writeCachedProfile(nextProfile);
       if (!current()) return;
@@ -136,6 +173,28 @@ export function SessionProvider({ children }: SessionProviderProps) {
     if (Platform.OS !== 'web') {
       if (!nextProfile || !isCustomerRole(nextProfile.role)) {
         void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate local customer grant.', error));
+        if (allowStaffProof && nextProfile && isStaffRole(nextProfile.role)) {
+          const verifiedRole = nextProfile.role;
+          void withOperationTimeout(getVerifiedCurrentUser(), PROFILE_REFRESH_TIMEOUT_MS, 'staff identity verification')
+            .then(({ data, error }) => {
+              if (!current()) return;
+              if (!error && data.user?.id === userId) {
+                updateVerifiedStaffSession({ userId, role: verifiedRole });
+              } else if (!error || !isRecoverableStaffNetworkError(error)) {
+                updateVerifiedStaffSession(null);
+                setProfile(null);
+                setUsingCachedProfile(true);
+                setIsOfflineFallback(true);
+              }
+            }).catch(error => {
+              if (current() && !isRecoverableStaffNetworkError(error)) {
+                updateVerifiedStaffSession(null);
+                setProfile(null);
+                setUsingCachedProfile(true);
+                setIsOfflineFallback(true);
+              }
+            });
+        }
       } else {
         const verifiedRole = nextProfile.role;
         void withOperationTimeout(getVerifiedCurrentUser(), PROFILE_REFRESH_TIMEOUT_MS, 'offline identity verification')
@@ -153,7 +212,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       throw new Error('El perfil guardado no corresponde a la sesion activa.');
     }
 
-    await applyFreshProfile(user.id, nextProfile);
+    await applyFreshProfile(user.id, nextProfile, false);
   }
 
   async function refreshProfile() {
@@ -179,6 +238,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       if (current()) await applyFreshProfile(userId, nextProfile);
     } catch (error) {
       if (current()) {
+        invalidateStaffOnDefinitiveFailure(userId, error);
         // A verified customer who loses connectivity during a running session
         // can retain the same navigation using the protected local customer grant.
         // Never derive the grant from the cached profile alone.
@@ -203,6 +263,10 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
   function retryStartup() {
     if (signingOutRef.current) { void signOut().catch(error => devWarn('Logout retry failed.', error)); return; }
+    if (hasVerifiedStaffSession) {
+      void refreshProfile().catch(error => devWarn('Staff session recovery pending.', error));
+      return;
+    }
     authEventAttemptRef.current += 1;
     setStartupError(null);
     if (!isOfflineFallback) setLoading(true);
@@ -216,6 +280,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
     authEventAttemptRef.current += 1;
     startupRunRef.current += 1;
     activeAccountRef.current = null;
+    updateVerifiedStaffSession(null);
     setOfflineUser(null);
     setSession(null);
     setProfile(null);
@@ -261,6 +326,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
     async function loadInitialSession() {
       setStartupError(null);
+      updateVerifiedStaffSession(null);
 
       const eventGeneration = authEventAttemptRef.current;
       const current = () => isMounted && startupRunRef.current === runId && authEventAttemptRef.current === eventGeneration && !signingOutRef.current;
@@ -414,6 +480,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         authEventAttemptRef.current += 1;
         startupRunRef.current += 1;
         activeAccountRef.current = null;
+        updateVerifiedStaffSession(null);
         void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate local identity after sign-out.', error));
         setSession(null);
         setProfile(null);
@@ -431,6 +498,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         authEventAttemptRef.current += 1;
         startupRunRef.current += 1;
         activeAccountRef.current = nextSession.user.id;
+        updateVerifiedStaffSession(null);
         void clearVerifiedLocalUser().catch(error => devWarn('Could not invalidate previous local identity.', error));
         setProfile(null);
         setOfflineUser(null);
@@ -452,7 +520,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
         const cached = await readCachedProfile(userId);
         if (!isMounted || authEventAttemptRef.current !== eventAttempt) return;
 
-        if (cached) {
+        if (cached && verifiedStaffRef.current?.userId !== userId) {
           setProfile(cached.profile);
           setUsingCachedProfile(true);
           setLastProfileSyncAt(cached.cachedAt);
@@ -468,6 +536,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
           await applyFreshProfile(userId, nextProfile);
         } catch (error) {
           if (!isMounted || authEventAttemptRef.current !== eventAttempt) return;
+          invalidateStaffOnDefinitiveFailure(userId, error);
           setIsOfflineFallback(true);
           devWarn(`Could not refresh profile after ${event}; keeping local data.`, error);
         }
@@ -664,6 +733,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       lastProfileSyncAt,
       isOfflineFallback,
       localReadOnly,
+      staffSessionContinuity,
       preregistrationSyncVersion,
       preregistrationLinkOffer: preregistrationLinkOffer && preregistrationLinkOffer.userId === user?.id
         ? preregistrationLinkOffer.count : null,
@@ -695,6 +765,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       lastProfileSyncAt,
       isOfflineFallback,
       localReadOnly,
+      staffSessionContinuity,
       preregistrationSyncVersion,
       preregistrationLinkOffer,
       preregistrationLinkBusy,

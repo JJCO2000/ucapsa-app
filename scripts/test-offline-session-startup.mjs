@@ -7,7 +7,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 const drain=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
 const A='10000000-0000-0000-0000-000000000001', B='20000000-0000-0000-0000-000000000002';
 const customer=(id,role='member')=>({id,user_id:id,role});
-function harness({grant=null,initial=deferred(),profiles={},platform='android'}={}) {
+function harness({grant=null,initial=deferred(),profiles={},platform='android',verifiedUserId=A}={}) {
   let ix=0,dirty=true,state,callback,recovery,clears=0,remembers=0,fetches=0;
   const slots=[],effects=[],refs=[];
   const depsEqual=(a,b)=>a&&b&&a.length===b.length&&a.every((v,i)=>Object.is(v,b[i]));
@@ -28,7 +28,7 @@ function harness({grant=null,initial=deferred(),profiles={},platform='android'}=
     '../constants/preregistrationFeature':{preregistrationEnabled:false},
     '../lib/client-diagnostics':{devWarn:()=>{}},
     '../services/achievements.service':{clearAchievementCacheForUser:noop},
-    '../services/auth.service':{getCurrentSession:()=>sessionResponse,getVerifiedCurrentUser:async()=>({data:{user:{id:A}},error:null}),signOutLocal:async()=>({error:null}),subscribeToAuthState:cb=>{callback=cb;return {data:{subscription:{unsubscribe(){}}}}}},
+    '../services/auth.service':{getCurrentSession:()=>sessionResponse,getVerifiedCurrentUser:async()=>({data:{user:{id:verifiedUserId}},error:null}),signOutLocal:async()=>({error:null}),subscribeToAuthState:cb=>{callback=cb;return {data:{subscription:{unsubscribe(){}}}}}},
     '../services/network-recovery.service':{subscribeToNetworkRecovery:cb=>{recovery=cb;return ()=>{}}},
     '../services/home-cache.service':{clearHomeCache:noop},'../services/client-read-cache.service':{clearClientReadCache:noop},'../services/local-dog-photos.service':{clearLocalDogPhotos:noop},'../services/practice.service':{clearPracticeActivityCache:noop},
     '../services/notifications.service':{disableStoredExpoPushToken:noop},
@@ -76,3 +76,72 @@ const failedRefresh=deferred();runningProfiles[A]={...customer(A),remote:failedR
 const refresh=s.refreshProfile().catch(()=>{});failedRefresh.reject(Error('network timeout'));await refresh;s=await h.settle();
 assert.equal(s.localReadOnly,true);assert.equal(s.user.id,A);assert.equal(s.isAdmin,false);
 console.log('PASS: session provider local-before-network, revoked identity, late startup/account change, stale staff response, cached staff rejection, web isolation');
+
+
+// Staff continuity never accepts a cached role or a different account.
+for (const role of ['trainer','admin','super_admin']) {
+  const staffProfiles = {[A]:customer(A,role)};
+  h=harness({profiles:staffProfiles});
+  await h.settle();
+  h.initial.resolve({data:{session:{user:{id:A}}},error:null});
+  s=await h.settle();
+  assert.equal(s.role,role);
+  assert.equal(s.staffSessionContinuity,false);
+  const failed=deferred();staffProfiles[A]={...customer(A,role),remote:failed};
+  const first=s.refreshProfile().catch(()=>{});
+  failed.reject(Error('network timeout'));await first;s=await h.settle();
+  assert.equal(s.staffSessionContinuity,true);
+  assert.equal(s.role,role);
+  assert.equal(s.session.user.id,A);
+  assert.equal(s.localReadOnly,false,'staff proof is not customer grant');
+  // Reconnection uses profile refresh, not a new cold boot that replaces the UI.
+  const recover=deferred();staffProfiles[A]={...customer(A,role),remote:recover};
+  h.reconnect();s=await h.settle();assert.equal(s.role,role);assert.equal(s.staffSessionContinuity,true);
+  recover.resolve(customer(A,role));s=await h.settle();
+  assert.equal(s.role,role);assert.equal(s.staffSessionContinuity,false);
+  // A definitive authorization failure must remove all staff role flags.
+  const denied=deferred();staffProfiles[A]={...customer(A,role),remote:denied};
+  const last=s.refreshProfile().catch(()=>{});
+  denied.reject(Object.assign(Error('permission denied'),{status:403}));await last;s=await h.settle();
+  assert.equal(s.role,null);assert.equal(s.isStaff,false);assert.equal(s.staffSessionContinuity,false);
+}
+const cachedStaff=deferred();
+h=harness({profiles:{[A]:{...customer(A,'admin'),remote:cachedStaff}}});await h.settle();
+h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+assert.equal(s.isAdmin,false);cachedStaff.reject(Error('network timeout'));s=await h.settle();
+assert.equal(s.staffSessionContinuity,false);assert.equal(s.role,null);
+h=harness({profiles:{[A]:customer(A,'admin')},verifiedUserId:B});await h.settle();
+h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+assert.equal(s.isAdmin,false,'mismatching verified Auth identity fails closed');
+assert.equal(s.staffSessionContinuity,false);
+const switchedProfiles={[A]:customer(A,'trainer'),[B]:customer(B)};
+h=harness({profiles:switchedProfiles});await h.settle();
+h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+const later=deferred();switchedProfiles[A]={...customer(A,'trainer'),remote:later};
+const oldRefresh=s.refreshProfile().catch(()=>{});
+h.event('SIGNED_OUT',null);s=await h.settle();
+later.reject(Error('network timeout'));await oldRefresh;s=await h.settle();
+assert.equal(s.user,null);assert.equal(s.staffSessionContinuity,false);assert.equal(s.isStaff,false);
+console.log('PASS: staff process-local continuity across network failure/recovery, cold boot denied, Auth mismatch, definitive denial, sign-out race.');
+// An explicit authorization status must override even a network-like message.
+const deniedProfiles={[A]:customer(A,'super_admin')};
+h=harness({profiles:deniedProfiles});await h.settle();
+h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+const forbidden=deferred();deniedProfiles[A]={...customer(A,'super_admin'),remote:forbidden};
+const forbiddenRefresh=s.refreshProfile().catch(()=>{});
+forbidden.reject(Object.assign(Error('network policy denied'),{status:403}));await forbiddenRefresh;s=await h.settle();
+assert.equal(s.staffSessionContinuity,false);assert.equal(s.isAdmin,false);
+// Same account changed to a less privileged role on reconnection.
+const downgradeProfiles={[A]:customer(A,'super_admin'),[B]:customer(B)};
+h=harness({profiles:downgradeProfiles});await h.settle();
+h.initial.resolve({data:{session:{user:{id:A}}},error:null});s=await h.settle();
+const offlineAdmin=deferred();downgradeProfiles[A]={...customer(A,'super_admin'),remote:offlineAdmin};
+const offlineRefresh=s.refreshProfile().catch(()=>{});
+offlineAdmin.reject(Error('network timeout'));await offlineRefresh;s=await h.settle();
+assert.equal(s.staffSessionContinuity,true);
+downgradeProfiles[A]=customer(A,'trainer');h.reconnect();s=await h.settle();
+assert.equal(s.role,'trainer');assert.equal(s.isAdmin,false);
+const afterSwitch=deferred();downgradeProfiles[B]={...customer(B),remote:afterSwitch};
+h.event('SIGNED_IN',{user:{id:B}});s=await h.settle();
+assert.equal(s.user.id,B);assert.equal(s.staffSessionContinuity,false);assert.equal(s.isStaff,false);
+afterSwitch.resolve(customer(B));s=await h.settle();assert.equal(s.role,'member');

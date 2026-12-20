@@ -248,3 +248,44 @@ secureRecords.delete(keys.protectedStorageRecord(accountB));
 await assert.rejects(ledger.readRecord(accountB),/installation or key lost/);
 assert.ok(!expectedAccountKeys.map(x=>x[0]).includes(keys.protectedStorageRecord(accountA)));
 console.log('PASS: protected ledger isolates key from legacy, prevents downgrade, reinstallation, key loss and revoked access');
+
+// Native preview probe core uses real synthetic SQLite and fake cipher/key
+// behavior; only a device run of the native implementation can certify SQLCipher.
+const probeCode=stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-device-probe.core.ts','utf8'))
+  .replace("'../../src/services/offline/local-storage-keys'",JSON.stringify(keysUrl))
+  .replace("'./protected-storage-cutover'",JSON.stringify('data:text/javascript,'+encodeURIComponent(cutoverCode)));
+const {runProtectedStorageDeviceProbe}=await import('data:text/javascript,'+encodeURIComponent(probeCode));
+fs.mkdirSync(vaultDir);
+let completed=false;
+const probeRegistry=new Map();
+const probeDeps={
+  ...dependencies,
+  readRecord:async scope=>probeRegistry.get(scope)??null,
+  writeRecord:async(scope,record)=>{probeRegistry.set(scope,record);},
+  readCompleted:async()=>completed,
+  markCompleted:async()=>{completed=true;},
+  open:async(filename,key)=>{
+    assert.ok(filename.startsWith('ucapsa-probe-'),'probe cannot open private account DB');
+    return dependencies.open(filename,key);
+  },
+};
+try {
+  assert.equal(await runProtectedStorageDeviceProbe(probeDeps),'PASS_FIRST_RUN');
+  assert.equal(await runProtectedStorageDeviceProbe(probeDeps),'PASS_PROCESS_REOPEN');
+  assert.equal(connections.size,0,'all probe connections closed');
+  // Simulate a driver accepting an incorrect key. Must never produce PASS.
+  await assert.rejects(runProtectedStorageDeviceProbe({...probeDeps,
+    open:(filename,_key)=>dependencies.open(filename,databaseKeys.get(filename)),
+  }),/PROBE_WRONG_KEY_ACCEPTED/);
+  const record=[...probeRegistry.values()][0];probeRegistry.clear();
+  await assert.rejects(runProtectedStorageDeviceProbe(probeDeps),/PROBE_LEDGER_LOST/);
+  assert.equal(record.phase,'active');
+} finally {
+  for(const connection of connections)connection.close();
+  fs.rmSync(vaultDir,{recursive:true,force:true});
+}
+const probeNative=fs.readFileSync('experiments/offline-powersync/protected-storage-device-probe.native.ts','utf8');
+assert.ok(probeNative.includes("Platform.OS !== 'android'") && probeNative.includes("EXPO_PUBLIC_UCAPSA_OFFLINE_TEST !== 'true'") && probeNative.includes("com.jjcc2000.ucapsaapp.test"));
+assert.ok(probeNative.includes('prefix + key'));
+assert.ok(fs.readFileSync('experiments/offline-powersync/OfflinePreviewPanel.tsx','utf8').includes('return null;'));
+console.log('PASS: isolated preview probe orchestration, reopen, wrong-key negative control, missing ledger, no alternate UI (native execution pending)');

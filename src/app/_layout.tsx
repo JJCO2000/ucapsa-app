@@ -19,7 +19,7 @@ import { subscribeToNetworkRecovery } from '../services/network-recovery.service
 import { flushPendingClientWrites, warmClientOfflineData } from '../services/client-offline-sync.service';
 
 function RootNavigator() {
-  const { loading, localIdentityReady, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback, localReadOnly, usingCachedProfile, signOut } = useSession();
+  const { loading, localIdentityReady, startupError, retryStartup, user, isStaff, isTrainer, isOfflineFallback, localReadOnly, staffSessionContinuity, usingCachedProfile, signOut } = useSession();
   const appStateRef = useRef(AppState.currentState);
   useNotificationNavigation(!loading && !startupError && !isOfflineFallback && Boolean(user) && !usingCachedProfile && !localReadOnly && (!isStaff || isTrainer));
 
@@ -66,7 +66,11 @@ function RootNavigator() {
   // and server-side authorization still control synchronization and privileged
   // operations. Unknown identities and unverified staff fail closed as before.
   const hasLocalCustomerAccess = Platform.OS !== 'web' && Boolean(user) && !isStaff && localReadOnly && !startupError;
-  if (!hasLocalCustomerAccess) {
+  // Preserve a running native staff navigator only after live Auth/profile
+  // verification for that same process/account. No cold-boot staff grant,
+  // new remote privileges or private offline queue is introduced here.
+  const hasStaffSessionContinuity = Platform.OS !== 'web' && Boolean(user) && isStaff && staffSessionContinuity && !startupError;
+  if (!hasLocalCustomerAccess && !hasStaffSessionContinuity) {
     // Do not flash the public shell while the protected local identity is being
     // read from disk. This wait is local only, not a server/session refresh.
     if (Platform.OS !== 'web' && !localIdentityReady) return <LoadingScreen message="Preparando UCAPSA..." />;
