@@ -1,0 +1,18 @@
+# P0 — Historial y cargos: repositorio protegido y transporte completo
+Base 6f6a5990973ed9a1ac735a6b6a215e4598b76081. Sólo rama de trabajo.
+
+## Código operativo
+- La consulta compartida getMyPaymentOverview exige identidad esperada y credencial de sesión, verifica Auth, fija token en todas las páginas y consulta RLS existente. El lector común readCompleteSnapshot exige conteo exacto, orden secundario estable, IDs únicos, terminación y ausencia de deriva detectable. No se confirma saldo con listas truncadas por el límite de respuesta. Se rechaza propietario inesperado, cargo cancelado, pago no pagado/anulado o monto inválido. Los cálculos de saldo mantienen el dominio existente. El conteo no equivale a una instantánea transaccional del servidor, y no se cambia Supabase.
+- Todas las pantallas existentes conservan la ruta, diseño y permisos. No se cambia el dato bancario ni el flujo de transferencia, que debe verificar online el cargo y los datos bancarios vigentes.
+
+## Candidato para cuatro consultas privadas
+- Una sola proyección persistente, de la misma consulta operativa: historial de pagos, detalle, cargos abiertos y detalle de cargo. Se conserva concepto, notas autorizadas, periodo, saldo, estado y montos; no se guarda configuración bancaria, credenciales, identificadores administrativos ni campos ajenos. La ausencia de copia es distinta de un historial conocido vacío. El sello temporal indica cuándo se guardó; el saldo no es confirmación oficial actual sin red.
+- La nueva clave usa el prefijo común clientRead y se excluye explícitamente de la importación de legado. Nunca se lee o escribe ese historial en AsyncStorage, ni se acepta una copia inyectada allí. El repositorio exige una concesión del router protegido: vínculo de cuenta y generación, invalida incluso después de reabrir la misma cuenta. Los cambios de cuenta/revocación y fallos de disco impiden devolver o publicar una respuesta tardía como confirmada; se conserva el último snapshot válido.
+- El candidato nativo une el mismo transporte con el repositorio, timeout, verificación de sesión antes/después y cancelación de páginas. No lo importa el runtime. Los cuatro lectores de pantalla no se han conectado aún al almacén protegido, porque falta evidencia de SQLCipher real y del ciclo de vida de sesión; esto no equivale a historial disponible offline en el APK actual. No se añade caché sensible paralela.
+
+## Evidencia
+- 36 scripts check:offline-roundtrip PASS (incluye prueba nueva con 1,201 pagos y un límite simulado de 73 filas, deriva de conteo, duplicado, cuenta ajena, red, disco, totales inconsistentes, apertura y revocación, reapertura misma cuenta, ausencia y clave legada no autorizada). El ensayo integrado de migración usa SQLite real Node y verifica que excluye el valor inyectado en legado y conserva el destino tras reapertura.
+- Rutas (124/390 referencias), navegación (125 pantallas/570 manejadores), integridad, claridad UX y auditoría de excepciones PASS. TypeScript estricto focalizado de repositorio y router PASS. No typecheck integral, verify:release, cifrado nativo, RLS real ni Android físico.
+- Siguiente P0: comprobar cuota/autorizar APK UCAPSA TEST sin costo, ejecutar sonda SQLCipher y validar permisos, clave, reinstalación, cierre de sesión y barrera; integrar el candidato y leer exclusivamente la versión local comprometida con aviso de antigüedad; después continuar expedientes y personal. Sin cambios a main, producción, Supabase ni builds/OTA.
+
+Referencia: https://developer.android.com/topic/architecture/data-layer/offline-first y https://github.com/android/nowinandroid/blob/main/docs/ArchitectureLearningJourney.md.

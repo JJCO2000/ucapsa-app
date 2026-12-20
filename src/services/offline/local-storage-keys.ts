@@ -6,6 +6,7 @@ const reminderPrefix = (scope: string) => `@ucapsa:intro-reminder:${scope}:`;
 export const storageKeys = {
   clientReadPrefix,
   clientRead: (scope: string, resource: string) => clientReadPrefix(scope) + resource,
+  protectedPaymentOverview: (scope: string) => clientReadPrefix(scope) + 'payment-overview-protected-v1',
   legacyCustomerValue: (scope: string) => `ucapsa:customer-value:v1:${scope}`,
   home: (scope: string) => `ucapsa:home:v1:${scope}`,
   achievementPrefix,
@@ -70,4 +71,10 @@ export function accountStorageKeyScope(key: string): string | null {
     return end < 0 ? rest : rest.slice(0,end);
   }
   return null;
+}
+
+// New protected-only records must not be imported from the plaintext source.
+export function legacyAccountStorageKeyMatcher(scope: string): (key: string) => boolean {
+  const permits = accountStorageKeyMatcher(scope);
+  return key => permits(key) && key !== storageKeys.protectedPaymentOverview(scope);
 }

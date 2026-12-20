@@ -1,6 +1,6 @@
 import type { CommonPowerSyncDatabase, Transaction } from '@powersync/common';
 import type { LocalStorageBackend } from '../../src/services/offline/local-storage';
-import { accountStorageKeyMatcher } from '../../src/services/offline/local-storage-keys';
+import { accountStorageKeyMatcher, legacyAccountStorageKeyMatcher } from '../../src/services/offline/local-storage-keys';
 
 type Database = Pick<CommonPowerSyncDatabase, 'getAll' | 'getOptional' | 'writeTransaction'>;
 type Row = { storage_key: string; storage_value: string };
@@ -97,7 +97,7 @@ export function createSqliteLocalStorage(
       const existing = await db.getOptional<Marker>(markerQuery, [scope]);
       assertCurrent();
       if (existing) { checkMarker(existing); return 'already-imported' as const; }
-      const keys = (await legacy.getAllKeys()).filter(permitsKey);
+      const keys = (await legacy.getAllKeys()).filter(legacyAccountStorageKeyMatcher(scope));
       assertCurrent();
       if (new Set(keys).size !== keys.length) throw new Error('Duplicate legacy key.');
       const entries = keys.length ? await legacy.multiGet(keys) : [];

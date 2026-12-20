@@ -218,6 +218,8 @@ try {
   const {createProtectedStorageRouter}=await import('data:text/javascript,'+encodeURIComponent(routerCode));
   const accountC='cccccccc-cccc-cccc-cccc-cccccccccccc', keyC=keys.attendanceOutbox(accountC);
   legacyVault.set(keyC,'original queued operation');
+  const protectedPaymentKeyC=keys.protectedPaymentOverview(accountC);
+  legacyVault.set(protectedPaymentKeyC,'untrusted plaintext history');
   const raw={...dependencies.legacy,getItem:async key=>legacyVault.get(key)??null,setItem:async(key,value)=>{legacyVault.set(key,value)},removeItem:async key=>{legacyVault.delete(key)},multiRemove:async list=>list.forEach(key=>legacyVault.delete(key))};
   const makeRouter=()=>createProtectedStorageRouter(raw, exclusiveLegacy=>createProtectedStorageCutover({...dependencies,exclusiveLegacy,legacy:raw}));
   let router=makeRouter();
@@ -225,12 +227,18 @@ try {
   const duringMigration=router.storage.setItem(keyC,'new operation after migration');
   await opening;await duringMigration;
   assert.equal(await router.storage.getItem(keyC),'new operation after migration');
+  assert.equal(await router.storage.getItem(protectedPaymentKeyC),null,'protected-only resource must never migrate from legacy');
+  const paymentLease=router.acquireProtectedAccount(accountC);
+  await paymentLease.setItem(protectedPaymentKeyC,'verified encrypted candidate');
   assert.equal(legacyVault.get(keyC),'original queued operation');
   await router.storage.removeItem(keyC);
   await router.lock(accountC);
   router=makeRouter();
   await assert.rejects(router.storage.getItem(keyC),/locked/);
   await router.open(access(accountC),false);
+  await assert.rejects(paymentLease.getItem(protectedPaymentKeyC),/changed/);
+  assert.equal(await router.acquireProtectedAccount(accountC).getItem(protectedPaymentKeyC),'verified encrypted candidate');
+  assert.equal(legacyVault.get(protectedPaymentKeyC),'untrusted plaintext history');
   assert.equal(await router.storage.getItem(keyC),null);
   await router.revoke(accountC);
   await assert.rejects(router.open(access(accountC),true),/revoked/);

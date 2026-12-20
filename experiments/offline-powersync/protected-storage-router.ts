@@ -75,6 +75,36 @@ export function createProtectedStorageRouter(
       if (backend) await backend.multiRemove(keys);
     }),
   };
+  // Lease cannot be acquired from the compatibility backend, and a lease
+  // captured before logout/reopen never regains access even for the same ID.
+  function acquireProtectedAccount(scope: string) {
+    const g = generation;
+    const assertCurrent = () => {
+      check(g);
+      if (!active || active.scope !== scope) throw Error('Protected account storage locked.');
+      active.assertCurrent();
+    };
+    const checkKey = (key: string) => {
+      assertCurrent();
+      if (protectedKeyScope(key) !== scope) throw Error('Key outside protected lease.');
+    };
+    assertCurrent();
+    return {
+      scope,
+      assertCurrent,
+      getItem: (key: string) => queued(async () => {
+        checkKey(key);
+        const value = await route(key).getItem(key);
+        assertCurrent();
+        return value;
+      }),
+      setItem: (key: string, value: string) => queued(async () => {
+        checkKey(key);
+        await route(key).setItem(key, value);
+        assertCurrent();
+      }),
+    };
+  }
   function open(access: Access, permitProvision: boolean) {
     const g = ++generation;
     const previous = active;
@@ -106,5 +136,5 @@ export function createProtectedStorageRouter(
       else await cutover.lock(scope);
     });
   }
-  return { storage, open, lock: (scope: string) => invalidate(scope, false), revoke: (scope: string) => invalidate(scope, true) };
+  return { storage, open, acquireProtectedAccount, lock: (scope: string) => invalidate(scope, false), revoke: (scope: string) => invalidate(scope, true) };
 }

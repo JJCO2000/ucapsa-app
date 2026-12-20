@@ -145,15 +145,15 @@ const backend={
  from(table){
   const r={table,owner:null,header:null};
   const builder={
-   select:()=>builder,eq:(key,value)=>{if(key==='user_id')r.owner=value;return builder;},is:()=>builder,order:()=>builder,limit:()=>builder,maybeSingle:()=>builder,
+   select:()=>builder,eq:(key,value)=>{if(key==='user_id')r.owner=value;return builder;},is:()=>builder,order:()=>builder,range:()=>builder,limit:()=>builder,maybeSingle:()=>builder,
    setHeader:(name,value)=>{assert.equal(name,'Authorization');r.header=value;return builder;},
-   then:(resolve)=>{requests.push(r);return Promise.resolve({error:null,data:table==='memberships'?null:[]}).then(resolve)},
+   then:(resolve)=>{requests.push(r);return Promise.resolve({error:null,data:table==='memberships'?null:[],count:table==='memberships'?null:0}).then(resolve)},
   };
   return builder;
  },
 };
 const memberships=load('src/services/memberships-client.service.ts',{'../lib/supabase':{supabase:backend},'./memberships-eligibility.service':{},'./memberships.domain':{}});
-const payments=load('src/services/payments-read.service.ts',{'../lib/supabase':{supabase:backend}});
+const payments=load('src/services/payments-read.service.ts',{'../lib/supabase':{supabase:backend},'../utils/complete-snapshot.utils':load('src/utils/complete-snapshot.utils.ts')});
 assert.equal(await memberships.getMyMembership('A'),null);
 assert.equal(requests[0].header,'Bearer token-A');assert.equal(requests[0].owner,'A');
 authAccount='A';assert.equal((await payments.getMyPaymentOverview('A')).outstanding_total,0);
@@ -163,3 +163,4 @@ await assert.rejects(payments.getMyPaymentOverview('A'),/Account changed/);
 authAccount='A';verifiedAccount=null;await assert.rejects(memberships.getMyMembership('A'),/Account changed/);
 assert.equal(requests.length,4,'wrong or missing account cannot generate an empty saved snapshot');
 console.log('PASS: cache-producing account transport pinned across auth changes; missing identity fails closed');
+

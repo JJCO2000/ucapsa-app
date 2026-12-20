@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
 import type {
   MyPaymentOverview,
   Payment,
@@ -10,59 +11,45 @@ function localDateKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-export async function getMyPaymentOverview(expectedUserId?: string): Promise<MyPaymentOverview> {
+export async function getMyPaymentOverview(expectedUserId: string, signal?: AbortSignal): Promise<MyPaymentOverview> {
   // A cache refresh must never query a different account after a session change.
-  const session = expectedUserId === undefined ? null : await supabase.auth.getSession();
-  if (expectedUserId !== undefined && (session?.error || session?.data.session?.user.id !== expectedUserId)) throw new Error('Account changed.');
-  const token = session?.data.session?.access_token;
+  const session = await supabase.auth.getSession();
+  const token = session.data.session?.access_token;
+  if (session.error || !expectedUserId || session.data.session?.user.id !== expectedUserId || !token?.trim()) throw new Error('Account changed.');
   const { data: authData, error: authError } = await supabase.auth.getUser(token);
   if (authError) throw authError;
   const userId = authData.user?.id;
-  if (expectedUserId !== undefined && userId !== expectedUserId) throw new Error('Account changed.');
+  if (userId !== expectedUserId) throw new Error('Account changed.');
 
-  if (!userId) {
-    return {
-      obligations: [],
-      payments: [],
-      outstanding_total: 0,
-      attention_total: 0,
-      future_total: 0,
-      overdue_count: 0,
-      legacy_membership_pending: false,
-    };
+  const [obligationRows, payments, membershipResult] = await Promise.all([
+    readCompleteSnapshot<PaymentObligation>((from,to) => {
+      const query = supabase.from('payment_obligations').select('*', { count: 'exact' })
+        .eq('user_id', userId).is('cancelled_at', null)
+        .order('due_date', { ascending: false }).order('id', { ascending: false })
+        .range(from,to).setHeader('Authorization', 'Bearer ' + token);
+      return signal ? query.abortSignal(signal) : query;
+    }, signal),
+    readCompleteSnapshot<Payment>((from,to) => {
+      const query = supabase.from('payments').select('*', { count: 'exact' })
+        .eq('user_id', userId).eq('status','paid').is('voided_at', null)
+        .order('paid_at', { ascending: false }).order('id', { ascending: false })
+        .range(from,to).setHeader('Authorization', 'Bearer ' + token);
+      return signal ? query.abortSignal(signal) : query;
+    }, signal),
+    (() => {
+      const query = supabase.from('memberships').select('current_payment_status')
+        .eq('user_id',userId).order('created_at',{ascending:false}).order('id',{ascending:false})
+        .limit(1).maybeSingle().setHeader('Authorization','Bearer ' + token);
+      return signal ? query.abortSignal(signal) : query;
+    })(),
+  ]);
+  if (membershipResult.error) throw membershipResult.error;
+  if (signal?.aborted) throw new Error('Payment read cancelled.');
+  if (obligationRows.some(row => row.user_id !== userId || row.cancelled_at !== null || typeof row.amount !== 'number' || !Number.isFinite(row.amount) || row.amount < 0)
+    || payments.some(row => row.user_id !== userId || row.status !== 'paid' || row.voided_at != null || typeof row.amount !== 'number' || !Number.isFinite(row.amount) || row.amount < 0)) {
+    throw new Error('Invalid payment snapshot.');
   }
 
-  const obligationsRequest = supabase
-      .from('payment_obligations')
-      .select('*')
-      .eq('user_id', userId)
-      .is('cancelled_at', null)
-      .order('due_date', { ascending: false });
-  const paymentsRequest = supabase
-      .from('payments')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('status', 'paid')
-      .is('voided_at', null)
-      .order('paid_at', { ascending: false });
-  const membershipRequest = supabase
-      .from('memberships')
-      .select('current_payment_status')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-  const [obligationsResult, paymentsResult, membershipResult] = await Promise.all([
-    token ? obligationsRequest.setHeader('Authorization', 'Bearer ' + token) : obligationsRequest,
-    token ? paymentsRequest.setHeader('Authorization', 'Bearer ' + token) : paymentsRequest,
-    token ? membershipRequest.setHeader('Authorization', 'Bearer ' + token) : membershipRequest,
-  ]);
-
-  if (obligationsResult.error) throw obligationsResult.error;
-  if (paymentsResult.error) throw paymentsResult.error;
-  if (membershipResult.error) throw membershipResult.error;
-
-  const payments = (paymentsResult.data ?? []) as Payment[];
   const paidByObligation = new Map<string, number>();
   for (const payment of payments) {
     if (!payment.obligation_id) continue;
@@ -73,7 +60,7 @@ export async function getMyPaymentOverview(expectedUserId?: string): Promise<MyP
   }
 
   const today = localDateKey();
-  const obligations = ((obligationsResult.data ?? []) as PaymentObligation[]).map((obligation) => {
+  const obligations = obligationRows.map((obligation) => {
     const amount = Number(obligation.amount ?? 0);
     const paidAmount = Math.max(0, paidByObligation.get(obligation.id) ?? 0);
     const remaining = Math.max(0, amount - paidAmount);
@@ -140,3 +127,4 @@ export async function getMyPaymentOverview(expectedUserId?: string): Promise<MyP
       && openObligations.length === 0,
   };
 }
+
