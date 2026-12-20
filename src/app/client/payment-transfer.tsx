@@ -62,7 +62,7 @@ export default function PaymentTransferScreen() {
 
     try {
       const [overviewResult, settingsResult] = await Promise.allSettled([
-        withOperationTimeout(getMyPaymentOverview(), DEFAULT_READ_TIMEOUT_MS, 'payment-transfer-obligation'),
+        withOperationTimeout(getMyPaymentOverview(userId), DEFAULT_READ_TIMEOUT_MS, 'payment-transfer-obligation'),
         withOperationTimeout(getPaymentSettings(), DEFAULT_READ_TIMEOUT_MS, 'payment-transfer-settings'),
       ]);
       if (!isCurrentRun()) return;
@@ -222,3 +222,4 @@ const styles = StyleSheet.create({
   mutedPremium: { color: ucapsaBrand.colors.premiumMuted },
   goldText: { color: ucapsaBrand.colors.premiumActionText },
 });
+

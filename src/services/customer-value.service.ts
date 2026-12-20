@@ -314,7 +314,7 @@ export async function getMyCustomerValueSnapshot(): Promise<CustomerValueSnapsho
     safeSource(() => getProfileByUserId(userId)),
     safeSource(() => getMyMembership()),
     safeSource(() => syncClientProgramRows(userId)),
-    safeSource(() => getMyPaymentOverview()),
+    safeSource(() => getMyPaymentOverview(userId)),
     safeSource(() => getMemberVisitSummaryForUser(userId)),
     safeSource(() => getAchievementsForUser(userId)),
     safeSource(() => getCachedMyPracticeActivity(userId)),

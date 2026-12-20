@@ -48,7 +48,7 @@ export default function PaymentObligationDetailScreen() {
       return;
     }
     try {
-      const overview = await withOperationTimeout(getMyPaymentOverview(), DEFAULT_READ_TIMEOUT_MS, 'payment-obligation-detail');
+      const overview = await withOperationTimeout(getMyPaymentOverview(userId), DEFAULT_READ_TIMEOUT_MS, 'payment-obligation-detail');
       if (!isCurrentRun()) return;
       const found = overview.obligations.find((candidate) => candidate.id === obligationId) ?? null;
       setItem(found);
@@ -145,3 +145,4 @@ const styles = StyleSheet.create({
   mutedPremium: { color: ucapsaBrand.colors.premiumMuted },
   goldText: { color: ucapsaBrand.colors.premiumActionText },
 });
+

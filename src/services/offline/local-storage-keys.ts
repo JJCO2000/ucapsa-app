@@ -33,18 +33,41 @@ export const storageKeys = {
   restaurantMenu: '@ucapsa:restaurant-menu:v1',
 } as const;
 
+// One definition of the exact and prefixed key shapes for migration and routing.
+const exactAccountKeys = [
+  storageKeys.legacyCustomerValue, storageKeys.home, storageKeys.profile,
+  storageKeys.practiceActivity, storageKeys.attendanceOutbox, storageKeys.attendanceRefresh,
+  storageKeys.practiceOutbox, storageKeys.valueExposureOutbox, storageKeys.memberAppearance,
+  storageKeys.practiceTargetDays, storageKeys.quickHelp,
+];
+const prefixedAccountKeys = [
+  storageKeys.clientReadPrefix, storageKeys.achievementPrefix, storageKeys.reminderPrefix,
+  (scope: string) => storageKeys.tabHelp(scope, ''),
+];
+
 /** Only approved keys of one account may enter its protected migration. */
 export function accountStorageKeyMatcher(scope: string): (key: string) => boolean {
   if (!scope || /[:/]/.test(scope)) throw new Error('Invalid storage scope.');
-  const exact = new Set([
-    storageKeys.legacyCustomerValue(scope), storageKeys.home(scope), storageKeys.profile(scope),
-    storageKeys.practiceActivity(scope), storageKeys.attendanceOutbox(scope), storageKeys.attendanceRefresh(scope),
-    storageKeys.practiceOutbox(scope), storageKeys.valueExposureOutbox(scope),
-    storageKeys.memberAppearance(scope), storageKeys.practiceTargetDays(scope), storageKeys.quickHelp(scope),
-  ]);
-  const prefixes = [
-    storageKeys.clientReadPrefix(scope), storageKeys.achievementPrefix(scope),
-    storageKeys.reminderPrefix(scope), storageKeys.tabHelp(scope, ''),
-  ];
+  const exact = new Set(exactAccountKeys.map(build => build(scope)));
+  const prefixes = prefixedAccountKeys.map(build => build(scope));
   return key => exact.has(key) || prefixes.some(prefix => key.startsWith(prefix) && key.length > prefix.length);
+}
+
+// Inverse of the same registry. Never classify a public or auth key as
+// private just because it happens to contain a UUID.
+const placeholder = '@@scope@@';
+const scopedShapes = [...exactAccountKeys.map(build => ({ build, prefixed: false })), ...prefixedAccountKeys.map(build => ({ build, prefixed: true }))].map(({build,prefixed}) => {
+  const [before,after] = build(placeholder).split(placeholder);
+  return { before,after,prefixed };
+});
+export function accountStorageKeyScope(key: string): string | null {
+  for (const { before, after, prefixed } of scopedShapes) {
+    if (!key.startsWith(before)) continue;
+    const rest = key.slice(before.length);
+    const end = prefixed ? rest.indexOf(after) : rest.length;
+    // Classify even malformed private keys so the protected router never
+    // falls back to plaintext for those names. Validity is checked on open.
+    return end < 0 ? rest : rest.slice(0,end);
+  }
+  return null;
 }

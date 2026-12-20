@@ -48,7 +48,7 @@ export default function PaymentDetailScreen() {
       return;
     }
     try {
-      const overview = await withOperationTimeout(getMyPaymentOverview(), DEFAULT_READ_TIMEOUT_MS, 'payment-detail');
+      const overview = await withOperationTimeout(getMyPaymentOverview(userId), DEFAULT_READ_TIMEOUT_MS, 'payment-detail');
       if (!isCurrentRun()) return;
       const found = overview.payments.find((entry) => entry.id === paymentId) ?? null;
       setPayment(found);
@@ -127,3 +127,4 @@ const styles = StyleSheet.create({
   mutedPremium: { color: ucapsaBrand.colors.premiumMuted },
   goldText: { color: ucapsaBrand.colors.premiumActionText },
 });
+

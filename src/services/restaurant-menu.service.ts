@@ -1,6 +1,5 @@
-import LocalStorage, { storageKeys } from './offline/local-storage';
-
 import { devWarn } from '../lib/client-diagnostics';
+import { hidePublicRestaurantMenu } from './offline/public-restaurant-repository';
 import { supabase } from '../lib/supabase';
 import type { TableRow, TableUpdate } from '../types/database.helpers';
 
@@ -11,8 +10,6 @@ export type RestaurantMenuSection = {
   category: RestaurantMenuCategory;
   items: RestaurantMenuItem[];
 };
-
-const RESTAURANT_MENU_CACHE_KEY = storageKeys.restaurantMenu;
 
 export type RestaurantCategoryInput = {
   name: string;
@@ -56,36 +53,6 @@ function groupMenu(categories: RestaurantMenuCategory[], items: RestaurantMenuIt
   }));
 }
 
-function isRestaurantMenuSection(value: unknown): value is RestaurantMenuSection {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const candidate = value as Partial<RestaurantMenuSection>;
-  return Boolean(candidate.category && Array.isArray(candidate.items));
-}
-
-export async function getCachedRestaurantMenu(): Promise<RestaurantMenuSection[] | null> {
-  try {
-    const raw = await LocalStorage.getItem(RESTAURANT_MENU_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed) || !parsed.every(isRestaurantMenuSection)) {
-      devWarn('Restaurant menu cache had an invalid payload; ignoring it.');
-      return null;
-    }
-    return parsed;
-  } catch (error) {
-    devWarn('Could not read restaurant menu cache.', error);
-    return null;
-  }
-}
-
-export async function cacheRestaurantMenu(sections: RestaurantMenuSection[]): Promise<void> {
-  try {
-    await LocalStorage.setItem(RESTAURANT_MENU_CACHE_KEY, JSON.stringify(sections));
-  } catch (error) {
-    devWarn('Could not persist restaurant menu cache.', error);
-  }
-}
-
 export async function isRestaurantMenuPublished(): Promise<boolean> {
   const { data, error } = await supabase.rpc('is_restaurant_menu_published');
   if (error) throw error;
@@ -97,27 +64,11 @@ export async function setRestaurantMenuPublished(enabled: boolean): Promise<bool
     p_published: enabled,
   });
   if (error) throw error;
+  if (data === false) {
+    try { await hidePublicRestaurantMenu(); }
+    catch (error) { devWarn('Menu unpublished; local tombstone could not be persisted.', error); }
+  }
   return data === true;
-}
-
-export async function getRestaurantMenu(): Promise<RestaurantMenuSection[]> {
-  const [published, categoryResult, itemResult] = await Promise.all([
-    isRestaurantMenuPublished(),
-    supabase.from('restaurant_menu_categories').select('*').eq('is_active', true).order('sort_order').order('name'),
-    supabase.from('restaurant_menu_items').select('*').eq('is_available', true).order('sort_order').order('name'),
-  ]);
-
-  if (!published) return [];
-  if (categoryResult.error) throw categoryResult.error;
-  if (itemResult.error) throw itemResult.error;
-
-  const categories = (categoryResult.data ?? []).map(normalizeCategory);
-  const activeCategoryIds = new Set(categories.map((category) => category.id));
-  const items = (itemResult.data ?? [])
-    .map(normalizeItem)
-    .filter((item) => activeCategoryIds.has(item.category_id));
-
-  return groupMenu(categories, items);
 }
 
 export async function getAdminRestaurantMenu(): Promise<RestaurantMenuSection[]> {

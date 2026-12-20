@@ -46,7 +46,9 @@ function walk(dir) {
 const direct = walk('src').filter(name => fs.readFileSync(name,'utf8').includes('@react-native-async-storage/async-storage'));
 assert.deepEqual(direct, [path.join('src','services','offline','local-storage.ts')]);
 const consumers = walk('src').filter(name => /import LocalStorage(?:,| from)/.test(fs.readFileSync(name,'utf8')));
-assert.ok(consumers.length >= 18, 'all original consumers use the common adapter');
+assert.ok(consumers.length >= 17, 'remaining original consumers use the common adapter');
+assert.ok(fs.readFileSync('src/services/offline/public-restaurant-repository.ts','utf8').includes('createPublicSnapshotStore(PUBLIC_RESTAURANT_SNAPSHOT_ID)'), 'restaurant migrated to public SQLite store');
+assert.ok(!fs.readFileSync('src/services/restaurant-menu.service.ts','utf8').includes('LocalStorage'), 'restaurant no longer reads legacy cache');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ucapsa-storage-migration-'));
 const file = path.join(dir, 'synthetic.sqlite');
 let nativeDb;
@@ -210,6 +212,30 @@ try {
   await assert.rejects(controller.openAccount(access(accountA),true),/not verified/);
   assert.equal(legacyReads,beforeLoss,'missing active database must never resurrect old writes');
   assert.equal(legacyVault.get(accountKey),'pending original','legacy is preserved');
+  // Exercise the actual router, coordinator, and SQLite transaction together.
+  const routerCode=stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-router.ts','utf8'))
+    .replace("'../../src/services/offline/local-storage-keys'",JSON.stringify(keysUrl));
+  const {createProtectedStorageRouter}=await import('data:text/javascript,'+encodeURIComponent(routerCode));
+  const accountC='cccccccc-cccc-cccc-cccc-cccccccccccc', keyC=keys.attendanceOutbox(accountC);
+  legacyVault.set(keyC,'original queued operation');
+  const raw={...dependencies.legacy,getItem:async key=>legacyVault.get(key)??null,setItem:async(key,value)=>{legacyVault.set(key,value)},removeItem:async key=>{legacyVault.delete(key)},multiRemove:async list=>list.forEach(key=>legacyVault.delete(key))};
+  const makeRouter=()=>createProtectedStorageRouter(raw, exclusiveLegacy=>createProtectedStorageCutover({...dependencies,exclusiveLegacy,legacy:raw}));
+  let router=makeRouter();
+  const opening=router.open(access(accountC),true);
+  const duringMigration=router.storage.setItem(keyC,'new operation after migration');
+  await opening;await duringMigration;
+  assert.equal(await router.storage.getItem(keyC),'new operation after migration');
+  assert.equal(legacyVault.get(keyC),'original queued operation');
+  await router.storage.removeItem(keyC);
+  await router.lock(accountC);
+  router=makeRouter();
+  await assert.rejects(router.storage.getItem(keyC),/locked/);
+  await router.open(access(accountC),false);
+  assert.equal(await router.storage.getItem(keyC),null);
+  await router.revoke(accountC);
+  await assert.rejects(router.open(access(accountC),true),/revoked/);
+  console.log('PASS: integrated router + coordinator + real synthetic SQLite, queued writer, restart, no resurrection, revocation');
+
 } finally {
   for(const connection of connections)connection.close();
   fs.rmSync(vaultDir,{recursive:true,force:true});

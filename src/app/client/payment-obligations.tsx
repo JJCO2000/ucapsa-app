@@ -37,7 +37,7 @@ export default function PaymentObligationsScreen() {
     if (!userId || isAdmin) return;
     setError(null);
     try {
-      const next = await withOperationTimeout(getMyPaymentOverview(), DEFAULT_READ_TIMEOUT_MS, 'payment-obligations');
+      const next = await withOperationTimeout(getMyPaymentOverview(userId), DEFAULT_READ_TIMEOUT_MS, 'payment-obligations');
       if (!isCurrentRun()) return;
       setOverview(next);
       setLoadedForUserId(userId);
@@ -119,3 +119,4 @@ const styles = StyleSheet.create({
   goldText: { color: ucapsaBrand.colors.premiumActionText },
   pressed: { opacity: 0.78 },
 });
+

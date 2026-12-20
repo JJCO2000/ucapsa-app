@@ -1,5 +1,6 @@
 import { PowerSyncDatabase } from '@powersync/react-native';
-import LocalStorage from '../../src/services/offline/local-storage';
+import type { LocalStorageBackend } from '../../src/services/offline/local-storage';
+import { createProtectedStorageRouter } from './protected-storage-router';
 import { offlineIdentityStorage } from '../../src/services/offline-identity-storage';
 import { createProtectedStorageCutover } from './protected-storage-cutover';
 import { createProtectedStorageLedger } from './protected-storage-ledger';
@@ -52,12 +53,18 @@ export async function createNativeProtectedStorageKey(): Promise<string> {
 }
 
 /** Only native candidate; not imported by runtime until the device gate passes. */
-export function createNativeProtectedStorageCutover(exclusiveLegacy: <T>(scope: string, callback: () => Promise<T>) => Promise<T>) {
+function createNativeProtectedStorageCutover(legacy: LocalStorageBackend, exclusiveLegacy: <T>(scope: string, callback: () => Promise<T>) => Promise<T>) {
   return createProtectedStorageCutover({
-    ...createProtectedStorageLedger(offlineIdentityStorage, LocalStorage),
+    ...createProtectedStorageLedger(offlineIdentityStorage, legacy),
     createRandomKey: createNativeProtectedStorageKey,
     open: openProtectedAccountDatabase,
     exclusiveLegacy,
-    legacy: LocalStorage,
+    legacy,
   });
+}
+
+// At a future certified cold-start cutover, construct this once with the raw
+// compatibility backend, never the public router itself (no recursion).
+export function createNativeProtectedStorageRouter(legacy: LocalStorageBackend) {
+  return createProtectedStorageRouter(legacy, exclusive => createNativeProtectedStorageCutover(legacy, exclusive));
 }

@@ -1,69 +1,69 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../constants/brand';
-import {
-  cacheRestaurantMenu,
-  getCachedRestaurantMenu,
-  getRestaurantMenu,
-  isRestaurantMenuPublished,
-  type RestaurantMenuSection,
-} from '../services/restaurant-menu.service';
+import { readPublicRestaurantMenu, refreshPublicRestaurantMenu } from '../services/offline/public-restaurant-repository';
+import type { PublicRestaurantSection } from '../services/offline/public-restaurant-repository.core';
+import { subscribeToForegroundReadRecovery } from '../services/foreground-read-recovery.service';
 
 function money(value: number) {
   return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 2 }).format(value);
 }
 
 export default function RestaurantScreen() {
-  const [sections, setSections] = useState<RestaurantMenuSection[]>([]);
+  const [sections, setSections] = useState<PublicRestaurantSection[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [usingCache, setUsingCache] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (showSpinner = true) => {
-    if (showSpinner) setLoading(true);
-    setError(null);
-    setUsingCache(false);
-    // SSOT de publicación: no mostrar caché hasta verificar que el menú está publicado.
-    // Si no hay conexión o el menú fue ocultado, fallamos cerrados.
-    setSections([]);
-    let cached: RestaurantMenuSection[] | null = null;
-    try {
-      const published = await isRestaurantMenuPublished();
-      if (!published) {
-        await cacheRestaurantMenu([]);
-        return;
-      }
-      cached = await getCachedRestaurantMenu();
-      if (cached) {
-        setSections(cached);
-        setLoading(false);
-      }
-      const next = await getRestaurantMenu();
-      setSections(next);
-      await cacheRestaurantMenu(next);
-    } catch (cause) {
-      if (cached) {
-        setUsingCache(true);
-      } else {
-        setSections([]);
-        setError(cause instanceof Error ? cause.message : 'No se pudo verificar el menú.');
-      }
-    } finally {
-      setLoading(false);
+  const loadRun = useRef(0);
+  const load = useCallback(async () => {
+    const run = ++loadRun.current;
+    const current = () => loadRun.current === run;
+    const cached = await readPublicRestaurantMenu();
+    if (!current()) return;
+    setLoading(false);
+    if (cached) {
+      setSections(cached.data.sections);
+      setUsingCache(true);
+      setError(null);
+    } else {
+      setSections([]);
+      setUsingCache(false);
+      setError('Todavía no hay un menú guardado.');
     }
 
+    try {
+      const fresh = await refreshPublicRestaurantMenu();
+      if (!current()) return;
+      setSections(fresh.data.sections);
+      setUsingCache(false);
+      setError(null);
+    } catch (cause) {
+      if (!current()) return;
+      const latest = await readPublicRestaurantMenu();
+      if (!current()) return;
+      if (latest && !latest.data.published) {
+        setSections([]);
+        setUsingCache(true);
+        setError(null);
+      } else if (!cached) setError(cause instanceof Error ? cause.message : 'No se pudo verificar el menú.');
+    }
   }, []);
 
-  useFocusEffect(useCallback(() => { void load(); return undefined; }, [load]));
+  useFocusEffect(useCallback(() => {
+    void load();
+    const unsubscribe = subscribeToForegroundReadRecovery(load);
+    return () => { ++loadRun.current; unsubscribe(); };
+  }, [load]));
 
   async function refresh() {
     setRefreshing(true);
-    try { await load(false); } finally { setRefreshing(false); }
+    try { await load(); } finally { setRefreshing(false); }
   }
 
   const visibleSections = sections.filter((section) => section.category.is_active && section.items.length > 0);
@@ -84,7 +84,7 @@ export default function RestaurantScreen() {
       {usingCache && visibleSections.length > 0 ? (
         <View style={styles.cacheNotice}>
           <MaterialIcons name="cloud-off" size={20} color={ucapsaBrand.colors.warningDark} />
-          <Text style={styles.cacheText}>Sin conexión al menú actual. Mostramos la última versión guardada.</Text>
+          <Text style={styles.cacheText}>Último menú publicado guardado. Precios y disponibilidad actuales sin confirmar.</Text>
         </View>
       ) : null}
 
@@ -94,7 +94,7 @@ export default function RestaurantScreen() {
         <View style={styles.errorCard}>
           <MaterialIcons name="restaurant-menu" size={30} color={ucapsaBrand.colors.redDark} />
           <Text style={styles.emptyTitle}>No pudimos verificar el menú</Text>
-          <Text style={styles.muted}>La consulta falló. Comprueba tu conexión y desliza hacia abajo para reintentar.</Text>
+          <Text style={styles.muted}>Aún no hay una versión guardada. Desliza para actualizar cuando tengas conexión.</Text>
         </View>
       ) : null}
 
@@ -155,3 +155,4 @@ const styles = StyleSheet.create({
   itemDescription: { color: ucapsaBrand.colors.muted, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 2 },
   price: { color: ucapsaBrand.colors.redDark, fontSize: 15, lineHeight: 20, fontWeight: '900' },
 });
+

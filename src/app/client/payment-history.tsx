@@ -37,7 +37,7 @@ export default function PaymentHistoryScreen() {
     if (!userId || isAdmin) return;
     setError(null);
     try {
-      const next = await withOperationTimeout(getMyPaymentOverview(), DEFAULT_READ_TIMEOUT_MS, 'payment-history');
+      const next = await withOperationTimeout(getMyPaymentOverview(userId), DEFAULT_READ_TIMEOUT_MS, 'payment-history');
       if (!isCurrentRun()) return;
       setOverview(next);
       setLoadedForUserId(userId);
@@ -103,3 +103,4 @@ const styles = StyleSheet.create({
   amountPremium: { color: ucapsaBrand.colors.gold },
   pressed: { opacity: 0.78 },
 });
+
