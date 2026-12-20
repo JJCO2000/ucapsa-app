@@ -7,9 +7,14 @@ import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
 import { preregistrationEnabled } from '../../constants/preregistrationFeature';
 import { useSession } from '../../hooks/useSession';
+import { useStaffPublicSchedule } from '../../hooks/useStaffPublicSchedule';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { groupOfficialStaffClasses, groupPublicStaffSchedules, type StaffClassGroup } from '../../services/staff-class-summary.domain';
+import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { getProgramClassCancellations } from '../../services/program-cancellations.service';
 import { getPrograms, getProgramSchedules } from '../../services/program-schedules.service';
-import { isProgramScheduleActiveOnDate, localTodayKey } from '../../services/programs.domain';
+import { localTodayKey } from '../../services/programs.domain';
 import type { ProgramClassCancellation, ProgramSchedule, UcapsaProgram } from '../../types/app.types';
 import {
   getStaffClassSummary,
@@ -17,112 +22,29 @@ import {
   type StaffClassSummaryRow,
 } from '../../services/trainer-staff.service';
 
-type GroupedClass = {
-  scheduleId: string;
-  programCode: string;
-  programName: string;
-  scheduleName: string;
-  startTime: string;
-  eligibleCount: number;
-  confirmedCount: number;
-  declinedCount: number;
-  noResponseCount: number;
-  levels: Array<{ label: string; eligibleCount: number; confirmedCount: number }>;
-};
-
 type StaffDayOverview = {
   label: 'HOY' | 'MAÑANA';
   dateKey: string;
-  groups: GroupedClass[];
+  groups: StaffClassGroup[];
 };
 
 function mergeOfficialSchedules(
   rows: StaffClassSummaryRow[], schedules: ProgramSchedule[],
   programs: UcapsaProgram[], cancellations: ProgramClassCancellation[],
   dateKey: string,
-): GroupedClass[] {
-  const grouped = groupClasses(rows);
-  const registered = new Set(grouped.map((r) => r.scheduleId));
-  const programsById = new Map(programs.map((p) => [p.id, p]));
-  const canceled = new Set(cancellations
-    .filter((c) => !c.restored_at && c.cancellation_date === dateKey)
-    .map((c) => c.schedule_id));
-  for (const schedule of schedules) {
-    const program = programsById.get(schedule.program_id);
-    if (!program || !program.is_active || !['puppy', 'comandos'].includes(program.code)) continue;
-    if (!isProgramScheduleActiveOnDate(schedule, dateKey) || canceled.has(schedule.id)) continue;
-    if (registered.has(schedule.id)) continue;
-    grouped.push({
-      scheduleId: schedule.id, programCode: program.code, programName: program.name,
-      scheduleName: schedule.name, startTime: String(schedule.start_time).slice(0, 5),
-      eligibleCount: 0, confirmedCount: 0, declinedCount: 0, noResponseCount: 0,
-      levels: program.code === 'comandos'
-        ? ['Básico','Intermedio','Avanzado'].map((label) => ({
-            label, eligibleCount: 0, confirmedCount: 0,
-          }))
-        : [],
-    });
-  }
-  return grouped.sort((a,b) => a.startTime.localeCompare(b.startTime) ||
-    a.programCode.localeCompare(b.programCode));
-}
-
-function normalizedLevelLabel(level: string) {
-  if (level === 'medio') return 'Intermedio';
-  if (level === 'avanzado') return 'Avanzado';
-  return 'Básico';
-}
-
-function groupClasses(rows: StaffClassSummaryRow[]): GroupedClass[] {
-  const grouped = new Map<string, GroupedClass>();
-  for (const row of rows) {
-    const key = `${row.scheduleId}:${row.startTime}:${row.programCode}`;
-    const levelLabel = normalizedLevelLabel(row.programLevel);
-    const existing = grouped.get(key);
-    if (existing) {
-      existing.eligibleCount += row.eligibleCount;
-      existing.confirmedCount += row.confirmedCount;
-      existing.declinedCount += row.declinedCount;
-      existing.noResponseCount += row.noResponseCount;
-      if (row.programCode === 'comandos') {
-        const level = existing.levels.find((item) => item.label === levelLabel);
-        if (level) {
-          level.eligibleCount += row.eligibleCount;
-          level.confirmedCount += row.confirmedCount;
-        } else {
-          existing.levels.push({ label: levelLabel, eligibleCount: row.eligibleCount, confirmedCount: row.confirmedCount });
-        }
-      }
-      continue;
-    }
-    grouped.set(key, {
-      scheduleId: row.scheduleId,
-      programCode: row.programCode,
-      programName: row.programName,
-      scheduleName: row.scheduleName,
-      startTime: row.startTime,
-      eligibleCount: row.eligibleCount,
-      confirmedCount: row.confirmedCount,
-      declinedCount: row.declinedCount,
-      noResponseCount: row.noResponseCount,
-      levels: row.programCode === 'comandos'
-        ? [{ label: levelLabel, eligibleCount: row.eligibleCount, confirmedCount: row.confirmedCount }]
-        : [],
-    });
-  }
-
-  const levelOrder = new Map([['Básico', 0], ['Intermedio', 1], ['Avanzado', 2]]);
-  return [...grouped.values()]
-    .map((item) => ({
-      ...item,
-      levels: [...item.levels].sort((a, b) => (levelOrder.get(a.label) ?? 99) - (levelOrder.get(b.label) ?? 99)),
-    }))
-    .sort((a, b) => a.startTime.localeCompare(b.startTime) || a.programCode.localeCompare(b.programCode));
+) {
+  return groupOfficialStaffClasses(rows,schedules,programs,cancellations,dateKey,true);
 }
 
 
 export default function TrainerHomeTab() {
+  const { user, role } = useSession();
+  return <TrainerHomeContent key={`${user?.id ?? 'none'}:${role ?? 'none'}`} />;
+}
+
+function TrainerHomeContent() {
   const { profile, isAdmin, capabilities } = useSession();
+  const {snapshot:publicSchedule,refresh:refreshPublicSchedule} = useStaffPublicSchedule(capabilities.canUseTrainingWorkspace && !isAdmin);
   const [days, setDays] = useState<StaffDayOverview[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -131,11 +53,18 @@ export default function TrainerHomeTab() {
 
   const today = localTodayKey();
   const tomorrow = tomorrowKey();
+  const officialKnown = !loading && !error;
+  const usingPublicSchedule = !officialKnown && Boolean(publicSchedule);
+  const visibleDays = officialKnown ? days : publicSchedule ? ([
+    {label:'HOY',dateKey:today,groups:groupPublicStaffSchedules(publicSchedule.data.schedules,publicSchedule.data.programs,publicSchedule.data.cancellations,today)},
+    {label:'MAÑANA',dateKey:tomorrow,groups:groupPublicStaffSchedules(publicSchedule.data.schedules,publicSchedule.data.programs,publicSchedule.data.cancellations,tomorrow)},
+  ] satisfies StaffDayOverview[]) : [];
   const firstName = (profile?.full_name || 'Entrenador').trim().split(/\s+/)[0] || 'Entrenador';
 
   const load = useCallback(async () => {
     if (!capabilities.canUseTrainingWorkspace) return;
     const runId = ++loadRunRef.current;
+    setLoading(true);
     setError(null);
     try {
       const [todayRows, tomorrowRows, todaySchedules, tomorrowSchedules, programs, cancellations] =
@@ -167,12 +96,13 @@ export default function TrainerHomeTab() {
     setError(null);
     setLoading(true);
     void load();
-    return () => { loadRunRef.current += 1; };
-  }, [load]));
+    const unsubscribe = capabilities.canUseTrainingWorkspace && !isAdmin ? subscribeToForegroundReadRecovery(load) : undefined;
+    return () => { loadRunRef.current += 1; unsubscribe?.(); };
+  }, [load, capabilities.canUseTrainingWorkspace, isAdmin]));
 
   async function refresh() {
     setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
+    try { await Promise.all([load(),refreshPublicSchedule()]); } finally { setRefreshing(false); }
   }
 
   if (!capabilities.canUseTrainingWorkspace) return <Redirect href={isAdmin ? '/admin-home' : '/home'} />;
@@ -220,7 +150,8 @@ export default function TrainerHomeTab() {
         </View>
       ) : null}
 
-      {!loading && !error ? days.map(({ label, dateKey, groups }) => (
+      {usingPublicSchedule ? <OfflineDataNotice label={isOfflineDataStale(publicSchedule?.saved_at) ? 'Horarios guardados sin actualizar durante 72 h. Inscripciones sin verificar.' : 'Horarios públicos guardados. Inscripciones sin verificar.'} onRetry={() => void refresh()} /> : null}
+      {visibleDays.map(({ label, dateKey, groups }) => (
         <View key={dateKey}>
           <View style={styles.sectionHeader}>
             <View>
@@ -235,7 +166,7 @@ export default function TrainerHomeTab() {
           {groups.length === 0 ? (
             <View style={styles.emptyCard}>
               <MaterialIcons name="event-busy" size={24} color={ucapsaBrand.colors.muted} />
-              <Text style={styles.emptyTitle}>{label === 'HOY' ? 'No hay horarios programados hoy' : 'No hay horarios programados mañana'}</Text>
+              <Text style={styles.emptyTitle}>{usingPublicSchedule ? 'Sin horarios en la copia pública disponible' : label === 'HOY' ? 'No hay horarios programados hoy' : 'No hay horarios programados mañana'}</Text>
             </View>
           ) : null}
           <View style={styles.classList}>
@@ -256,15 +187,15 @@ export default function TrainerHomeTab() {
                       <Text style={styles.classTitle}>{puppy ? 'Puppy' : 'Comandos'}</Text>
                       <Text style={styles.classTime}>{item.startTime}</Text>
                     </View>
-                    <Text style={styles.confirmedText}>{item.confirmedCount} / {item.eligibleCount} confirmados</Text>
-                    {commands ? (
+                    <Text style={styles.confirmedText}>{item.rosterKnown ? `${item.confirmedCount} / ${item.eligibleCount} confirmados` : 'Inscripciones sin verificar'}</Text>
+                    {commands && item.rosterKnown ? (
                       <Text style={styles.levelsText}>
                         {item.levels.map((level) => level.label + ' ' + level.confirmedCount + '/' + level.eligibleCount).join(' · ')}
                       </Text>
                     ) : null}
-                    {item.eligibleCount === 0
+                    {item.rosterKnown ? (item.eligibleCount === 0
                       ? <Text style={styles.metaText}>Sin perros inscritos aún</Text>
-                      : <Text style={styles.metaText}>{item.declinedCount} no irá · {item.noResponseCount} sin responder</Text>}
+                      : <Text style={styles.metaText}>{item.declinedCount} no irá · {item.noResponseCount} sin responder</Text>) : null}
                   </View>
                   <MaterialIcons name="chevron-right" size={23} color={ucapsaBrand.colors.redDark} />
                 </Pressable>
@@ -272,7 +203,7 @@ export default function TrainerHomeTab() {
             })}
           </View>
         </View>
-      )) : null}
+      ))}
 
       <View style={styles.quickGrid}>
         <QuickAction icon="groups" title="Clases" subtitle="Roster y asistencia" onPress={() => router.push('/trainer-classes' as never)} />

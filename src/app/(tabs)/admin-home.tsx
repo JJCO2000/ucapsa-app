@@ -11,7 +11,11 @@ import { devWarn } from '../../lib/client-diagnostics';
 import { getAdminClassRsvpSummary, tomorrowDateKey, type AdminClassRsvpSummary } from '../../services/class-rsvp.service';
 import { getProgramClassCancellations } from '../../services/program-cancellations.service';
 import { getPrograms, getProgramSchedules } from '../../services/program-schedules.service';
-import { isProgramScheduleActiveOnDate } from '../../services/programs.domain';
+import { groupOfficialStaffClasses, groupPublicStaffSchedules } from '../../services/staff-class-summary.domain';
+import { useStaffPublicSchedule } from '../../hooks/useStaffPublicSchedule';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import type { ProgramClassCancellation, ProgramSchedule, UcapsaProgram } from '../../types/app.types';
 import { getAdminMembershipRows } from '../../services/memberships.service';
 import { getAdminClientFollowupRows } from '../../services/admin-client-followups.service';
@@ -28,104 +32,6 @@ type DashboardStats = {
   programInterests: number;
 };
 
-type TomorrowClassGroup = {
-  scheduleId: string;
-  programCode: string;
-  programName: string;
-  scheduleName: string;
-  startTime: string;
-  eligibleCount: number;
-  confirmedCount: number;
-  declinedCount: number;
-  noResponseCount: number;
-  levels: Array<{ label: string; eligibleCount: number; confirmedCount: number }>;
-};
-
-function commandsLevelLabel(level: string) {
-  if (level === 'medio') return 'Intermedio';
-  if (level === 'avanzado') return 'Avanzado';
-  return 'Básico';
-}
-
-function groupTomorrowClasses(
-  rows: AdminClassRsvpSummary[],
-  schedules: ProgramSchedule[],
-  programs: UcapsaProgram[],
-  cancellations: ProgramClassCancellation[],
-  dateKey: string,
-): TomorrowClassGroup[] {
-  const groups = new Map<string, TomorrowClassGroup>();
-  for (const row of rows) {
-    const key = `${row.scheduleId}:${row.programCode}:${row.startTime}`;
-    const existing = groups.get(key);
-    const levelLabel = commandsLevelLabel(row.programLevel);
-    if (existing) {
-      existing.eligibleCount += row.eligibleCount;
-      existing.confirmedCount += row.confirmedCount;
-      existing.declinedCount += row.declinedCount;
-      existing.noResponseCount += row.noResponseCount;
-      if (row.programCode === 'comandos') {
-        const level = existing.levels.find((item) => item.label === levelLabel);
-        if (level) {
-          level.eligibleCount += row.eligibleCount;
-          level.confirmedCount += row.confirmedCount;
-        } else {
-          existing.levels.push({ label: levelLabel, eligibleCount: row.eligibleCount, confirmedCount: row.confirmedCount });
-        }
-      }
-      continue;
-    }
-    groups.set(key, {
-      scheduleId: row.scheduleId,
-      programCode: row.programCode,
-      programName: row.programName,
-      scheduleName: row.scheduleName,
-      startTime: row.startTime,
-      eligibleCount: row.eligibleCount,
-      confirmedCount: row.confirmedCount,
-      declinedCount: row.declinedCount,
-      noResponseCount: row.noResponseCount,
-      levels: row.programCode === 'comandos'
-        ? [{ label: levelLabel, eligibleCount: row.eligibleCount, confirmedCount: row.confirmedCount }]
-        : [],
-    });
-  }
-
-  // RSVP solo devuelve horarios con inscripciones elegibles. Agregar los horarios
-  // oficiales sin inscritos para no afirmar falsamente que mañana no hay clases.
-  const knownScheduleIds = new Set([...groups.values()].map((group) => group.scheduleId));
-  const programsById = new Map(programs.map((program) => [program.id, program]));
-  const cancelledScheduleIds = new Set(cancellations
-    .filter((item) => !item.restored_at && item.cancellation_date === dateKey)
-    .map((item) => item.schedule_id));
-
-  for (const schedule of schedules) {
-    const program = programsById.get(schedule.program_id);
-    if (!program || !program.is_active || !['puppy', 'comandos'].includes(program.code)) continue;
-    if (!isProgramScheduleActiveOnDate(schedule, dateKey)) continue;
-    if (cancelledScheduleIds.has(schedule.id) || knownScheduleIds.has(schedule.id)) continue;
-    groups.set(`${schedule.id}:${program.code}:${String(schedule.start_time).slice(0, 5)}`, {
-      scheduleId: schedule.id,
-      programCode: program.code,
-      programName: program.name,
-      scheduleName: schedule.name,
-      startTime: String(schedule.start_time).slice(0, 5),
-      eligibleCount: 0,
-      confirmedCount: 0,
-      declinedCount: 0,
-      noResponseCount: 0,
-      levels: [],
-    });
-  }
-
-  const levelOrder = new Map([['Básico', 0], ['Intermedio', 1], ['Avanzado', 2]]);
-  return [...groups.values()]
-    .map((group) => ({
-      ...group,
-      levels: [...group.levels].sort((a, b) => (levelOrder.get(a.label) ?? 99) - (levelOrder.get(b.label) ?? 99)),
-    }))
-    .sort((a, b) => a.startTime.localeCompare(b.startTime) || a.programCode.localeCompare(b.programCode));
-}
 
 const emptyStats: DashboardStats = {
   pendingRequests: 0,
@@ -138,6 +44,7 @@ const emptyStats: DashboardStats = {
 export default function AdminHomeTab() {
   const { user, profile, role, isAdmin } = useSession();
   const userId = isAdmin ? user?.id ?? '' : '';
+  const {snapshot:publicSchedule,refresh:refreshPublicSchedule} = useStaffPublicSchedule(Boolean(userId));
   const activeUserIdRef = useRef(userId);
   activeUserIdRef.current = userId;
   const loadRunRef = useRef(0);
@@ -163,13 +70,13 @@ export default function AdminHomeTab() {
   );
   const roleLabel = role === 'super_admin' ? 'Superadmin' : 'Admin';
   const pendingTotal = stats.trainingDecisions + stats.pendingRequests + stats.paymentAttention + stats.clientFollowups + stats.programInterests;
-  const groupedTomorrowClasses = useMemo(() => hasData ? groupTomorrowClasses(
-    tomorrowClasses,
-    tomorrowOfficial?.schedules ?? [],
-    tomorrowOfficial?.programs ?? [],
-    tomorrowOfficial?.cancellations ?? [],
-    tomorrowDateKey(),
-  ) : [], [hasData, tomorrowClasses, tomorrowOfficial]);
+  const officialTomorrowKnown = hasData && !tomorrowSummaryFailed && Boolean(tomorrowOfficial);
+  const usingPublicSchedule = !officialTomorrowKnown && Boolean(publicSchedule);
+  const groupedTomorrowClasses = useMemo(() => officialTomorrowKnown && tomorrowOfficial ? groupOfficialStaffClasses(
+    tomorrowClasses, tomorrowOfficial.schedules, tomorrowOfficial.programs, tomorrowOfficial.cancellations, tomorrowDateKey(),
+  ) : publicSchedule ? groupPublicStaffSchedules(publicSchedule.data.schedules, publicSchedule.data.programs, publicSchedule.data.cancellations, tomorrowDateKey()) : [],
+  [officialTomorrowKnown, tomorrowClasses, tomorrowOfficial, publicSchedule]);
+
 
   const load = useCallback(async () => {
     const runId = ++loadRunRef.current;
@@ -259,13 +166,14 @@ export default function AdminHomeTab() {
     setResolvedForUserId(null);
     setRefreshing(false);
     if (isAdmin && userId) void load();
-    return () => { loadRunRef.current += 1; activeUserIdRef.current = ''; };
+    const unsubscribe = isAdmin && userId ? subscribeToForegroundReadRecovery(load) : undefined;
+    return () => { loadRunRef.current += 1; activeUserIdRef.current = ''; unsubscribe?.(); };
   }, [isAdmin, userId, load]));
 
   async function refresh() {
     setRefreshing(true);
     try {
-      await load();
+      await Promise.all([load(),refreshPublicSchedule()]);
     } finally {
       if (activeUserIdRef.current === userId) setRefreshing(false);
     }
@@ -360,6 +268,7 @@ export default function AdminHomeTab() {
           </View>
         </View>
 
+        {usingPublicSchedule ? <OfflineDataNotice label={isOfflineDataStale(publicSchedule?.saved_at) ? 'Horarios guardados sin actualizar durante 72 h. Inscripciones sin verificar.' : 'Horarios públicos guardados. Inscripciones sin verificar.'} onRetry={() => void refresh()} /> : null}
         {groupedTomorrowClasses.length > 0 ? (
           <View style={styles.tomorrowList}>
             {groupedTomorrowClasses.map((item) => {
@@ -383,24 +292,26 @@ export default function AdminHomeTab() {
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.tomorrowProgram}>{item.programCode === 'puppy' ? 'Puppy' : 'Comandos'}</Text>
                     <Text style={styles.tomorrowConfirmed}>
-                      {item.confirmedCount} / {item.eligibleCount} a las {item.startTime} confirmados
+                      {item.rosterKnown ? `${item.confirmedCount} / ${item.eligibleCount} a las ${item.startTime} confirmados` : `${item.startTime} · Inscripciones sin verificar`}
                     </Text>
-                    {commands && item.levels.length > 0 ? (
+                    {commands && item.rosterKnown && item.levels.length > 0 ? (
                       <Text style={styles.tomorrowLevels}>
                         {item.levels.map((level) => `${level.label} ${level.confirmedCount}/${level.eligibleCount}`).join(' · ')}
                       </Text>
                     ) : null}
-                    <Text style={styles.tomorrowMeta}>
+                    {item.rosterKnown ? <Text style={styles.tomorrowMeta}>
                       {item.eligibleCount === 0
                         ? 'Sin alumnos inscritos aún'
                         : `${item.declinedCount} no irá · ${item.noResponseCount} sin responder`}
-                    </Text>
+                    </Text> : null}
                   </View>
                   <MaterialIcons name="chevron-right" size={22} color={ucapsaBrand.colors.redDark} />
                 </Pressable>
               );
             })}
           </View>
+        ) : usingPublicSchedule ? (
+          <View style={styles.tomorrowEmpty}><Text style={styles.tomorrowEmptyText}>Sin horarios en la copia pública disponible.</Text></View>
         ) : hasData && tomorrowSummaryFailed ? (
           <View style={styles.tomorrowEmpty}>
             <MaterialIcons name="cloud-off" size={20} color={ucapsaBrand.colors.muted} />

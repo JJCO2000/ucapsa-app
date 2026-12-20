@@ -7,6 +7,7 @@ const sources = {
   home: fs.readFileSync('src/screens/home/HomeExperienceScreen.tsx','utf8'),
   trainer: fs.readFileSync('src/app/(tabs)/trainer-home.tsx','utf8'),
   admin: fs.readFileSync('src/app/(tabs)/admin-home.tsx','utf8'),
+  domain: fs.readFileSync('src/services/staff-class-summary.domain.ts','utf8'),
   customer: fs.readFileSync('src/services/customer-value.service.ts','utf8'),
 };
 for (const [name, source] of Object.entries(sources)) {
@@ -25,14 +26,14 @@ assert.equal((sources.home.match(/onPress=\{\(\) => router\.push\('\/restaurant'
 assert.ok(sources.trainer.includes("label: 'HOY' | 'MAÑANA'"));
 assert.ok(sources.trainer.includes('getStaffClassSummary(today)') &&
   sources.trainer.includes('getStaffClassSummary(tomorrow)'));
-assert.ok(sources.trainer.includes('isProgramScheduleActiveOnDate(schedule, dateKey)'),
+assert.ok(sources.domain.includes('isProgramScheduleActiveOnDate(schedule,dateKey)'),
   'No mostrar clases fuera del horario/ciclo');
-assert.ok(sources.trainer.includes('cancellation_date === dateKey'),
+assert.ok(sources.domain.includes('cancellation_date === dateKey'),
   'Respetar cancelaciones al listar horarios');
 assert.ok(sources.trainer.includes('getProgramSchedules(today)') &&
   sources.trainer.includes('getProgramSchedules(tomorrow)'),
   'Incluir horarios oficiales sin inscritos');
-assert.ok(sources.trainer.includes("['Básico','Intermedio','Avanzado']"),
+assert.ok(sources.domain.includes("['Básico', 'Intermedio', 'Avanzado']"),
   'Los tres niveles de Comandos permanecen en un horario');
 assert.ok(sources.customer.includes("source: 'obligation'"),
   'Las deudas documentadas deben continuar visibles');
@@ -48,13 +49,15 @@ function loadPureFunctions(code, globals = {}) {
   return mod.exports;
 }
 const domain = loadPureFunctions(fs.readFileSync('src/services/programs.domain.ts', 'utf8'));
-const start = sources.admin.indexOf('function commandsLevelLabel(');
-const end = sources.admin.indexOf('\nconst emptyStats:', start);
-assert.ok(start >= 0 && end > start, 'Admin tomorrow grouping function missing');
-const grouping = loadPureFunctions(
-  sources.admin.slice(start, end) + '\nexports.groupTomorrowClasses = groupTomorrowClasses;\n',
-  { isProgramScheduleActiveOnDate: domain.isProgramScheduleActiveOnDate },
-).groupTomorrowClasses;
+const grouping = loadPureFunctions(sources.domain, {
+  require: (name) => {
+    assert.equal(name, './programs.domain');
+    return domain;
+  },
+}).groupOfficialStaffClasses;
+assert.ok(sources.admin.includes('groupOfficialStaffClasses(') &&
+  sources.trainer.includes('groupOfficialStaffClasses('),
+  'Both staff homes must use the audited canonical grouping');
 
 const day = '2026-10-25'; // Sunday
 const programs = [

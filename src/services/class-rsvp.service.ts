@@ -9,18 +9,8 @@ export type MyClassRsvp = {
   respondedAt: string;
 };
 
-export type AdminClassRsvpSummary = {
-  scheduleId: string;
-  programCode: string;
-  programName: string;
-  programLevel: string;
-  scheduleName: string;
-  startTime: string;
-  eligibleCount: number;
-  confirmedCount: number;
-  declinedCount: number;
-  noResponseCount: number;
-};
+import { normalizeStaffClassSummary, type StaffClassSummaryRow } from './staff-class-summary.domain';
+export type AdminClassRsvpSummary = StaffClassSummaryRow;
 
 export function localDateKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -38,16 +28,5 @@ export async function getAdminClassRsvpSummary(
   });
   if (error) throw error;
 
-  return (data ?? []).map((row) => ({
-    scheduleId: row.schedule_id,
-    programCode: row.program_code,
-    programName: row.program_name,
-    programLevel: row.program_level,
-    scheduleName: row.schedule_name,
-    startTime: String(row.start_time ?? '').slice(0, 5),
-    eligibleCount: Number(row.eligible_count ?? 0),
-    confirmedCount: Number(row.confirmed_count ?? 0),
-    declinedCount: Number(row.declined_count ?? 0),
-    noResponseCount: Number(row.no_response_count ?? 0),
-  }));
+  return (data ?? []).map(normalizeStaffClassSummary);
 }

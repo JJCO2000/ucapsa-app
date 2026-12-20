@@ -1,17 +1,7 @@
 import { supabase } from '../lib/supabase';
 
-export type StaffClassSummaryRow = {
-  scheduleId: string;
-  programCode: string;
-  programName: string;
-  programLevel: string;
-  scheduleName: string;
-  startTime: string;
-  eligibleCount: number;
-  confirmedCount: number;
-  declinedCount: number;
-  noResponseCount: number;
-};
+import { normalizeStaffClassSummary, type StaffClassSummaryRow } from './staff-class-summary.domain';
+export type { StaffClassSummaryRow } from './staff-class-summary.domain';
 
 export type StaffRosterRow = {
   scheduleId: string;
@@ -212,18 +202,7 @@ export function currentMonthRange(date = new Date()) {
 export async function getStaffClassSummary(dateKey: string): Promise<StaffClassSummaryRow[]> {
   const { data, error } = await supabase.rpc('get_staff_class_rsvp_summary', { p_class_date: dateKey });
   if (error) throw error;
-  return (data ?? []).map((row) => ({
-    scheduleId: row.schedule_id,
-    programCode: row.program_code,
-    programName: row.program_name,
-    programLevel: row.program_level,
-    scheduleName: row.schedule_name,
-    startTime: String(row.start_time ?? '').slice(0, 5),
-    eligibleCount: Number(row.eligible_count ?? 0),
-    confirmedCount: Number(row.confirmed_count ?? 0),
-    declinedCount: Number(row.declined_count ?? 0),
-    noResponseCount: Number(row.no_response_count ?? 0),
-  }));
+  return (data ?? []).map(normalizeStaffClassSummary);
 }
 
 export async function getStaffClassRoster(dateKey: string): Promise<StaffRosterRow[]> {

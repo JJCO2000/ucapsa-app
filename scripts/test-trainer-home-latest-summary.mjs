@@ -94,7 +94,7 @@ function harness(){
   assert.equal(h.state.error,'network error');
   assert.equal(h.state.loading,false);
 }
-assert.ok(source.includes('return () => { loadRunRef.current += 1; };'),
+assert.ok(source.includes('return () => { loadRunRef.current += 1; unsubscribe?.(); };'),
   'Blur or unmount must invalidate in-flight requests.');
 assert.ok(source.includes('setDays([]);') && source.includes('setLoading(true);'),
   'Reload must not show previous person or day data.');

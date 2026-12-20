@@ -171,7 +171,7 @@ async function check() {
     'setTomorrowClasses([])',
     'setTomorrowOfficial(null)',
     'setResolvedForUserId(userId)',
-    'return () => { loadRunRef.current += 1; activeUserIdRef.current = \'\'; }',
+    'return () => { loadRunRef.current += 1; activeUserIdRef.current = \'\'; unsubscribe?.(); }',
     'hasData && tomorrowSummaryFailed',
     'hasData && !loading && !error',
   ]) assert.ok(source.includes(token),'Missing Admin Home isolation invariant: '+token);

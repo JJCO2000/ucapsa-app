@@ -144,6 +144,9 @@ export default function TabsLayout() {
 
       <Tabs.Protected guard={trainerWorkspace}>
       <Tabs.Screen name="trainer-home" options={{ href: trainerWorkspace ? '/trainer-home' : null, title: 'Inicio', tabBarIcon: icon('home') }} />
+      </Tabs.Protected>
+      {/* Admin and Superadmin also use these authorized training routes. */}
+      <Tabs.Protected guard={trainerWorkspace || adminWorkspace}>
       <Tabs.Screen name="trainer-classes" options={{ href: trainerWorkspace ? '/trainer-classes' : null, title: 'Clases', tabBarIcon: icon('school') }} />
       <Tabs.Screen name="trainer-exams" options={{ href: trainerWorkspace ? '/trainer-exams' : null, title: 'Exámenes', tabBarIcon: icon('assignment') }} />
       <Tabs.Screen name="trainer-more" options={{ href: trainerWorkspace ? '/trainer-more' : null, title: 'Más', tabBarIcon: icon('more-horiz') }} />

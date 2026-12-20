@@ -10,6 +10,7 @@ const capabilities = read('src/constants/roleCapabilities.ts');
 const session = read('src/hooks/useSession.tsx');
 const tabs = read('src/app/(tabs)/_layout.tsx');
 const trainerHome = read('src/app/(tabs)/trainer-home.tsx');
+const staffClassDomain = read('src/services/staff-class-summary.domain.ts');
 const trainerClasses = read('src/app/(tabs)/trainer-classes.tsx');
 const trainerExams = read('src/app/(tabs)/trainer-exams.tsx');
 const trainerMore = read('src/app/(tabs)/trainer-more.tsx');
@@ -100,10 +101,10 @@ for (const token of [
   if (!trainerHome.includes(token)) throw new Error('Trainer tomorrow dashboard missing: ' + token);
 }
 
-if (!trainerHome.includes("const key = `${row.scheduleId}:${row.startTime}:${row.programCode}`")) {
+if (!staffClassDomain.includes("const key = `${row.scheduleId}:${row.programCode}:${row.startTime}`") || !trainerHome.includes("groupOfficialStaffClasses(")) {
   throw new Error('Comandos debe conservar un solo horario compartido; el nivel no puede crear otro horario.');
 }
-if (trainerHome.includes("row.programLevel}:") || trainerHome.includes(":${row.programLevel}")) {
+if (staffClassDomain.includes("row.programLevel}:") || staffClassDomain.includes(":${row.programLevel}")) {
   throw new Error('Básico, Intermedio y Avanzado comparten horario; el nivel no puede convertirse en otro schedule.');
 }
 // Canonical schedule_id is the grouping key; never split one Comandos time by level.
@@ -326,7 +327,7 @@ if (!users.includes('<Text style={styles.roleActionLabel}>Rol</Text>')
   throw new Error('Superadmin role action lost visible or accessible label.');
 }
 for (const token of [
-  'groupTomorrowClasses',
+  'groupOfficialStaffClasses',
   "item.programCode === 'comandos'",
   'tomorrowLevels',
 ]) {

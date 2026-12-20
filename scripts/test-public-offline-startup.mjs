@@ -231,6 +231,7 @@ for (platform of ['android','ios']) for (const role of ['trainer','admin','super
   const visible=allowed(tree).filter(n=>n.type==='TabScreen'&&n.props.options.href!==null).map(n=>n.props.name);
   assert.deepEqual(visible,admin?['admin-home','admin-clients','admin-classes','admin-payments','admin-more']:['trainer-home','trainer-classes','trainer-exams','trainer-more']);
   assert.ok(!allowed(tree).some(n=>n.type==='TabScreen'&&n.props.name===(admin?'trainer-home':'admin-home')));
+  if(admin) for(const name of ['trainer-classes','trainer-exams']) assert.ok(allowed(tree).some(n=>n.type==='TabScreen'&&n.props.name===name),'Admin retains shared training deep links');
 }
 // The real visitor profile must offer the original actions instead of an
 // Auth-wait spinner, including an inline retry after failed recovery.
@@ -271,4 +272,43 @@ assert.equal(refreshCount,2);assert.equal(removals,2);
 for(const path of ['src/screens/home/HomeExperienceScreen.tsx','src/app/(tabs)/announcements.tsx','src/app/(tabs)/calendar.tsx']) {
   assert.ok(fs.readFileSync(path,'utf8').includes('subscribeToForegroundReadRecovery('),`${path} must reuse the focused recovery trigger`);
 }
+// Canonical admin/trainer aggregation: reuse one grouping and one RPC shape.
+const programDomain=load('src/services/programs.domain.ts',{});
+const staffDomain=load('src/services/staff-class-summary.domain.ts',{'./programs.domain':programDomain});
+const dateKey='2026-12-20'; // Sunday, no production data.
+const programs=[{id:'p',code:'comandos',name:'Comandos',is_active:true}];
+const schedules=[{id:'s',program_id:'p',name:'Horario',day_of_week:0,start_time:'11:30:00',repeat_type:'weekly',is_active:true}];
+const publicGroups=staffDomain.groupPublicStaffSchedules(schedules,programs,[],dateKey);
+assert.equal(publicGroups.length,1);assert.equal(publicGroups[0].rosterKnown,false);
+for(const key of ['eligibleCount','confirmedCount','declinedCount','noResponseCount','levels']) assert.ok(!(key in publicGroups[0]),'Public data cannot invent a count: '+key);
+assert.equal(staffDomain.groupPublicStaffSchedules(schedules,programs,[{schedule_id:'s',cancellation_date:dateKey,restored_at:null}],dateKey).length,0);
+assert.equal(staffDomain.groupPublicStaffSchedules(schedules,programs,[],'2026-12-21').length,0);
+const row=staffDomain.normalizeStaffClassSummary({schedule_id:'s',program_code:'comandos',program_name:'Comandos',program_level:'medio',schedule_name:'Horario',start_time:'11:30:00',eligible_count:2,confirmed_count:1,declined_count:0,no_response_count:1});
+const groups=staffDomain.groupOfficialStaffClasses([row,row],schedules,programs,[],dateKey);
+assert.equal(groups[0].eligibleCount,4);assert.equal(groups[0].confirmedCount,2);assert.equal(groups[0].levels[0].label,'Intermedio');assert.equal(groups[0].rosterKnown,true);
+const empty=staffDomain.groupOfficialStaffClasses([],schedules,programs,[],dateKey,true)[0];
+assert.equal(empty.eligibleCount,0);assert.equal(empty.rosterKnown,true);assert.equal(empty.levels.length,3);
+for(const filename of ['src/app/(tabs)/admin-home.tsx','src/app/(tabs)/trainer-home.tsx']) {
+  const source=fs.readFileSync(filename,'utf8');
+  assert.ok(source.includes('groupOfficialStaffClasses(')&&source.includes('groupPublicStaffSchedules(')&&source.includes('item.rosterKnown'),'both staff dashboards must distinguish public schedules from official counts');
+}
+for(const filename of ['src/services/class-rsvp.service.ts','src/services/trainer-staff.service.ts']) assert.ok(fs.readFileSync(filename,'utf8').includes('.map(normalizeStaffClassSummary)'),'both official RPCs share one row mapper');
+assert.ok(fs.readFileSync('src/app/(tabs)/trainer-home.tsx','utf8').includes('key={`${user?.id'),'trainer account switch remounts private state');
+// Staff public preview reads committed disk state first; a network failure
+// cannot erase it or publish a private roster. Blurred work cannot publish.
+let focusedEffect, staffRecovery, publicState=null, refreshRef={current:async()=>{}};
+const savedSchedule={data:{programs,schedules,cancellations:[]},saved_at:'2026-12-14T00:00:00Z'};
+let reads=0,refreshCalls=0,resolvePublic,rejectPublic;
+const staffHook=load('src/hooks/useStaffPublicSchedule.ts',{
+  'expo-router':{useFocusEffect(fn){focusedEffect=fn;}},
+  react:{useCallback:fn=>fn,useRef:()=>refreshRef,useState:()=>[publicState,v=>{publicState=v;}]},
+  '../services/offline/public-classes-repository':{readPublicClasses:async()=>{reads++;return savedSchedule;},refreshPublicClasses:()=>{refreshCalls++;return new Promise((resolve,reject)=>{resolvePublic=resolve;rejectPublic=reject;});}},
+  '../services/foreground-read-recovery.service':{subscribeToForegroundReadRecovery(fn){staffRecovery=fn;return noop;}},
+  '../lib/client-diagnostics':{devWarn:noop},
+}).useStaffPublicSchedule;
+const drain=async()=>{for(let i=0;i<10;i++)await Promise.resolve();};
+assert.equal(staffHook(false).snapshot,null);focusedEffect();assert.equal(reads,0);
+staffHook(true);const blur=focusedEffect();await drain();assert.equal(publicState,savedSchedule);assert.equal(refreshCalls,1);
+rejectPublic(Error('offline'));await drain();assert.equal(publicState,savedSchedule);
+const job=staffRecovery();await drain();assert.equal(refreshCalls,2);blur();resolvePublic({data:{},saved_at:'later'});await job;assert.equal(publicState,savedSchedule);
 console.log('PASS: original native visitor/customer navigator online/offline/reconnect, private deep links denied, visitor retry, web unchanged.');
