@@ -15,6 +15,7 @@ import { phoneVerificationEnabled } from '../constants/phoneVerification';
 import { preregistrationEnabled } from '../constants/preregistrationFeature';
 import { useSession } from '../hooks/useSession';
 import { useAccountSettingsNavigation } from '../hooks/useAccountSettingsNavigation';
+import { ProtectedStorageTestStatus } from '../../experiments/offline-powersync/ProtectedStorageTestStatus';
 import { devWarn } from '../lib/client-diagnostics';
 import { showPlatformDialog } from '../utils/staff-dialog';
 import { deleteMyAccount, getAccountDeletionStatusLabel, isAccountDeletionOpen } from '../services/account-deletion.service';
@@ -447,6 +448,7 @@ function AccountSettingsContent() {
             <MaterialIcons name="logout" size={20} color={premium ? format.accentDark : ucapsaBrand.colors.redDark} />
             <Text style={[styles.signOutText, premium && styles.signOutTextPremium]}>{signingOut ? 'Cerrando sesión…' : 'Cerrar sesión'}</Text>
           </Pressable>
+          {isStaff ? <ProtectedStorageTestStatus color={format.muted} /> : null}
         </View>
       ) : null}
 
