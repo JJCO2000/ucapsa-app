@@ -2,6 +2,15 @@ name: Build Android Preview APK
 
 on:
   workflow_dispatch:
+    inputs:
+      enable_test_ota:
+        description: "UCAPSA TEST aislado con OTA (rama P0 corregida)"
+        type: boolean
+        default: false
+      confirm_free_quota:
+        description: "Confirmo cuota gratuita disponible y autorizo esta compilación"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +22,11 @@ concurrency:
 jobs:
   build:
     name: Verify and build Android Preview APK
-    if: github.ref == 'refs/heads/test/ucapsa-offline-preview' && github.actor == 'JJCO2000'
+    if: >
+      github.actor == 'JJCO2000' &&
+      ((!inputs.enable_test_ota && github.ref == 'refs/heads/test/ucapsa-offline-preview') ||
+       (inputs.enable_test_ota && inputs.confirm_free_quota &&
+        github.ref == 'refs/heads/fix/offline-unified-navigation-p0'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment:
@@ -71,4 +84,9 @@ jobs:
         run: npm run audit:critical
 
       - name: Build Android Preview APK
+        if: ${{ !inputs.enable_test_ota }}
         run: eas build --platform android --profile preview --non-interactive --wait
+
+      - name: Build isolated UCAPSA TEST OTA APK
+        if: ${{ inputs.enable_test_ota && inputs.confirm_free_quota }}
+        run: eas build --platform android --profile preview-ota --non-interactive --wait

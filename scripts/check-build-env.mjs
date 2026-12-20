@@ -1,6 +1,7 @@
 // This branch can build only the owner-authorized live Android test APK.
 // The separate Google Play review profile must never be used with production.
 import fs from 'node:fs';
+import ota from '../config/ucapsa-test-ota.cjs';
 const productionUrl = 'https://hrfecmviyiluubymsoeq.supabase.co';
 const isProduction = value => value === productionUrl || value === productionUrl + '/';
 const required = ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY'];
@@ -22,13 +23,23 @@ if (process.env.EXPO_PUBLIC_UCAPSA_OFFLINE_TEST !== 'true' ||
   fail('UCAPSA TEST requiere autorizacion explicita del perfil preview real.');
 }
 const app = JSON.parse(fs.readFileSync('app.json', 'utf8')).expo;
-const profile = JSON.parse(fs.readFileSync('eas.json', 'utf8')).build.preview;
-if (app.android.package !== 'com.jjcc2000.ucapsaapp.test' || app.name !== 'UCAPSA TEST' ||
+const profiles = JSON.parse(fs.readFileSync('eas.json', 'utf8')).build;
+const profileName = process.env.EAS_BUILD_PROFILE || 'preview';
+const isOta = profileName === ota.PROFILE;
+const profile = isOta ? { ...profiles.preview, ...profiles[ota.PROFILE] } : profiles.preview;
+let resolved;
+try { resolved = ota.resolveTestOta(app, process.env); }
+catch { fail('configuracion OTA TEST no autorizada.'); }
+if (app.android.package !== ota.TEST_PACKAGE || app.name !== 'UCAPSA TEST' ||
     app.updates.enabled !== false || app.android.allowBackup !== false ||
     profile.android.buildType !== 'apk' || profile.distribution !== 'internal' ||
-    (process.env.EAS_BUILD_PROFILE && process.env.EAS_BUILD_PROFILE !== 'preview') ||
-    (process.env.EAS_BUILD_PLATFORM && process.env.EAS_BUILD_PLATFORM !== 'android')) {
-  fail('identidad o formato Android TEST incorrecto.');
+    !['preview', ota.PROFILE].includes(profileName) ||
+    (process.env.EAS_BUILD_PLATFORM && process.env.EAS_BUILD_PLATFORM !== 'android') ||
+    (isOta ? (profile.channel !== ota.CHANNEL || resolved.updates.enabled !== true ||
+      resolved.runtimeVersion.policy !== 'fingerprint' || resolved.updates.fallbackToCacheTimeout !== 0 ||
+      resolved.updates.useEmbeddedUpdate !== true)
+      : (profile.channel !== 'preview' || resolved.updates.enabled !== false))) {
+  fail('identidad, canal o formato Android TEST incorrecto.');
 }
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 if (!isProduction(url)) {

@@ -38,6 +38,14 @@
       "android": {
         "buildType": "app-bundle"
       }
+    },
+    "preview-ota": {
+      "extends": "preview",
+      "channel": "ucapsa-test-offline",
+      "env": {
+        "UCAPSA_TEST_OTA": "true",
+        "UCAPSA_TEST_OTA_TARGET": "android"
+      }
     }
   },
   "submit": {
