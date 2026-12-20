@@ -60,7 +60,9 @@ assert.ok(screen.includes('onBack={back}'));
 assert.ok(screen.includes('router.setParams({ section: next })'));
 assert.ok(!screen.includes('router.back()'));
 // The same package-gated SQLCipher status must be visible for staff; their Profile tab is hidden.
-assert.ok(screen.includes('{isStaff ? <ProtectedStorageTestStatus color={format.muted} /> : null}'));
+assert.ok(screen.includes('<ProtectedStorageTestStatus color={format.muted} />'));
+assert.ok(!screen.includes('isStaff ? <ProtectedStorageTestStatus'), 'diagnostic is available for every role; its own TEST package gate remains mandatory');
 const probeStatus = fs.readFileSync('experiments/offline-powersync/ProtectedStorageTestStatus.tsx','utf8');
 assert.ok(probeStatus.includes('if (!isPreviewProtectedStorageProbeEnabled()) return null;'));
 console.log('PASS: settings back for staff/customer/visitor, subsection, missing stack history, same hardware/visible callback, focus cleanup');
+

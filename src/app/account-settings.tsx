@@ -448,7 +448,7 @@ function AccountSettingsContent() {
             <MaterialIcons name="logout" size={20} color={premium ? format.accentDark : ucapsaBrand.colors.redDark} />
             <Text style={[styles.signOutText, premium && styles.signOutTextPremium]}>{signingOut ? 'Cerrando sesión…' : 'Cerrar sesión'}</Text>
           </Pressable>
-          {isStaff ? <ProtectedStorageTestStatus color={format.muted} /> : null}
+          <ProtectedStorageTestStatus color={format.muted} />
         </View>
       ) : null}
 

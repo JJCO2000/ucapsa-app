@@ -257,44 +257,47 @@ try {
   const profileCode=stripTypeScriptTypes(fs.readFileSync('src/services/profile-cache.service.ts','utf8'))
     .replace("'./offline/local-storage'",JSON.stringify(rawAdapterUrl))
     .replace("'../lib/client-diagnostics'",JSON.stringify(asUrl('export const devWarn=()=>{}')));
-  const {readCachedProfile}=await import(asUrl(profileCode));
+  const {readCachedProfile,writeCachedProfileToBackend}=await import(asUrl(profileCode));
   const D='dddddddd-dddd-dddd-dddd-dddddddddddd', E='eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
   const profile={user_id:D,role:'member'}, cache={version:1,cachedAt:'2026-12-13T00:00:00Z',profile};
   legacyVault.set(keys.profile(D),JSON.stringify(cache));
   legacyVault.set(keys.practiceOutbox(D),'pending after logout');
   router=makeRouter();
-  let grant={user:{id:D},role:'member'}, verified={user:{id:D},profile}, remoteCalls=0;
+  let grant={user:{id:D},role:'member',purpose:'protected-local-read'}, verified={user:{id:D},profile}, remoteCalls=0;
   let grantRead=async()=>grant;
   const sessionDeps={router,readGrant:()=>grantRead(),readProfile:readCachedProfile,
-    verifyRemote:async()=>{remoteCalls++;return verified},isCustomerRole:role=>role==='member'||role==='client'};
+    verifyRemote:async()=>{remoteCalls++;return verified},isAppRole:role=>['client','member','trainer','admin','super_admin'].includes(role),
+    writeProfile:writeCachedProfileToBackend,
+    rememberGrant:async(user,role,assertCurrent)=>{assertCurrent();grant={user,role,purpose:'protected-local-read'}},
+    clearGrant:async()=>{grant=null}};
   let bridge=createProtectedStorageSession(sessionDeps);
-  await assert.rejects(bridge.restoreCustomer(()=>{}),/not provisioned/);
+  await assert.rejects(bridge.restoreAccount(()=>{}),/not provisioned/);
   assert.equal(remoteCalls,0,'cold reopen must not verify remote');
   await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
   verified={user:{id:E},profile};
-  await assert.rejects(bridge.openVerifiedCustomer(D,()=>{},true),/requires verified customer/);
+  await assert.rejects(bridge.openVerifiedAccount(D,()=>{},true),/requires verified account/);
   assert.equal(registry.has(D),false);
-  verified={user:{id:D},profile:{...profile,role:'admin'}};
-  await assert.rejects(bridge.openVerifiedCustomer(D,()=>{},true),/requires verified customer/);
+  verified={user:{id:D},profile:{...profile,role:'unknown'}};
+  await assert.rejects(bridge.openVerifiedAccount(D,()=>{},true),/requires verified account/);
   verified={user:{id:D},profile};
-  await bridge.openVerifiedCustomer(D,()=>{},true);
+  await bridge.openVerifiedAccount(D,()=>{},true);
   assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
   await bridge.lock();
   await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
   const oldRemote=remoteCalls;
-  const restored=await bridge.restoreCustomer(()=>{});
+  const restored=await bridge.restoreAccount(()=>{});
   assert.equal(restored.cached.profile.user_id,D);
   assert.equal(remoteCalls,oldRemote);
   assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
-  grant={user:{id:D},role:'client'};
-  await assert.rejects(bridge.restoreCustomer(()=>{}),/does not match/);
+  grant={user:{id:D},role:'client',purpose:'protected-local-read'};
+  await assert.rejects(bridge.restoreAccount(()=>{}),/does not match/);
   let profileEntered, profileRelease;
   const enteredProfile=new Promise(resolve=>profileEntered=resolve);
   const delayedProfile=new Promise(resolve=>profileRelease=resolve);
   const gatedBridge=createProtectedStorageSession({...sessionDeps,readProfile:async(scope,backend)=>{
     profileEntered();await delayedProfile;return readCachedProfile(scope,backend);
   }});
-  const provisional=gatedBridge.restoreCustomer(()=>{});
+  const provisional=gatedBridge.restoreAccount(()=>{});
   await enteredProfile;
   // Global access remains available, but no private reader can see this DB.
   assert.equal(await router.storage.getItem(keys.identityInstallMarker),null);
@@ -305,19 +308,47 @@ try {
   await assert.rejects(provisional,/does not match/);
   await rejected;
   await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
-  grant={user:{id:D},role:'member'};
+  grant={user:{id:D},role:'member',purpose:'protected-local-read'};
   let releaseGrant;
   grantRead=()=>new Promise(resolve=>{releaseGrant=resolve});
-  const stale=bridge.restoreCustomer(()=>{});
+  const stale=bridge.restoreAccount(()=>{});
   // Wait for the pending grant read and invalidate it, as on timeout/logout.
   while(!releaseGrant) await Promise.resolve();
   await bridge.lock();releaseGrant(grant);
   await assert.rejects(stale,/session changed/);
   await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
   grantRead=async()=>grant;
-  await bridge.restoreCustomer(()=>{});
+  await bridge.restoreAccount(()=>{});
   await bridge.lock();
-  console.log('PASS: protected session bootstrap before profile, no implicit provision, verified customer only, offline restore, role mismatch, late grant lock and durable pending operation');
+  // Every role uses the exact same encrypted profile, grant and router.
+  for(const role of ['client','member','trainer','admin','super_admin']){
+    verified={user:{id:D},profile:{...profile,role}};
+    await bridge.openVerifiedAccount(D,()=>{},false);
+    assert.equal(grant.role,role);
+    assert.equal(grant.purpose,'protected-local-read');
+    await bridge.lock();
+    const before=remoteCalls;
+    bridge=createProtectedStorageSession(sessionDeps); // new process state
+    const local=await bridge.restoreAccount(()=>{});
+    assert.equal(local.cached.profile.role,role);
+    assert.equal(local.grant.role,role);
+    assert.equal(remoteCalls,before,'cold restore performs zero remote calls');
+    assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
+    await bridge.invalidate();
+    assert.equal(grant,null);
+    assert.equal(await bridge.restoreAccount(()=>{}),null);
+    await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
+  }
+  // A protected-profile commit failure must never issue access, even when
+  // Auth and the role were verified successfully.
+  const failedBridge=createProtectedStorageSession({...sessionDeps,writeProfile:async()=>{throw Error('profile disk failure')}});
+  await assert.rejects(failedBridge.openVerifiedAccount(D,()=>{},false),/profile disk failure/);
+  assert.equal(grant,null);
+  await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
+  grant={user:{id:D},role:'super_admin'}; // old/unscoped role is not a V3 grant
+  assert.equal(await bridge.restoreAccount(()=>{}),null);
+  await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
+  console.log('PASS: shared protected bootstrap for five roles, no remote cold calls, strict commit, role mismatch, no legacy access, logout, pending operation and late grant lock');
 
 
 } finally {
@@ -418,3 +449,4 @@ assert.equal(statusStore.safeProbeFailure(Error('Native SQLCipher required.')),'
 assert.equal(statusStore.safeProbeFailure(Error('secret-key-and-private-path')),'FAIL NATIVE_OR_STORAGE_FAILURE');
 assert.equal(statusStore.safeProbeFailure(Error('PROBE_WRONG_KEY_ACCEPTED')),'FAIL PROBE_WRONG_KEY_ACCEPTED');
 console.log('PASS: isolated in-app probe status, current process only and no secret error disclosure');
+

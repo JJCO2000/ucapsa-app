@@ -1,7 +1,7 @@
 import { getVerifiedCurrentUser } from '../../src/services/auth.service';
 import { getProfileByUserId } from '../../src/services/profiles.service';
-import { isCustomerRole, readVerifiedLocalUser } from '../../src/services/offline-identity.service';
-import { readCachedProfile } from '../../src/services/profile-cache.service';
+import { isAppRole, readVerifiedProtectedUser, rememberVerifiedProtectedUser, clearVerifiedLocalUser } from '../../src/services/offline-identity.service';
+import { readCachedProfile, writeCachedProfileToBackend } from '../../src/services/profile-cache.service';
 import { createProtectedStorageSession } from './protected-storage-session.core';
 import type { createNativeProtectedStorageRouter } from './protected-storage-native';
 
@@ -11,9 +11,12 @@ import type { createNativeProtectedStorageRouter } from './protected-storage-nat
 export function createNativeProtectedStorageSession(router: ReturnType<typeof createNativeProtectedStorageRouter>) {
   return createProtectedStorageSession({
     router,
-    readGrant: readVerifiedLocalUser,
+    readGrant: readVerifiedProtectedUser,
     readProfile: readCachedProfile,
-    isCustomerRole,
+    isAppRole,
+    writeProfile: writeCachedProfileToBackend,
+    rememberGrant: rememberVerifiedProtectedUser,
+    clearGrant: clearVerifiedLocalUser,
     async verifyRemote(scope) {
       const {data, error} = await getVerifiedCurrentUser();
       if (error || data.user?.id !== scope) throw Error('Protected provisioning identity not verified.');
@@ -27,3 +30,4 @@ export function createNativeProtectedStorageSession(router: ReturnType<typeof cr
     },
   });
 }
+

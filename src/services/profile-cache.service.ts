@@ -42,21 +42,22 @@ export async function readCachedProfile(userId: string, backend: Pick<LocalStora
   }
 }
 
-export async function writeCachedProfile(profile: UserProfile): Promise<string> {
+// Strict writer for protected provisioning. A failed commit must not issue
+// an identity grant; the caller supplies the still-unpublished SQLCipher backend.
+export async function writeCachedProfileToBackend(profile: UserProfile, backend: Pick<LocalStorageBackend, 'setItem'>): Promise<string> {
   const cachedAt = new Date().toISOString();
-  const record: CachedProfileRecord = {
-    version: 1,
-    cachedAt,
-    profile,
-  };
+  const record: CachedProfileRecord = { version: 1, cachedAt, profile };
+  await backend.setItem(profileCacheKey(profile.user_id), JSON.stringify(record));
+  return cachedAt;
+}
 
+export async function writeCachedProfile(profile: UserProfile): Promise<string> {
   try {
-    await LocalStorage.setItem(profileCacheKey(profile.user_id), JSON.stringify(record));
+    return await writeCachedProfileToBackend(profile, LocalStorage);
   } catch (error) {
     devWarn('Could not cache UCAPSA profile.', error);
+    return new Date().toISOString();
   }
-
-  return cachedAt;
 }
 
 export async function removeCachedProfile(userId: string): Promise<void> {
@@ -66,4 +67,5 @@ export async function removeCachedProfile(userId: string): Promise<void> {
     devWarn('Could not remove cached UCAPSA profile.', error);
   }
 }
+
 

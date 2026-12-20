@@ -1,17 +1,20 @@
 import type { User } from '@supabase/supabase-js';
-import type { UserProfile } from '../../src/types/app.types';
+import type { AppRole, UserProfile } from '../../src/types/app.types';
 import type { CachedProfileRecord } from '../../src/services/profile-cache.service';
-import type { VerifiedLocalCustomer } from '../../src/services/offline-identity.service';
+import type { VerifiedProtectedLocalAccount } from '../../src/services/offline-identity.service';
 import type { LocalStorageBackend } from '../../src/services/offline/local-storage';
 import type { createProtectedStorageRouter } from './protected-storage-router';
 
 type Router = ReturnType<typeof createProtectedStorageRouter>;
 type Dependencies = {
   router: Router;
-  readGrant: () => Promise<VerifiedLocalCustomer | null>;
+  readGrant: () => Promise<VerifiedProtectedLocalAccount | null>;
   readProfile: (scope: string, backend: LocalStorageBackend) => Promise<CachedProfileRecord | null>;
   verifyRemote: (scope: string) => Promise<{ user: User; profile: UserProfile }>;
-  isCustomerRole: (role: unknown) => boolean;
+  isAppRole: (role: unknown) => boolean;
+  writeProfile: (profile: UserProfile, backend: LocalStorageBackend) => Promise<string>;
+  rememberGrant: (user: User, role: AppRole, assertCurrent: () => void) => Promise<void>;
+  clearGrant: () => Promise<void>;
 };
 
 /** Candidate session bridge. A cold boot reads the secure grant BEFORE the
@@ -40,14 +43,14 @@ export function createProtectedStorageSession(deps: Dependencies) {
     return { g, closing, assertCurrent };
   }
 
-  async function restoreCustomer(assertCallerCurrent: () => void) {
+  async function restoreAccount(assertCallerCurrent: () => void) {
     const attempt = begin(assertCallerCurrent);
     try {
       await attempt.closing;
       attempt.assertCurrent();
       const grant = await deps.readGrant();
       attempt.assertCurrent();
-      if (!grant || !deps.isCustomerRole(grant.role)) return null;
+      if (!grant || grant.purpose !== 'protected-local-read' || !deps.isAppRole(grant.role)) return null;
       scope = grant.user.id;
       const validated: { cached?: CachedProfileRecord } = {};
       await deps.router.open({ scope, assertCurrent: attempt.assertCurrent }, false, async candidate => {
@@ -67,18 +70,32 @@ export function createProtectedStorageSession(deps: Dependencies) {
     }
   }
 
-  async function openVerifiedCustomer(userId: string, assertCallerCurrent: () => void, permitProvision: boolean) {
+  async function openVerifiedAccount(userId: string, assertCallerCurrent: () => void, permitProvision: boolean) {
     const attempt = begin(assertCallerCurrent);
     try {
       await attempt.closing;
       attempt.assertCurrent();
       const {user, profile} = await deps.verifyRemote(userId);
       attempt.assertCurrent();
-      if (user.id !== userId || profile.user_id !== userId || !deps.isCustomerRole(profile.role)) {
-        throw Error('Protected provisioning requires verified customer identity.');
+      if (user.id !== userId || profile.user_id !== userId || !deps.isAppRole(profile.role)) {
+        throw Error('Protected provisioning requires verified account identity.');
       }
       scope = userId;
-      await deps.router.open({ scope, assertCurrent: attempt.assertCurrent }, permitProvision);
+      // No target DB is exposed and no grant is issued until fresh profile
+      // is durably committed and read back in the encrypted candidate.
+      await deps.clearGrant();
+      attempt.assertCurrent();
+      await deps.router.open({ scope, assertCurrent: attempt.assertCurrent }, permitProvision, async candidate => {
+        await deps.writeProfile(profile, candidate);
+        attempt.assertCurrent();
+        const committed = await deps.readProfile(userId, candidate);
+        attempt.assertCurrent();
+        if (!committed || committed.profile.user_id !== userId || committed.profile.role !== profile.role) {
+          throw Error('Protected profile commit not verified.');
+        }
+        await deps.rememberGrant(user, profile.role, attempt.assertCurrent);
+        attempt.assertCurrent();
+      });
       attempt.assertCurrent();
       return {user, profile};
     } catch (error) {
@@ -87,5 +104,14 @@ export function createProtectedStorageSession(deps: Dependencies) {
     }
   }
 
-  return { restoreCustomer, openVerifiedCustomer, lock };
+  // Explicit logout/account switch or definitive server denial: invalidate
+  // both the storage lease and the shared grant. Do not erase pending records.
+  async function invalidate() {
+    const closing = lock();
+    const clearing = deps.clearGrant();
+    await Promise.all([closing, clearing]);
+  }
+
+  return { restoreAccount, openVerifiedAccount, lock, invalidate };
 }
+

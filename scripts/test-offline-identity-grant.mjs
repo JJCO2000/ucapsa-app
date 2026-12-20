@@ -46,3 +46,36 @@ assert.equal(await grant.readVerifiedLocalUser(),null,'concurrent logout wins ov
 delayWrite=null;await grant.rememberVerifiedLocalUser(user,'client');await grant.clearVerifiedLocalUser();assert.equal(await grant.readVerifiedLocalUser(),null);
 console.log('PASS: secure grant, no legacy trust, weekly/year-old grant retained, reinstall, no staff access, no email or tokens, logout race');
 
+
+
+// Version 3 uses the SAME slot and marker. Existing runtime must not accept it.
+for(const role of ['client','member','trainer','admin','super_admin']){
+  await grant.rememberVerifiedProtectedUser(user,role,()=>{});
+  assert.equal(secure.size,1);assert.equal(values.size,1);
+  grant=load();
+  assert.equal(await grant.readVerifiedLocalUser(),null);
+  const protectedAccount=await grant.readVerifiedProtectedUser();
+  assert.equal(protectedAccount.role,role);
+  assert.equal(protectedAccount.purpose,'protected-local-read');
+  assert.equal(protectedAccount.user.id,id);
+  assert.equal(protectedAccount.user.email,undefined);
+  assert.equal(protectedAccount.user.app_metadata.role,undefined);
+}
+await grant.clearVerifiedLocalUser();
+assert.equal(await grant.readVerifiedProtectedUser(),null);
+let unlockProtected;
+delayWrite=new Promise(resolve=>{unlockProtected=resolve});
+const protectedWrite=grant.rememberVerifiedProtectedUser(user,'admin',()=>{});
+const rejected=assert.rejects(protectedWrite,/changed/);
+await Promise.resolve();await Promise.resolve();
+const logout=grant.clearVerifiedLocalUser();
+unlockProtected();await rejected;await logout;
+assert.equal(await grant.readVerifiedProtectedUser(),null);
+delayWrite=null;
+await grant.rememberVerifiedProtectedUser(user,'trainer',()=>{});
+const v3=[...secure.values()][0];
+secure.set(key,JSON.stringify({...JSON.parse(v3),purpose:'remote-write'}));
+assert.equal(await grant.readVerifiedProtectedUser(),null);
+secure.set(key,v3);values.delete(marker);
+assert.equal(await grant.readVerifiedProtectedUser(),null);
+console.log('PASS: single grant storage for all five roles, V3 cannot unlock compatibility runtime, no credentials, logout race and installation loss');
