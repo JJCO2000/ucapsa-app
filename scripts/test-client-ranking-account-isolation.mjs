@@ -25,7 +25,8 @@ function deferred(){
   return {promise,resolve,reject};
 }
 function harness(){
-  const userId='A',seasonId='S1',isAdmin=false,resultKey=JSON.stringify([userId,seasonId]);
+  const userId='A',seasonId='S1',isAdmin=false,generationRef={current:0};
+  const resultKey=JSON.stringify([userId,seasonId,generationRef.current]),loadedKeyRef={current:null};
   const activeResultKeyRef={current:resultKey},loadRunRef={current:0};
   const state={loadedForKey:null,rows:[],myCompetition:null,scoreUnavailable:false,
     requiredExams:null,myDogs:[],localReady:false,error:null,
@@ -38,7 +39,8 @@ function harness(){
     setLocalReady:'localReady',setError:'error',
     setUsingSavedData:'usingSavedData',setSavedAt:'savedAt',
   };
-  const context={exports:{},Error,userId,seasonId,isAdmin,resultKey,activeResultKeyRef,loadRunRef,
+  const context={exports:{},Error,userId,seasonId,isAdmin,resultKey,activeResultKeyRef,loadRunRef,loadedKeyRef,
+    getClientCacheGeneration:scope=>{assert.equal(scope,userId);return generationRef.current;},
     DEFAULT_DOG_AVATAR_KEY:'paw',DEFAULT_DOG_AVATAR_COLOR:'blue',
     devWarn:(...args)=>warnings.push(args),
     getCachedCompetitionLeaderboard:()=>{const d=deferred();cache.push({kind:'ranking',...d});return d.promise;},
@@ -51,11 +53,11 @@ function harness(){
     getPrivateDogPhotoUrls:()=>{const d=deferred();photos.push(d);return d.promise;},
   };
   for(const [method,key] of Object.entries(setterNames)){
-    context[method]=v=>{state[key]=typeof v==='function'?v(state[key]):v;};
+    context[method]=v=>{state[key]=typeof v==='function'?v(state[key]):v;if(key==='loadedForKey')loadedKeyRef.current=state[key];};
   }
   vm.runInNewContext(js,context);
   return{load:context.exports.makeLoad(),state,cache,network,photos,warnings,
-    activeResultKeyRef,loadRunRef,resultKey};
+    activeResultKeyRef,loadRunRef,resultKey,generationRef};
 }
 async function tick(){for(let i=0;i<7;i++)await Promise.resolve();}
 const cacheAccount={data:{dogs:[{dog_id:'D1',dog_name:'Dog A'}],seasons:[]},saved_at:'old'};
@@ -99,11 +101,13 @@ async function test() {
     const h=harness();const p=h.load();settleCache(h);await tick();
     settleNetwork(h,0,{dogs:[{id:'private-dog',name:'My dog',avatar_key:'paw',avatar_color:'blue',photo_path:'secret.png'}]});
     await tick();assert.equal(h.photos.length,1);
-    h.activeResultKeyRef.current='["B","S1"]';h.loadRunRef.current++;
+    const rowsBeforeSwitch=h.state.rows;
+    h.activeResultKeyRef.current='["B","S1",0]';h.loadRunRef.current++;
     h.photos[0].resolve({'private-dog':'https://private.invalid/signed.jpg'});
     await p;
     assert.equal(h.state.myDogs.length,0,'late signed photo URL must not be rendered');
-    assert.equal(h.state.rows.length,0,'late ranking must not be committed');
+    assert.equal(h.state.rows,rowsBeforeSwitch,'no late ranking commit after account switch');
+    assert.notEqual(h.state.loadedForKey,h.activeResultKeyRef.current,'old ranking hidden by render guard');
   }
   {
     const h=harness();const p=h.load();
@@ -126,11 +130,18 @@ async function test() {
     assert.equal(h.state.usingSavedData,true);
     assert.equal(h.state.localReady,true);
   }
+  {
+    const h=harness();const p=h.load();h.generationRef.current++;
+    settleCache(h,0,{rank:{data:[{dog_id:'revoked'}],saved_at:'old'},account:cacheAccount});await p;
+    assert.equal(h.network.length,0,'revoked access must not start remote reads');
+    assert.equal(h.state.rows.length,0,'revoked cache must not commit');
+  }
   for(const token of [
     'const rows = isCurrentResult ? storedRows : [];',
     'const myCompetition = isCurrentResult ? storedMyCompetition : null;',
     'const myDogs = isCurrentResult ? storedMyDogs : [];',
-    'const resultKey = userId && !isAdmin && seasonId ? JSON.stringify([userId, seasonId])',
+    'const resultKey = userId && !isAdmin && seasonId ? JSON.stringify([userId, seasonId, getClientCacheGeneration(userId)])',
+    'getClientCacheGeneration(userId) === generation',
     'activeResultKeyRef.current === resultKey',
     'if (!isCurrentRun()) return;',
     'return () => { loadRunRef.current += 1; };',
