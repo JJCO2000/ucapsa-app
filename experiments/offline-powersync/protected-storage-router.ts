@@ -48,16 +48,25 @@ export function createProtectedStorageRouter(
     active.assertCurrent();
     return active.backend;
   }
-  function batchBackend(keys: readonly string[]) {
-    if (!keys.length) return null;
-    const backend = route(keys[0]);
-    if (keys.some(key => route(key) !== backend)) throw Error('Mixed storage scopes.');
-    return backend;
+  // Global reads (identity installation marker, public data, preferences)
+  // do not depend on opening/closing a private database. Only private
+  // operations share the exclusive migration queue. No private key can take
+  // this path, even when malformed. Global mutations cannot alter the
+  // account snapshot because the inverse and migration share the registry.
+  function single<T>(key: string, operation: (backend: LocalStorageBackend) => Promise<T>) {
+    return protectedKeyScope(key) === null ? operation(legacy) : queued(() => operation(route(key)));
+  }
+  async function batch<T>(keys: readonly string[], empty: T, operation: (backend: LocalStorageBackend) => Promise<T>) {
+    if (!keys.length) return empty;
+    const scope = protectedKeyScope(keys[0]);
+    if (keys.some(key => protectedKeyScope(key) !== scope)) throw Error('Mixed storage scopes.');
+    return single(keys[0], operation);
   }
   const storage: LocalStorageBackend = {
-    getItem: key => queued(() => route(key).getItem(key)),
-    setItem: (key, value) => queued(() => route(key).setItem(key, value)),
-    removeItem: key => queued(() => route(key).removeItem(key)),
+    getItem: key => single(key, backend => backend.getItem(key)),
+    setItem: (key, value) => single(key, backend => backend.setItem(key, value)),
+    removeItem: key => single(key, backend => backend.removeItem(key)),
+    // Enumeration includes account keys, so necessarily shares its queue.
     getAllKeys: () => queued(async () => {
       const globals = (await legacy.getAllKeys()).filter(key => protectedKeyScope(key) === null);
       if (!active) return globals;
@@ -66,14 +75,8 @@ export function createProtectedStorageRouter(
       active.assertCurrent();
       return [...globals, ...scoped];
     }),
-    multiGet: keys => queued(async () => {
-      const backend = batchBackend(keys);
-      return backend ? backend.multiGet(keys) : [];
-    }),
-    multiRemove: keys => queued(async () => {
-      const backend = batchBackend(keys);
-      if (backend) await backend.multiRemove(keys);
-    }),
+    multiGet: keys => batch<readonly (readonly [string, string | null])[]>(keys, [], backend => backend.multiGet(keys)),
+    multiRemove: keys => batch<void>(keys, undefined, backend => backend.multiRemove(keys)),
   };
   // Lease cannot be acquired from the compatibility backend, and a lease
   // captured before logout/reopen never regains access even for the same ID.
@@ -105,7 +108,7 @@ export function createProtectedStorageRouter(
       }),
     };
   }
-  function open(access: Access, permitProvision: boolean) {
+  function open(access: Access, permitProvision: boolean, validateBeforePublish?: (backend: LocalStorageBackend) => Promise<void>) {
     const g = ++generation;
     const previous = active;
     active = null;
@@ -117,6 +120,10 @@ export function createProtectedStorageRouter(
       transitioning = access.scope;
       try {
         const backend = await cutover.openAccount({ scope: access.scope, assertCurrent }, permitProvision);
+        assertCurrent();
+        // Validate the protected profile while the candidate is still private
+        // to the transition. Repositories cannot see a provisional account.
+        if (validateBeforePublish) await validateBeforePublish(backend);
         assertCurrent();
         active = { scope: access.scope, backend, assertCurrent };
       } catch (error) {

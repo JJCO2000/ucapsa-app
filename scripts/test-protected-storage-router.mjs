@@ -45,12 +45,17 @@ assert.equal(await store.getItem(globals[0]),'global');await assert.rejects(stor
 let start;
 const inMigration=new Promise(r=>start=r);entered=start;gate=new Promise(r=>release=r);
 const opening=router.open(access(A),true);await inMigration;
-const write=store.setItem(k.profile(A),'new');release();await opening;await write;gate=null;
+const write=store.setItem(k.profile(A),'new');
+// Global identity reads and writes must finish even while private SQLCipher is waiting.
+assert.equal(await store.getItem(globals[0]),'global');
+await store.setItem(globals[1],'marker-update');
+assert.deepEqual(await store.multiGet([globals[0],globals[1]]),[[globals[0],'global'],[globals[1],'marker-update']]);
+release();await opening;await write;gate=null;
 assert.equal(raw.get(k.profile(A)),'legacy');
 assert.equal(await store.getItem(k.profile(A)),'new');
 assert.equal((await store.getAllKeys()).length,globals.length+keys.length);
 await assert.rejects(store.getItem(k.profile(B)),/locked/);
-await assert.rejects(store.multiRemove([k.profile(A),k.profile(B)]),/locked/);
+await assert.rejects(store.multiRemove([k.profile(A),k.profile(B)]),/Mixed/);
 await assert.rejects(store.multiRemove([k.profile(A),globals[0]]),/Mixed/);
 await store.removeItem(k.attendanceOutbox(A));
 await router.lock(A);await assert.rejects(store.getItem(k.profile(A)),/locked/);

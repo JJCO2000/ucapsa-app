@@ -87,39 +87,64 @@ export function createSqliteLocalStorage(
     },
   };
 
+  async function readLegacySnapshot(legacy: Pick<LocalStorageBackend, 'getAllKeys' | 'multiGet'>) {
+    assertCurrent();
+    const keys = (await legacy.getAllKeys()).filter(legacyAccountStorageKeyMatcher(scope));
+    assertCurrent();
+    if (new Set(keys).size !== keys.length) throw new Error('Duplicate legacy key.');
+    const entries = keys.length ? await legacy.multiGet(keys) : [];
+    assertCurrent();
+    const expected = new Set(keys);
+    if (entries.length !== keys.length || entries.some(([key, value]) => !expected.delete(key) || typeof value !== 'string') || expected.size) {
+      throw new Error('Incomplete legacy snapshot.');
+    }
+    return entries;
+  }
+  function assertParity(saved: Row[], entries: readonly (readonly [string, string | null])[]) {
+    const snapshot = new Map(entries);
+    if (saved.length !== entries.length || new Set(saved.map(row => row.storage_key)).size !== saved.length
+      || saved.some(row => !snapshot.has(row.storage_key) || snapshot.get(row.storage_key) !== row.storage_value)) {
+      throw new Error('Migration parity check failed.');
+    }
+  }
+
   return {
     storage,
     verifyReady,
-    // Call while all legacy writers for this scope are stopped. The old store
-    // remains intact; the marker and exact snapshot commit in one transaction.
-    async importLegacy(legacy: Pick<LocalStorageBackend, 'getAllKeys' | 'multiGet'>) {
+    // While ledger is preparing, a committed SQLite marker is not yet an
+    // activated migration. Recheck exact parity on recovery: an older binary
+    // could have changed legacy while the process was stopped. Never import
+    // over an existing marker or silently accept stale operations.
+    async importLegacy(legacy: Pick<LocalStorageBackend, 'getAllKeys' | 'multiGet'>, verifyStaged = false) {
       assertCurrent();
       const existing = await db.getOptional<Marker>(markerQuery, [scope]);
       assertCurrent();
-      if (existing) { checkMarker(existing); return 'already-imported' as const; }
-      const keys = (await legacy.getAllKeys()).filter(legacyAccountStorageKeyMatcher(scope));
-      assertCurrent();
-      if (new Set(keys).size !== keys.length) throw new Error('Duplicate legacy key.');
-      const entries = keys.length ? await legacy.multiGet(keys) : [];
-      assertCurrent();
-      const expected = new Set(keys);
-      if (entries.length !== keys.length || entries.some(([key, value]) => !expected.delete(key) || typeof value !== 'string') || expected.size) {
-        throw new Error('Incomplete legacy snapshot.');
+      if (existing) {
+        checkMarker(existing);
+        if (verifyStaged) {
+          const entries = await readLegacySnapshot(legacy);
+          const saved = await db.getAll<Row>(allQuery, [scope]);
+          assertCurrent();
+          assertParity(saved, entries);
+        }
+        return 'already-imported' as const;
       }
+      const entries = await readLegacySnapshot(legacy);
       return db.writeTransaction(async tx => {
         assertCurrent();
         const marker = await tx.getOptional<Marker>(markerQuery, [scope]);
-        if (marker) { checkMarker(marker); assertCurrent(); return 'already-imported' as const; }
+        if (marker) {
+          checkMarker(marker);
+          if (verifyStaged) assertParity(await tx.getAll<Row>(allQuery, [scope]), entries);
+          assertCurrent();
+          return 'already-imported' as const;
+        }
         if ((await tx.getAll<Row>(allQuery, [scope])).length) throw new Error('Unmarked target is not empty.');
         for (const [key, value] of entries) {
           checkKey(key);
           await tx.execute(insertQuery, [rowId(scope, key), scope, key, value]);
         }
-        const saved = await tx.getAll<Row>(allQuery, [scope]);
-        const snapshot = new Map(entries);
-        if (saved.length !== entries.length || saved.some(row => snapshot.get(row.storage_key) !== row.storage_value)) {
-          throw new Error('Migration parity check failed.');
-        }
+        assertParity(await tx.getAll<Row>(allQuery, [scope]), entries);
         assertCurrent();
         await tx.execute('INSERT INTO local_storage_migrations (id, version) VALUES (?, ?)', [scope, VERSION]);
         assertCurrent();

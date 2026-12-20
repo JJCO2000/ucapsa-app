@@ -1,12 +1,14 @@
 import { storageKeys } from '../../src/services/offline/local-storage-keys';
 import { createProtectedStorageCutover } from './protected-storage-cutover';
+import { createProtectedStorageRouter } from './protected-storage-router';
+import type { LocalStorageBackend } from '../../src/services/offline/local-storage';
 
 type CutoverDependencies = Parameters<typeof createProtectedStorageCutover>[0];
 type ProbeDependencies = Pick<CutoverDependencies, 'readRecord' | 'writeRecord' | 'createRandomKey' | 'open'> & {
   readCompleted: () => Promise<boolean>;
   markCompleted: () => Promise<void>;
 };
-const scope = '00000000-0000-0000-0000-000000000001';
+const scope = '00000000-0000-0000-0000-000000000003'; // v2 probe; never overwrite v1 evidence
 const fakePending = storageKeys.attendanceOutbox(scope);
 const fakeReceipt = storageKeys.practiceOutbox(scope);
 const synthetic = new Map([[fakePending, 'synthetic-pending-v1'], [fakeReceipt, 'synthetic-receipt-v1']]);
@@ -18,22 +20,30 @@ const check = (condition: unknown, code: string) => { if (!condition) throw Erro
  */
 export async function runProtectedStorageDeviceProbe(deps: ProbeDependencies) {
   let legacyReads = 0;
-  const controller = createProtectedStorageCutover({
+  // Exercise the identical router and cutover that will serve repositories,
+  // not a separate direct-SQLite path. The legacy backend is synthetic only.
+  const raw: LocalStorageBackend = {
+    getItem: async key => synthetic.get(key) ?? null,
+    setItem: async () => { throw Error('PROBE_LEGACY_WRITE'); },
+    removeItem: async () => { throw Error('PROBE_LEGACY_WRITE'); },
+    getAllKeys: async () => { legacyReads++; return [...synthetic.keys()]; },
+    multiGet: async keys => keys.map(key => [key, synthetic.get(key) ?? null] as const),
+    multiRemove: async () => { throw Error('PROBE_LEGACY_WRITE'); },
+  };
+  const controller = createProtectedStorageRouter(raw, exclusiveLegacy => createProtectedStorageCutover({
     ...deps,
-    legacy: {
-      getAllKeys: async () => { legacyReads++; return [...synthetic.keys()]; },
-      multiGet: async keys => keys.map(key => [key, synthetic.get(key) ?? null] as const),
-    },
-    exclusiveLegacy: async (_scope, callback) => callback(), // no other synthetic writers
+    legacy: raw,
+    exclusiveLegacy,
     open: (filename, key) => deps.open(filename.replace('ucapsa-private-', 'ucapsa-probe-'), key),
-  });
+  }));
   const access = { scope, assertCurrent: () => {} };
   const previouslyCompleted = await deps.readCompleted();
   const prior = await deps.readRecord(scope);
   check(!previouslyCompleted || prior?.phase === 'active', 'PROBE_LEDGER_LOST');
   let opened = false;
   try {
-    const store = await controller.openAccount(access, !previouslyCompleted);
+    await controller.open(access, !previouslyCompleted);
+    const store = controller.storage;
     opened = true;
     check(await store.getItem(fakeReceipt) === 'synthetic-receipt-v1', 'PROBE_RECEIPT_MISSING');
     if (previouslyCompleted) {
@@ -45,8 +55,12 @@ export async function runProtectedStorageDeviceProbe(deps: ProbeDependencies) {
       check(pending === null || pending === synthetic.get(fakePending), 'PROBE_PENDING_INVALID');
       await store.removeItem(fakePending);
     }
+    const lease = controller.acquireProtectedAccount(scope);
     await controller.lock(scope);
     opened = false;
+    let locked = false;
+    try { await lease.getItem(fakeReceipt); } catch { locked = true; }
+    check(locked, 'PROBE_STALE_LEASE_ACCEPTED');
 
     const ledger = await deps.readRecord(scope);
     if (!ledger || ledger.phase !== 'active') throw Error('PROBE_LEDGER_INVALID');
@@ -62,10 +76,14 @@ export async function runProtectedStorageDeviceProbe(deps: ProbeDependencies) {
       if (unexpectedConnection) await unexpectedConnection.close();
     }
     check(wrongKeyRejected, 'PROBE_WRONG_KEY_ACCEPTED');
-    const reopened = await controller.openAccount(access, false);
+    await controller.open(access, false);
+    const reopened = controller.storage;
     opened = true;
     check(await reopened.getItem(fakeReceipt) === 'synthetic-receipt-v1', 'PROBE_REOPEN_LOST_RECEIPT');
     check(await reopened.getItem(fakePending) === null, 'PROBE_REOPEN_RESURRECTED');
+    let foreignDenied = false;
+    try { await reopened.getItem(storageKeys.profile('00000000-0000-0000-0000-000000000002')); } catch { foreignDenied = true; }
+    check(foreignDenied, 'PROBE_FOREIGN_SCOPE_ACCEPTED');
     await controller.lock(scope);
     opened = false;
     await deps.markCompleted();

@@ -77,7 +77,7 @@ export function createProtectedStorageCutover(deps: Dependencies) {
           // No application writes to the target until BOTH markers exist.
           await deps.exclusiveLegacy(scope,async()=>{
             assertCurrent();
-            await candidate.importLegacy(deps.legacy);
+            await candidate.importLegacy(deps.legacy, true);
             assertCurrent();
             await candidate.verifyReady();
             await deps.writeRecord(scope,{phase:'active',key:record.key});

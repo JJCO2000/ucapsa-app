@@ -6,7 +6,7 @@ import { createProtectedStorageLedger } from './protected-storage-ledger';
 import { createNativeProtectedStorageKey, openProtectedProbeDatabase } from './protected-storage-native';
 import { runProtectedStorageDeviceProbe } from './protected-storage-device-probe.core';
 
-const prefix = 'ucapsa.probe.';
+const prefix = 'ucapsa.probe.v2.';
 const completedKey = prefix + 'protected-storage-completed.v1';
 let run: Promise<void> | undefined;
 
@@ -34,7 +34,7 @@ export function runPreviewProtectedStorageProbe(): Promise<void> {
     const message = error instanceof Error ? error.message : '';
     const known = ['PROBE_LEDGER_LOST','PROBE_RECEIPT_MISSING','PROBE_PENDING_RESURRECTED',
       'PROBE_LEGACY_REIMPORTED','PROBE_PENDING_INVALID','PROBE_LEDGER_INVALID',
-      'PROBE_RANDOM_INVALID','PROBE_WRONG_KEY_ACCEPTED','PROBE_REOPEN_LOST_RECEIPT','PROBE_REOPEN_RESURRECTED'];
+      'PROBE_RANDOM_INVALID','PROBE_WRONG_KEY_ACCEPTED','PROBE_REOPEN_LOST_RECEIPT','PROBE_REOPEN_RESURRECTED','PROBE_STALE_LEASE_ACCEPTED','PROBE_FOREIGN_SCOPE_ACCEPTED','PROBE_LEGACY_WRITE'];
     const code = known.includes(message) ? message
       : message === 'Native secure random unavailable.' ? 'RANDOM_UNAVAILABLE'
       : message === 'Native SQLCipher required.' ? 'CIPHER_UNAVAILABLE'

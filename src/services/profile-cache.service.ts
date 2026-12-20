@@ -1,4 +1,4 @@
-import LocalStorage, { storageKeys } from './offline/local-storage';
+import LocalStorage, { storageKeys, type LocalStorageBackend } from './offline/local-storage';
 
 import { devWarn } from '../lib/client-diagnostics';
 import type { UserProfile } from '../types/app.types';
@@ -13,9 +13,9 @@ function profileCacheKey(userId: string) {
   return storageKeys.profile(userId);
 }
 
-export async function readCachedProfile(userId: string): Promise<CachedProfileRecord | null> {
+export async function readCachedProfile(userId: string, backend: Pick<LocalStorageBackend, 'getItem' | 'removeItem'> = LocalStorage): Promise<CachedProfileRecord | null> {
   try {
-    const raw = await LocalStorage.getItem(profileCacheKey(userId));
+    const raw = await backend.getItem(profileCacheKey(userId));
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as Partial<CachedProfileRecord> | null;
@@ -27,7 +27,7 @@ export async function readCachedProfile(userId: string): Promise<CachedProfileRe
       !cachedProfile ||
       cachedProfile.user_id !== userId
     ) {
-      await LocalStorage.removeItem(profileCacheKey(userId));
+      await backend.removeItem(profileCacheKey(userId));
       return null;
     }
 

@@ -184,6 +184,12 @@ try {
   assert.equal(registry.get(accountA).phase,'preparing');
   await assert.rejects(controller.openAccount(access(accountA),false),/migration incomplete/);
   failActivation=false;
+  // An older app or interruption may change legacy while the ledger is preparing.
+  legacyVault.set(accountKey,'new pending operation since interruption');
+  await assert.rejects(controller.openAccount(access(accountA),true),/parity check failed/);
+  assert.equal(registry.get(accountA).phase,'preparing');
+  assert.equal(legacyVault.get(accountKey),'new pending operation since interruption');
+  legacyVault.set(accountKey,'pending original');
   const local=await controller.openAccount(access(accountA),true);
   assert.equal(registry.get(accountA).phase,'active');assert.equal(generated,1);
   assert.equal(await local.getItem(accountKey),'pending original');
@@ -244,6 +250,76 @@ try {
   await assert.rejects(router.open(access(accountC),true),/revoked/);
   console.log('PASS: integrated router + coordinator + real synthetic SQLite, queued writer, restart, no resurrection, revocation');
 
+  // One shared startup path: verified grant -> encrypted open -> same profile decoder.
+  const asUrl=source=>'data:text/javascript,'+encodeURIComponent(source);
+  const {createProtectedStorageSession}=await import(asUrl(stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-session.core.ts','utf8'))));
+  const rawAdapterUrl=asUrl(`export {storageKeys} from ${JSON.stringify(keysUrl)}; export default {getItem(){throw Error('candidate used plaintext profile')},removeItem(){throw Error('candidate used plaintext profile')}}`);
+  const profileCode=stripTypeScriptTypes(fs.readFileSync('src/services/profile-cache.service.ts','utf8'))
+    .replace("'./offline/local-storage'",JSON.stringify(rawAdapterUrl))
+    .replace("'../lib/client-diagnostics'",JSON.stringify(asUrl('export const devWarn=()=>{}')));
+  const {readCachedProfile}=await import(asUrl(profileCode));
+  const D='dddddddd-dddd-dddd-dddd-dddddddddddd', E='eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+  const profile={user_id:D,role:'member'}, cache={version:1,cachedAt:'2026-12-13T00:00:00Z',profile};
+  legacyVault.set(keys.profile(D),JSON.stringify(cache));
+  legacyVault.set(keys.practiceOutbox(D),'pending after logout');
+  router=makeRouter();
+  let grant={user:{id:D},role:'member'}, verified={user:{id:D},profile}, remoteCalls=0;
+  let grantRead=async()=>grant;
+  const sessionDeps={router,readGrant:()=>grantRead(),readProfile:readCachedProfile,
+    verifyRemote:async()=>{remoteCalls++;return verified},isCustomerRole:role=>role==='member'||role==='client'};
+  let bridge=createProtectedStorageSession(sessionDeps);
+  await assert.rejects(bridge.restoreCustomer(()=>{}),/not provisioned/);
+  assert.equal(remoteCalls,0,'cold reopen must not verify remote');
+  await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
+  verified={user:{id:E},profile};
+  await assert.rejects(bridge.openVerifiedCustomer(D,()=>{},true),/requires verified customer/);
+  assert.equal(registry.has(D),false);
+  verified={user:{id:D},profile:{...profile,role:'admin'}};
+  await assert.rejects(bridge.openVerifiedCustomer(D,()=>{},true),/requires verified customer/);
+  verified={user:{id:D},profile};
+  await bridge.openVerifiedCustomer(D,()=>{},true);
+  assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
+  await bridge.lock();
+  await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
+  const oldRemote=remoteCalls;
+  const restored=await bridge.restoreCustomer(()=>{});
+  assert.equal(restored.cached.profile.user_id,D);
+  assert.equal(remoteCalls,oldRemote);
+  assert.equal(await router.storage.getItem(keys.practiceOutbox(D)),'pending after logout');
+  grant={user:{id:D},role:'client'};
+  await assert.rejects(bridge.restoreCustomer(()=>{}),/does not match/);
+  let profileEntered, profileRelease;
+  const enteredProfile=new Promise(resolve=>profileEntered=resolve);
+  const delayedProfile=new Promise(resolve=>profileRelease=resolve);
+  const gatedBridge=createProtectedStorageSession({...sessionDeps,readProfile:async(scope,backend)=>{
+    profileEntered();await delayedProfile;return readCachedProfile(scope,backend);
+  }});
+  const provisional=gatedBridge.restoreCustomer(()=>{});
+  await enteredProfile;
+  // Global access remains available, but no private reader can see this DB.
+  assert.equal(await router.storage.getItem(keys.identityInstallMarker),null);
+  assert.throws(()=>router.acquireProtectedAccount(D),/locked/);
+  const queuedPrivate=router.storage.getItem(keys.practiceOutbox(D));
+  const rejected=assert.rejects(queuedPrivate,/locked|changed/);
+  profileRelease();
+  await assert.rejects(provisional,/does not match/);
+  await rejected;
+  await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
+  grant={user:{id:D},role:'member'};
+  let releaseGrant;
+  grantRead=()=>new Promise(resolve=>{releaseGrant=resolve});
+  const stale=bridge.restoreCustomer(()=>{});
+  // Wait for the pending grant read and invalidate it, as on timeout/logout.
+  while(!releaseGrant) await Promise.resolve();
+  await bridge.lock();releaseGrant(grant);
+  await assert.rejects(stale,/session changed/);
+  await assert.rejects(router.storage.getItem(keys.profile(D)),/locked/);
+  grantRead=async()=>grant;
+  await bridge.restoreCustomer(()=>{});
+  await bridge.lock();
+  console.log('PASS: protected session bootstrap before profile, no implicit provision, verified customer only, offline restore, role mismatch, late grant lock and durable pending operation');
+
+
 } finally {
   for(const connection of connections)connection.close();
   fs.rmSync(vaultDir,{recursive:true,force:true});
@@ -287,7 +363,8 @@ console.log('PASS: protected ledger isolates key from legacy, prevents downgrade
 // behavior; only a device run of the native implementation can certify SQLCipher.
 const probeCode=stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-device-probe.core.ts','utf8'))
   .replace("'../../src/services/offline/local-storage-keys'",JSON.stringify(keysUrl))
-  .replace("'./protected-storage-cutover'",JSON.stringify('data:text/javascript,'+encodeURIComponent(cutoverCode)));
+  .replace("'./protected-storage-cutover'",JSON.stringify('data:text/javascript,'+encodeURIComponent(cutoverCode)))
+  .replace("'./protected-storage-router'",JSON.stringify('data:text/javascript,'+encodeURIComponent(stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-router.ts','utf8')).replace("'../../src/services/offline/local-storage-keys'",JSON.stringify(keysUrl)))));
 const {runProtectedStorageDeviceProbe}=await import('data:text/javascript,'+encodeURIComponent(probeCode));
 fs.mkdirSync(vaultDir);
 let completed=false;
