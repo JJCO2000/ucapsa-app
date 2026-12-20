@@ -1,7 +1,39 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
+
+// P0 regression: the preview at d2e84dc mounted a second customer interface
+// when localReadOnly became true. Do not allow the retired implementation
+// back into the runtime source tree, even through an intermediary component.
+const retiredCustomerUi = /(?:LocalCustomerReadShell|LocalCustomerReadSections|LocalPracticeCapture|useRestrictedSnapshot|legacy-ui)/;
+function retiredCustomerUiReferences(source, filename) {
+  const tree = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
+  const hits = [];
+  function visit(node) {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && retiredCustomerUi.test(node.text)) {
+      hits.push(`${filename}:${tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1}: ${node.text}`);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return hits;
+}
+function auditRuntimeTree(dir) {
+  return fs.readdirSync(dir, {withFileTypes:true}).flatMap(entry => {
+    const filename = path.join(dir, entry.name);
+    if (entry.isDirectory()) return auditRuntimeTree(filename);
+    if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) return [];
+    return retiredCustomerUiReferences(fs.readFileSync(filename, 'utf8'), filename);
+  });
+}
+// Negative controls reproduce the old root and a lazy intermediary import.
+assert.ok(retiredCustomerUiReferences('if (localReadOnly && user) return <LocalCustomerReadShell />;', 'old-root.tsx').length > 0);
+assert.ok(retiredCustomerUiReferences("const View = () => import('../../experiments/offline-powersync/legacy-ui/LocalCustomerReadShell');", 'lazy.tsx').length > 0);
+assert.deepEqual(retiredCustomerUiReferences('if (localReadOnly) return <OfflineDataNotice />;', 'ordinary-route.tsx'), []);
+const retiredReferences = auditRuntimeTree('src');
+assert.equal(retiredReferences.length, 0, `P0: retired offline customer UI returned to runtime code:\n${retiredReferences.join('\n')}`);
 
 // Execute the real components with lightweight JSX and hook doubles. This is not
 // a native renderer nor proof of Android device behavior.
