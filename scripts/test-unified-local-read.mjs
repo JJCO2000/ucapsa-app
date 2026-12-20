@@ -57,7 +57,8 @@ try {
   const keysUrl = dataUrl(source('src/services/offline/local-storage-keys.ts'));
   const adapterSource = source('src/services/offline/local-storage.ts')
     .replace("'@react-native-async-storage/async-storage'", JSON.stringify(dataUrl('export default globalThis.__ucapsaLocalReadTestStorage;')))
-    .replace("'./local-storage-keys'", JSON.stringify(keysUrl));
+    .replace("'./local-storage-keys'", JSON.stringify(keysUrl))
+    .replace("'./local-storage-selection'", JSON.stringify(dataUrl(source('src/services/offline/local-storage-selection.ts'))));
   const cacheSource = source('src/services/client-read-cache.service.ts')
     .replace("'./offline/local-storage'", JSON.stringify(dataUrl(adapterSource)))
     .replace("'../lib/client-diagnostics'", JSON.stringify(dataUrl('export function devWarn() {}')))
