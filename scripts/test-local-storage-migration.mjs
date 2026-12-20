@@ -135,3 +135,116 @@ try {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 console.log('PASS: real synthetic SQLite migration, legacy preserved, atomic rollback, scope isolation, exact parity, durable reopen, no resurrection or secret import');
+
+// Account database cutover: synthetic SQLite + simulated secure ledger and
+// cipher capability. Host SQLite does NOT prove native SQLCipher encryption.
+const migrationUrl='data:text/javascript,'+encodeURIComponent(migrationCode);
+const cutoverCode=stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-cutover.ts','utf8'))
+  .replace("'./local-storage-migration'",JSON.stringify(migrationUrl));
+const {createProtectedStorageCutover}=await import('data:text/javascript,'+encodeURIComponent(cutoverCode));
+const vaultDir=fs.mkdtempSync(path.join(os.tmpdir(),'ucapsa-protected-cutover-'));
+const accountA='10000000-0000-0000-0000-000000000001',accountB='10000000-0000-0000-0000-000000000002';
+const accountKey=keys.attendanceOutbox(accountA);
+const legacyVault=new Map([[accountKey,'pending original'],[keys.profile(accountB),'other account']]);
+const registry=new Map(), databaseKeys=new Map();
+let legacyReads=0,generated=0,cipher=true,failActivation=false;
+const connections=new Set();
+const dependencies={
+  readRecord:async scope=>registry.get(scope)??null,
+  writeRecord:async(scope,record)=>{if(failActivation&&record.phase==='active')throw Error('ledger commit interrupted');registry.set(scope,record);},
+  createRandomKey:async()=>String(++generated).padStart(64,'0'), // synthetic only
+  exclusiveLegacy:async(_scope,fn)=>fn(),
+  legacy:{getAllKeys:async()=>{legacyReads++;return [...legacyVault.keys()];},multiGet:async ks=>ks.map(k=>[k,legacyVault.get(k)??null])},
+  async open(filename,key){
+    if(databaseKeys.has(filename)&&databaseKeys.get(filename)!==key)throw Error('wrong key');
+    databaseKeys.set(filename,key);
+    const connection=new DatabaseSync(path.join(vaultDir,filename));connections.add(connection);
+    connection.exec('CREATE TABLE IF NOT EXISTS local_storage_entries (id TEXT PRIMARY KEY, scope TEXT, storage_key TEXT, storage_value TEXT); CREATE TABLE IF NOT EXISTS local_storage_migrations (id TEXT PRIMARY KEY, version INTEGER);');
+    const query={
+      getAll:async(sql,args)=>connection.prepare(sql).all(...args),
+      getOptional:async(sql,args)=>connection.prepare(sql).get(...args)??null,
+      execute:async(sql,args)=>connection.prepare(sql).run(...args),
+    };
+    return {cipherVersion:cipher?'4.6.1':'',close:async()=>{connection.close();connections.delete(connection);},
+      db:{...query,async writeTransaction(fn){connection.exec('BEGIN IMMEDIATE');try{const result=await fn(query);connection.exec('COMMIT');return result;}catch(e){connection.exec('ROLLBACK');throw e;}}}};
+  },
+};
+const access=scope=>({scope,assertCurrent:()=>{}});
+try {
+  let controller=createProtectedStorageCutover(dependencies);
+  await assert.rejects(controller.openAccount(access(accountA),false),/not provisioned/);
+  assert.equal(generated,0);assert.equal(legacyReads,0);
+  cipher=false;await assert.rejects(controller.openAccount(access(accountA),true),/SQLCipher required/);
+  assert.equal(legacyReads,0,'no private copy before cipher check');
+  assert.equal(registry.get(accountA).phase,'preparing');assert.equal(generated,1);
+  cipher=true;failActivation=true;
+  await assert.rejects(controller.openAccount(access(accountA),true),/ledger commit interrupted/);
+  assert.equal(registry.get(accountA).phase,'preparing');
+  await assert.rejects(controller.openAccount(access(accountA),false),/migration incomplete/);
+  failActivation=false;
+  const local=await controller.openAccount(access(accountA),true);
+  assert.equal(registry.get(accountA).phase,'active');assert.equal(generated,1);
+  assert.equal(await local.getItem(accountKey),'pending original');
+  await local.removeItem(accountKey);
+  await controller.lock(accountA);
+  await assert.rejects(local.getItem(accountKey),/revoked/);
+  const readsBefore=legacyReads;
+  controller=createProtectedStorageCutover(dependencies);
+  const reopened=await controller.openAccount(access(accountA),false);
+  assert.equal(await reopened.getItem(accountKey),null);
+  assert.equal(legacyReads,readsBefore);
+  const b=await controller.openAccount(access(accountB),true);
+  assert.equal(await b.getItem(keys.profile(accountB)),'other account');
+  await assert.rejects(b.getItem(accountKey),/outside storage scope/);
+  await controller.revoke(accountB);
+  await assert.rejects(b.getItem(keys.profile(accountB)),/revoked/);
+  await assert.rejects(createProtectedStorageCutover(dependencies).openAccount(access(accountB),true),/revoked/);
+  await controller.lock(accountA);
+  const correct=registry.get(accountA);
+  registry.set(accountA,{phase:'active',key:'f'.repeat(64)});
+  await assert.rejects(controller.openAccount(access(accountA),true),/wrong key/);
+  assert.equal(generated,2,'wrong key never generates replacement');
+  registry.set(accountA,correct);
+  fs.unlinkSync(path.join(vaultDir,`ucapsa-private-${accountA}.sqlite`));
+  const beforeLoss=legacyReads;
+  await assert.rejects(controller.openAccount(access(accountA),true),/not verified/);
+  assert.equal(legacyReads,beforeLoss,'missing active database must never resurrect old writes');
+  assert.equal(legacyVault.get(accountKey),'pending original','legacy is preserved');
+} finally {
+  for(const connection of connections)connection.close();
+  fs.rmSync(vaultDir,{recursive:true,force:true});
+}
+console.log('PASS: cutover candidate, provision gate, cipher capability gate, interruption recovery, account locks, revocation, wrong key and missing DB fail closed');
+
+const ledgerCode=stripTypeScriptTypes(fs.readFileSync('experiments/offline-powersync/protected-storage-ledger.ts','utf8'))
+  .replace("'../../src/services/offline/local-storage-keys'",JSON.stringify(keysUrl));
+const {createProtectedStorageLedger}=await import('data:text/javascript,'+encodeURIComponent(ledgerCode));
+const secureRecords=new Map(),installMarkers=new Map();
+const ledger=createProtectedStorageLedger(
+  {read:async k=>secureRecords.get(k)??null,write:async(k,v)=>{secureRecords.set(k,v);}},
+  {getItem:async k=>installMarkers.get(k)??null,setItem:async(k,v)=>{installMarkers.set(k,v);}},
+);
+const secret='a'.repeat(64);
+assert.equal(await ledger.readRecord(accountA),null);
+await assert.rejects(ledger.writeRecord(accountA,{phase:'active',key:secret}),/not prepared/);
+await ledger.writeRecord(accountA,{phase:'preparing',key:secret});
+await ledger.writeRecord(accountA,{phase:'active',key:secret});
+assert.deepEqual(await ledger.readRecord(accountA),{phase:'active',key:secret});
+assert.ok(!JSON.stringify([...installMarkers]).includes(secret),'key cannot enter AsyncStorage');
+assert.ok(!keys.protectedStorageRecord(accountA).includes(':client-read:'));
+await assert.rejects(ledger.writeRecord(accountA,{phase:'preparing',key:secret}),/downgrade denied/);
+await assert.rejects(ledger.writeRecord(accountA,{phase:'active',key:'b'.repeat(64)}),/replacement denied/);
+assert.equal(await ledger.readRecord(accountB),null);
+installMarkers.delete(keys.protectedStorageInstallMarker(accountA));
+await assert.rejects(ledger.readRecord(accountA),/installation or key lost/);
+await assert.rejects(ledger.writeRecord(accountA,{phase:'preparing',key:secret}),/installation or key lost/);
+installMarkers.set(keys.protectedStorageInstallMarker(accountA),'1');
+await ledger.writeRecord(accountA,{phase:'revoked'});
+assert.deepEqual(await ledger.readRecord(accountA),{phase:'revoked'});
+assert.ok(!JSON.stringify([...secureRecords]).includes(secret),'revocation removes key from ledger');
+await assert.rejects(ledger.writeRecord(accountA,{phase:'preparing',key:secret}),/revoked/);
+await ledger.writeRecord(accountB,{phase:'preparing',key:'c'.repeat(64)});
+secureRecords.delete(keys.protectedStorageRecord(accountB));
+await assert.rejects(ledger.readRecord(accountB),/installation or key lost/);
+assert.ok(!expectedAccountKeys.map(x=>x[0]).includes(keys.protectedStorageRecord(accountA)));
+console.log('PASS: protected ledger isolates key from legacy, prevents downgrade, reinstallation, key loss and revoked access');

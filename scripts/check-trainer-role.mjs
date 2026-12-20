@@ -109,7 +109,8 @@ if (staffClassDomain.includes("row.programLevel}:") || staffClassDomain.includes
 }
 // Canonical schedule_id is the grouping key; never split one Comandos time by level.
 for (const token of [
-  'groups.set(schedule.id, {',
+  'groupPublicStaffSchedules(official.schedules, official.programs, official.cancellations, dateKey)',
+  'groups.set(schedule.scheduleId, {',
   'const existing = groups.get(row.scheduleId);',
   'existing.rows.push(row);',
   'groups.set(row.scheduleId, {',

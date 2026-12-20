@@ -14,7 +14,12 @@ import { getProgramClassCancellations } from '../../services/program-cancellatio
 import { getStaffPreregisteredRoster, registerStaffPreregisteredAttendance,
   type StaffPreregisteredRosterRow } from '../../services/preregistration-roster.service';
 import { getPrograms, getProgramSchedules } from '../../services/program-schedules.service';
-import { isProgramScheduleActiveOnDate } from '../../services/programs.domain';
+import { groupPublicStaffSchedules } from '../../services/staff-class-summary.domain';
+import { useStaffPublicSchedule } from '../../hooks/useStaffPublicSchedule';
+import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
+import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
 import type { ProgramClassCancellation, ProgramSchedule, UcapsaProgram } from '../../types/app.types';
 import { useSession } from '../../hooks/useSession';
 import {
@@ -56,23 +61,9 @@ type OfficialRosterContext = {
 function groupRoster(rows: StaffRosterRow[], official: OfficialRosterContext | null, dateKey: string) {
   const groups = new Map<string, RosterGroup>();
   if (official) {
-    const programsById = new Map(official.programs.map((item) => [item.id, item]));
-    const cancelledIds = new Set(official.cancellations
-      .filter((item) => !item.restored_at && item.cancellation_date === dateKey)
-      .map((item) => item.schedule_id));
-
-    // The official timetable defines whether a class exists, not enrollment count.
-    for (const schedule of official.schedules) {
-      const program = programsById.get(schedule.program_id);
-      if (!program || !program.is_active || !['puppy', 'comandos'].includes(program.code)) continue;
-      if (!isProgramScheduleActiveOnDate(schedule, dateKey) || cancelledIds.has(schedule.id)) continue;
-      groups.set(schedule.id, {
-        scheduleId: schedule.id,
-        programCode: program.code,
-        scheduleName: schedule.name,
-        startTime: String(schedule.start_time).slice(0, 5),
-        rows: [],
-      });
+    for (const schedule of groupPublicStaffSchedules(official.schedules, official.programs, official.cancellations, dateKey)) {
+      const { scheduleId, programCode, scheduleName, startTime } = schedule;
+      groups.set(schedule.scheduleId, { scheduleId, programCode, scheduleName, startTime, rows: [] });
     }
   }
 
@@ -97,8 +88,14 @@ function groupRoster(rows: StaffRosterRow[], official: OfficialRosterContext | n
 }
 
 export default function TrainerClassesTab() {
+  const { user, role } = useSession();
+  return <TrainerClassesContent key={`${user?.id ?? 'none'}:${role ?? 'none'}`} />;
+}
+
+function TrainerClassesContent() {
   const { date, scheduleId } = useLocalSearchParams<{ date?: string; scheduleId?: string }>();
   const { isAdmin, capabilities } = useSession();
+  const { snapshot: publicSchedule, refresh: refreshPublicSchedule } = useStaffPublicSchedule(capabilities.canUseTrainingWorkspace);
   const initialDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : localDateKey();
   const routeScheduleId = typeof scheduleId === 'string' ? scheduleId : '';
   const [dateKey, setDateKey] = useState(initialDate);
@@ -117,26 +114,31 @@ export default function TrainerClassesTab() {
   const [error, setError] = useState<string | null>(null);
   const [introWarning, setIntroWarning] = useState<string | null>(null);
 
+  const renderedRun = loadRunRef.current;
+  const officialKnown = !loading && !error && official !== null;
+  const usingPublicSchedule = !officialKnown && Boolean(publicSchedule);
   const groups = useMemo(() => {
-    const all = groupRoster(rows, official, dateKey);
+    const all = officialKnown ? groupRoster(rows, official, dateKey)
+      : publicSchedule ? groupRoster([], publicSchedule.data, dateKey) : [];
     return focusedScheduleId ? all.filter((item) => item.scheduleId === focusedScheduleId) : all;
-  }, [dateKey, focusedScheduleId, official, rows]);
+  }, [dateKey, focusedScheduleId, official, rows, officialKnown, publicSchedule]);
 
   const load = useCallback(async () => {
     if (!capabilities.canUseTrainingWorkspace) return;
     const runId = ++loadRunRef.current;
+    setLoading(true);
     setError(null);
     setIntroWarning(null);
     setStagedWarning(null);
     try {
       // La sección opcional de visitas no debe bloquear el roster oficial.
       const [roster, schedules, programs, cancellations, visits, preregistered] = await Promise.allSettled([
-        getStaffClassRoster(dateKey),
-        getProgramSchedules(dateKey),
-        getPrograms(),
-        getProgramClassCancellations(),
-        getStaffIntroAgendaPlans(dateKey),
-        getStaffPreregisteredRoster(dateKey),
+        withOperationTimeout(getStaffClassRoster(dateKey), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getStaffClassRoster'),
+        withOperationTimeout(getProgramSchedules(dateKey), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getProgramSchedules'),
+        withOperationTimeout(getPrograms(), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getPrograms'),
+        withOperationTimeout(getProgramClassCancellations(), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getProgramClassCancellations'),
+        withOperationTimeout(getStaffIntroAgendaPlans(dateKey), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getStaffIntroAgendaPlans'),
+        withOperationTimeout(getStaffPreregisteredRoster(dateKey), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getStaffPreregisteredRoster'),
       ]);
       if (runId === loadRunRef.current) {
         if (roster.status === 'fulfilled') {
@@ -165,9 +167,9 @@ export default function TrainerClassesTab() {
         }
         if (preregistered.status === 'fulfilled') {
           setStagedRows(preregistered.value);
-        } else if (preregistrationEnabled) {
+        } else {
           setStagedRows([]);
-          setStagedWarning('No se pudo consultar el registro de perros sin cuenta.');
+          if (preregistrationEnabled) setStagedWarning('No se pudo consultar el registro de perros sin cuenta.');
         }
       }
     } finally {
@@ -178,12 +180,13 @@ export default function TrainerClassesTab() {
   useFocusEffect(useCallback(() => {
     setLoading(true);
     void load();
-    return () => { loadRunRef.current += 1; };
-  }, [load]));
+    const unsubscribe = capabilities.canUseTrainingWorkspace ? subscribeToForegroundReadRecovery(load) : undefined;
+    return () => { loadRunRef.current += 1; unsubscribe?.(); };
+  }, [load, capabilities.canUseTrainingWorkspace]));
 
   async function refresh() {
     setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
+    try { await Promise.all([load(), refreshPublicSchedule()]); } finally { setRefreshing(false); }
   }
 
   function selectDate(nextDate: string) {
@@ -195,6 +198,7 @@ export default function TrainerClassesTab() {
       return;
     }
     // Cambiar fecha no debe mantener un filtro de clase de la navegación anterior.
+    loadRunRef.current += 1;
     setFocusedScheduleId('');
     setExpandedScheduleId(null);
     setRows([]);
@@ -207,6 +211,8 @@ export default function TrainerClassesTab() {
 
   async function markAttendance(row: StaffRosterRow) {
     if (row.attended || busyId || loading || error || dateKey !== localDateKey()) return;
+    const checkedRun = renderedRun;
+    if (checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Registrar asistencia',
       `¿Confirmas que ${row.dogName} asistió a la clase de hoy?`,
@@ -215,6 +221,7 @@ export default function TrainerClassesTab() {
         {
           text: 'Registrar',
           onPress: async () => {
+            if (checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.enrollmentId);
               await registerStaffAttendance({
@@ -222,7 +229,7 @@ export default function TrainerClassesTab() {
                 attendanceDate: dateKey,
                 scheduleId: row.scheduleId,
               });
-              await load();
+              if (checkedRun === loadRunRef.current) await load();
             } catch (cause) {
               devWarn('trainer-roster: could not register attendance.', cause);
               showStaffDialog('No se pudo registrar', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
@@ -237,6 +244,8 @@ export default function TrainerClassesTab() {
 
   function markStagedAttendance(row: StaffPreregisteredRosterRow) {
     if (busyId || loading || error || stagedWarning || row.attended || row.authorizationStatus !== 'valid' || dateKey !== localDateKey()) return;
+    const checkedRun = renderedRun;
+    if (checkedRun !== loadRunRef.current) return;
     showStaffDialog('Registrar asistencia',
       `¿Confirmas que ${row.dogName} asistió hoy? La fecha se conservará cuando el propietario vincule su cuenta.`,
       [
@@ -244,13 +253,14 @@ export default function TrainerClassesTab() {
         {
           text: 'Registrar',
           onPress: async () => {
+            if (checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.intakeProgramId);
               await registerStaffPreregisteredAttendance({
                 intakeProgramId: row.intakeProgramId,
                 attendanceDate: dateKey,
               });
-              await load();
+              if (checkedRun === loadRunRef.current) await load();
             } catch (cause) {
               devWarn('trainer-roster: could not register preregistered attendance.', cause);
               showStaffDialog('No se pudo registrar',
@@ -266,6 +276,8 @@ export default function TrainerClassesTab() {
 
   async function markAbsent(row: StaffRosterRow) {
     if (row.absent || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;
+    const checkedRun = renderedRun;
+    if (checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Registrar ausencia',
       `¿Confirmas que ${row.dogName} no asistió a esta clase?`,
@@ -275,6 +287,7 @@ export default function TrainerClassesTab() {
           text: 'No asistió',
           style: 'destructive',
           onPress: async () => {
+            if (checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.enrollmentId);
               await markStaffAbsence({
@@ -282,7 +295,7 @@ export default function TrainerClassesTab() {
                 attendanceDate: dateKey,
                 scheduleId: row.scheduleId,
               });
-              await load();
+              if (checkedRun === loadRunRef.current) await load();
             } catch (cause) {
               devWarn('trainer-roster: could not mark absence.', cause);
               showStaffDialog('No se pudo registrar', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
@@ -296,7 +309,9 @@ export default function TrainerClassesTab() {
   }
 
   async function requestMembership(row: StaffRosterRow) {
-    if (busyId) return;
+    if (busyId || loading || error) return;
+    const checkedRun = renderedRun;
+    if (checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Enviar a revisión de socio',
       `Administración recibirá una solicitud para revisar a ${row.clientName}. El entrenador no aprueba la membresía.`,
@@ -305,6 +320,7 @@ export default function TrainerClassesTab() {
         {
           text: 'Enviar',
           onPress: async () => {
+            if (checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.userId);
               await requestMembershipReviewFromStaff(row.userId, `Solicitud enviada desde clase con ${row.dogName}.`);
@@ -326,7 +342,7 @@ export default function TrainerClassesTab() {
   const today = localDateKey();
   const tomorrow = tomorrowKey();
   // Fechas históricas son de consulta; correcciones usan el flujo administrativo auditado.
-  const canMarkAttendance = dateKey === today && !loading && !error;
+  const canMarkAttendance = dateKey === today && officialKnown;
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
@@ -362,9 +378,12 @@ export default function TrainerClassesTab() {
           />
         </View>
       ) : null}
-      {!canMarkAttendance ? <Text style={styles.dateReadOnlyHint}>Fecha de consulta: solo se registra asistencia del día actual. Las correcciones históricas se realizan desde Administración.</Text> : null}
+      {dateKey !== today ? <Text style={styles.dateReadOnlyHint}>Fecha de consulta: solo se registra asistencia del día actual. Las correcciones históricas se realizan desde Administración.</Text> : null}
 
-      {loading ? (
+      {usingPublicSchedule ? <OfflineDataNotice label={isOfflineDataStale(publicSchedule?.saved_at)
+        ? 'Horarios guardados sin actualizar durante 72 h. Roster sin verificar.'
+        : 'Horarios públicos guardados. Roster sin verificar.'} onRetry={() => void refresh()} /> : null}
+      {loading && !usingPublicSchedule ? (
         <View style={styles.loadingRow}><ActivityIndicator color={ucapsaBrand.colors.red} /><Text style={styles.muted}>Cargando clase…</Text></View>
       ) : null}
 
@@ -386,7 +405,7 @@ export default function TrainerClassesTab() {
         <View style={styles.emptyCard}><MaterialIcons name="event-busy" size={27} color={ucapsaBrand.colors.muted} /><Text style={styles.emptyTitle}>No hay clases para esta fecha</Text></View>
       ) : null}
 
-      {!loading && introVisits.length > 0 ? (
+      {officialKnown && introVisits.length > 0 ? (
         <View style={styles.introCard}>
           <Text style={styles.introTitle}>Puppy inicial · visitas agendadas ({introVisits.length})</Text>
           <Text style={styles.introHint}>No son inscripciones. Una respuesta Sí no registra asistencia ni reserva de cupo.</Text>
@@ -405,16 +424,16 @@ export default function TrainerClassesTab() {
       ) : null}
 
       <View style={styles.groups}>
-        {!loading && !error ? groups.map((group) => {
+        {groups.map((group) => {
           const puppy = group.programCode === 'puppy';
           const confirmed = group.rows.filter((row) => row.rsvpResponse === 'yes').length;
-          const provisionalRows = stagedRows.filter((row) =>
+          const provisionalRows = (officialKnown && !stagedWarning ? stagedRows : []).filter((row) =>
             row.scheduleId === group.scheduleId && row.programCode === group.programCode);
           return (
             <View key={`${group.scheduleId}:${group.startTime}`} style={styles.groupCard}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${puppy ? 'Puppy' : 'Comandos'} ${group.startTime}, ${group.rows.length + provisionalRows.length} perros`}
+                accessibilityLabel={`${puppy ? 'Puppy' : 'Comandos'} ${group.startTime}, ${officialKnown && !stagedWarning ? group.rows.length + provisionalRows.length + ' perros' : 'roster sin verificar'}`}
                 accessibilityState={{ expanded: expandedScheduleId === group.scheduleId }}
                 onPress={() => setExpandedScheduleId((selected) => selected === group.scheduleId ? null : group.scheduleId)}
                 style={styles.groupHeader}
@@ -424,13 +443,13 @@ export default function TrainerClassesTab() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.groupTitle}>{puppy ? 'Puppy' : 'Comandos'} · {group.startTime}</Text>
-                  <Text style={styles.groupMeta}>{confirmed} / {group.rows.length} confirmados{provisionalRows.length ? ` · ${provisionalRows.length} sin cuenta` : ''}</Text>
+                  <Text style={styles.groupMeta}>{officialKnown ? `${confirmed} / ${group.rows.length} confirmados${stagedWarning ? ' · Registro sin cuenta sin verificar' : provisionalRows.length ? ` · ${provisionalRows.length} sin cuenta` : ''}` : 'Inscripciones sin verificar'}</Text>
                 </View>
                 <MaterialIcons name={expandedScheduleId === group.scheduleId ? 'expand-less' : 'expand-more'} size={24} color={ucapsaBrand.colors.muted} />
               </Pressable>
 
               {expandedScheduleId === group.scheduleId && group.rows.length === 0 && provisionalRows.length === 0 ? (
-                <Text style={styles.emptyScheduleText}>Sin alumnos inscritos en este horario.</Text>
+                <Text style={styles.emptyScheduleText}>{officialKnown && !stagedWarning ? 'Sin alumnos inscritos en este horario.' : 'Conéctate para verificar los alumnos y registrar asistencias.'}</Text>
               ) : null}
               {expandedScheduleId === group.scheduleId ? group.rows.map((row) => {
                 const busy = busyId === row.enrollmentId || busyId === row.userId;
@@ -545,7 +564,7 @@ export default function TrainerClassesTab() {
               }) : null}
             </View>
           );
-        }) : null}
+        })}
       </View>
     </KeyboardAwareScreen>
   );

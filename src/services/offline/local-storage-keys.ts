@@ -16,6 +16,8 @@ export const storageKeys = {
   attendanceRefresh: (scope: string) => `ucapsa:attendance-refresh:v1:${scope}`,
   practiceOutbox: (scope: string) => `ucapsa:practice-pending:v1:${scope}`,
   valueExposureOutbox: (scope: string) => `ucapsa:value-exposure-outbox:v1:${scope}`,
+  protectedStorageRecord: (scope: string) => `ucapsa.protected-storage.v1.${scope}`, // SecureStore only.
+  protectedStorageInstallMarker: (scope: string) => `ucapsa:protected-storage-install:v1:${scope}`,
   identityGrant: 'ucapsa.offline.customer.v2', // SecureStore, never the ordinary store.
   identityInstallMarker: 'ucapsa:offline-customer-install:v2',
   legacyIdentity: 'ucapsa:offline-last-verified-user:v1',

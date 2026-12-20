@@ -89,6 +89,7 @@ export function createSqliteLocalStorage(
 
   return {
     storage,
+    verifyReady,
     // Call while all legacy writers for this scope are stopped. The old store
     // remains intact; the marker and exact snapshot commit in one transaction.
     async importLegacy(legacy: Pick<LocalStorageBackend, 'getAllKeys' | 'multiGet'>) {
