@@ -121,7 +121,7 @@ jobs:
           persist-credentials: false
       - name: Require the exact authorized application correction
         run: |
-          git diff --exit-code e7ab1ed2d4add5bfa55ac127f897619b7a1c626c HEAD -- src experiments app.config.js app.json config eas.json plugins assets android ios
+          git diff --exit-code ecd7ee8b63451ea8d7f9368d6a3ca6ac2b75ffd0 HEAD -- src experiments app.config.js app.json config eas.json plugins assets android ios
           git diff --exit-code 0c7728f8e77299162c291fb8aa7eb0a9fa915edf HEAD -- package.json package-lock.json
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
