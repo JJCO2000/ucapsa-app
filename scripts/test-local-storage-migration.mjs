@@ -429,7 +429,25 @@ try {
 const probeNative=fs.readFileSync('experiments/offline-powersync/protected-storage-device-probe.native.ts','utf8');
 assert.ok(probeNative.includes("Platform.OS === 'android'") && probeNative.includes("EXPO_PUBLIC_UCAPSA_OFFLINE_TEST === 'true'") && probeNative.includes("com.jjcc2000.ucapsaapp.test"));
 assert.ok(probeNative.includes('prefix + key'));
-assert.ok(fs.readFileSync('experiments/offline-powersync/OfflinePreviewPanel.tsx','utf8').includes('return null;'));
+// Metro selects .native.tsx on Android: verify both entries delegate to
+// the same invisible bootstrap, rather than running a stale native pilot.
+for (const entry of ['OfflinePreviewPanel.tsx','OfflinePreviewPanel.native.tsx']) {
+  const source=fs.readFileSync('experiments/offline-powersync/'+entry,'utf8');
+  assert.ok(source.includes("export { OfflinePreviewPanel } from './OfflinePreviewProbe'"),entry);
+  assert.ok(!/runPilot|<Modal|<Button/.test(source),entry+' cannot render a legacy pilot');
+}
+const sharedMount=fs.readFileSync('experiments/offline-powersync/OfflinePreviewProbe.tsx','utf8');
+assert.ok(sharedMount.includes('return null;'));
+const mountUrl=src=>'data:text/javascript,'+encodeURIComponent(src);
+const mountReactUrl=mountUrl('export function useEffect(effect){effect()}');
+const mountProbeUrl=mountUrl('export let count=0; export async function runPreviewProtectedStorageProbe(){count++}');
+const mountModule=await import(mountUrl(stripTypeScriptTypes(sharedMount)
+  .replace("'react'",JSON.stringify(mountReactUrl))
+  .replace("'./protected-storage-device-probe'",JSON.stringify(mountProbeUrl))));
+assert.equal(mountModule.OfflinePreviewPanel(),null);
+assert.equal((await import(mountProbeUrl)).count,1,'bootstrap starts the probe in the actual shared mount');
+assert.ok(fs.readFileSync('experiments/offline-powersync/ProtectedStorageTestStatus.tsx','utf8').includes('usePreviewProtectedStorageProbe();'),'visible diagnostic invokes the same idempotent startup hook');
+assert.ok(probeNative.includes('if (!run) {'),'native probe has one process-local execution');
 console.log('PASS: isolated preview probe orchestration, reopen, wrong-key negative control, missing ledger, no alternate UI (native execution pending)');
 
 // The diagnostic is process-local and only reports whitelisted codes.
