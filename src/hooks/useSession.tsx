@@ -31,7 +31,7 @@ import { subscribeToNetworkRecovery } from '../services/network-recovery.service
 import { withOperationTimeout, isRecoverableSessionError } from '../utils/async.utils';
 
 const LOCAL_IDENTITY_TIMEOUT_MS = 1_500;
-// Encrypted disk opening can be slower than SecureStore/AsyncStorage. This
+// Encrypted disk opening can be slower than the compatibility adapter. This
 // deadline is local-only and does not wait for the network.
 const PROTECTED_IDENTITY_TIMEOUT_MS = 10_000;
 const SESSION_BOOT_TIMEOUT_MS = 4_000;
