@@ -346,13 +346,26 @@ staffHook(true);const blur=focusedEffect();await drain();assert.equal(publicStat
 rejectPublic(Error('offline'));await drain();assert.equal(publicState,savedSchedule);
 const job=staffRecovery();await drain();assert.equal(refreshCalls,2);blur();resolvePublic({data:{},saved_at:'later'});await job;assert.equal(publicState,savedSchedule);
 // Real original roster JSX: public disk rows must never expose a private roster or fake zero.
-let slots=[], cursor=0, rosterRef={current:0}, rosterFocus, rosterRecovery, rosterDialog, rosterWrites=0, rosterSession={user:{id:'A'},role:'trainer',isAdmin:false,capabilities:{canUseTrainingWorkspace:true}};
+let slots=[], cursor=0, rosterFocus=[], rosterRecovery=[], rosterDialog, rosterWrites=0, rosterSession={user:{id:'A'},role:'trainer',isAdmin:false,capabilities:{canUseTrainingWorkspace:true}};
 const privateRow={scheduleId:'s',programCode:'comandos',scheduleName:'Horario',startTime:'11:30',programLevel:'medio',dogName:'PRIVATE DOG',clientName:'PRIVATE OWNER',dogId:'d',userId:'u',enrollmentId:'e',rsvpResponse:'yes'};
 let remoteOnline=false;
 const fetchRoster=async value=>{if(!remoteOnline)throw Error('offline');return value;};
+const rosterReact={useCallback:fn=>fn,useMemo:fn=>fn(),useRef:initial=>{const i=cursor++;return slots[i]??(slots[i]={current:initial});},
+  useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v;}];}};
+const rosterRouter={Redirect:'Redirect',router:{},useLocalSearchParams:()=>({date:dateKey,scheduleId:'s'}),useFocusEffect:fn=>{rosterFocus.push(fn);}};
+const protectedHook=load('src/hooks/useProtectedStaffResource.ts',{
+ react:rosterReact,'expo-router':rosterRouter,'./useSession':{useSession:()=>rosterSession},
+ '../lib/client-diagnostics':{devWarn:noop},'../services/offline/protected-staff-read.service':{protectedStaffRepository:null},
+ '../services/foreground-read-recovery.service':{subscribeToForegroundReadRecovery:fn=>{rosterRecovery.push(fn);return noop;}},
+ '../utils/async.utils':{DEFAULT_READ_TIMEOUT_MS:10,withOperationTimeout:promise=>promise,isRecoverableStaffReadError:()=>true},
+});
+const verifiedHook=load('src/hooks/useVerifiedStaffRead.ts',{
+ react:rosterReact,'./useSession':{useSession:()=>rosterSession},'./useProtectedStaffResource':protectedHook,
+ '../services/offline/verified-staff-read.service':{verifiedStaffRead:(_actor,_role,_resource,fn)=>fn('pinned-token')},
+});
 const rosterModule=load('src/app/(tabs)/trainer-classes.tsx',{
-  '@expo/vector-icons/MaterialIcons':'Icon','expo-router':{Redirect:'Redirect',router:{},useLocalSearchParams:()=>({date:dateKey,scheduleId:'s'}),useFocusEffect:fn=>{rosterFocus=fn;}},
-  react:{useCallback:fn=>fn,useMemo:fn=>fn(),useRef:()=>rosterRef,useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v;}];}},
+  '@expo/vector-icons/MaterialIcons':'Icon','expo-router':rosterRouter,
+  react:rosterReact,'../../hooks/useVerifiedStaffRead':verifiedHook,
   'react-native':{ActivityIndicator:'Spinner',Pressable:'Pressable',RefreshControl:'Refresh',Text:'Text',View:'View',StyleSheet:{create:x=>x}},
   'react-native-calendars':{Calendar:'Calendar'},'../../components/ui/KeyboardAwareScreen':{KeyboardAwareScreen:'Screen'},
   '../../constants/brand':brand,'../../utils/staff-dialog':{showStaffDialog:(_title,_message,buttons)=>{rosterDialog=buttons;}},
@@ -362,16 +375,15 @@ const rosterModule=load('src/app/(tabs)/trainer-classes.tsx',{
   '../../services/preregistration-roster.service':{getStaffPreregisteredRoster:()=>fetchRoster([]),registerStaffPreregisteredAttendance:()=>{rosterWrites++;}},
   '../../services/program-schedules.service':{getPrograms:()=>fetchRoster(programs),getProgramSchedules:()=>fetchRoster(schedules)},
   '../../services/staff-class-summary.domain':staffDomain,'../../hooks/useStaffPublicSchedule':{useStaffPublicSchedule:enabled=>({snapshot:enabled?savedSchedule:null,refresh:async()=>{}})},
-  '../../services/foreground-read-recovery.service':{subscribeToForegroundReadRecovery:fn=>{rosterRecovery=fn;return noop;}},
   '../../components/ui/OfflineDataNotice':{OfflineDataNotice:'Notice'},
   '../../utils/offline-freshness':{isOfflineDataStale:()=>true},
   '../../utils/async.utils':{DEFAULT_READ_TIMEOUT_MS:10,withOperationTimeout:promise=>promise},
   '../../hooks/useSession':{useSession:()=>rosterSession},
   '../../services/trainer-staff.service':{getStaffClassRoster:()=>fetchRoster([privateRow]),localDateKey:()=>dateKey,tomorrowKey:()=>dateKey,markStaffAbsence:()=>{rosterWrites++;},registerStaffAttendance:()=>{rosterWrites++;},requestMembershipReviewFromStaff:()=>{rosterWrites++;}},
 },'\nexports.content = TrainerClassesContent;');
-function renderRoster(){cursor=0;return rosterModule.content();}
+function renderRoster(){cursor=0;rosterFocus=[];return rosterModule.content();}
 let rosterTree=renderRoster();
-const rosterBlur=rosterFocus();
+const rosterBlur=rosterFocus.map(fn=>fn());
 await drain();
 rosterTree=renderRoster();
 assert.equal(rosterTree.type,'Screen');
@@ -380,15 +392,15 @@ assert.ok(!textOf(rosterTree).includes('Sin alumnos inscritos'));
 assert.ok(!textOf(rosterTree).includes('PRIVATE'));
 assert.ok(!textOf(rosterTree).includes('0 / 0'));
 assert.ok(flatten(rosterTree).find(n=>n.type==='Notice').props.label.includes('72 h'));
-remoteOnline=true;await rosterRecovery();rosterTree=renderRoster();
+remoteOnline=true;await Promise.all(rosterRecovery.map(fn=>fn()));rosterTree=renderRoster();
 assert.ok(textOf(rosterTree).includes('PRIVATE DOG'));
 assert.ok(textOf(rosterTree).includes('1 / 1 confirmados'));
 const attendance=getButtons(rosterTree).find(n=>textOf(n).includes('Asistió'));
 assert.ok(attendance&&!attendance.props.disabled);
 attendance.props.onPress();
 assert.ok(rosterDialog);
-rosterBlur();await rosterDialog.at(-1).onPress();assert.equal(rosterWrites,0,'stale dialog must not write after blur');
-remoteOnline=false;await rosterRecovery();rosterTree=renderRoster();
+rosterBlur.forEach(fn=>fn());await rosterDialog.at(-1).onPress();assert.equal(rosterWrites,0,'stale dialog must not write after blur');
+remoteOnline=false;await Promise.all(rosterRecovery.map(fn=>fn()));rosterTree=renderRoster();
 assert.ok(!textOf(rosterTree).includes('PRIVATE'));
 assert.ok(textOf(rosterTree).includes('Inscripciones sin verificar'));
 rosterSession={...rosterSession,user:{id:'B'},role:'admin',isAdmin:true};
@@ -397,4 +409,5 @@ rosterSession={...rosterSession,capabilities:{canUseTrainingWorkspace:false}};
 assert.equal(renderRoster().type,'Redirect');
 console.log('PASS: staff original roster, public disk fallback, no invented counts, reconnection, disabled private writes.');
 console.log('PASS: original native visitor/customer navigator online/offline/reconnect, private deep links denied, visitor retry, web unchanged.');
+
 

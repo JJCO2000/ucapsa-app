@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState, useEffect } from 'react';
 import { Alert, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { getProtectedAdminProgramWorkspace } from '../../services/program-enrollments.service';
+import { getProtectedAdminProgramWorkspace } from '../../services/admin-program-workspace.service';
 import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
 import { useSession } from '../../hooks/useSession';
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';

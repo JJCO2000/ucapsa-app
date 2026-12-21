@@ -9,7 +9,7 @@ import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
-import { getProtectedAdminProgramWorkspace } from '../../services/program-enrollments.service';
+import { getProtectedAdminProgramWorkspace } from '../../services/admin-program-workspace.service';
 import { isTrainingDecisionReady } from '../../services/admin-training-decisions.service';
 import { friendlyReadError } from '../../utils/async.utils';
 

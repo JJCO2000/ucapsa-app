@@ -129,8 +129,6 @@ function TrainerClassesContent() {
   const usingPublicSchedule = !officialKnown && Boolean(publicSchedule);
   const canWrite = officialRead.canWrite;
   const writeState = useRef({dateKey, canWrite, data: officialRead.data, staged: stagedRead.data, stagedWrite: stagedRead.canWrite});
-  const writeRef = useRef(canWrite);
-  writeRef.current = canWrite;
   if (writeState.current.dateKey !== dateKey || writeState.current.canWrite !== canWrite ||
       writeState.current.data !== officialRead.data || writeState.current.staged !== stagedRead.data ||
       writeState.current.stagedWrite !== stagedRead.canWrite) {
@@ -166,7 +164,7 @@ function TrainerClassesContent() {
   async function markAttendance(row: StaffRosterRow) {
     if (!canWrite || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;
     const checkedRun = renderedRun;
-    if (!writeRef.current || checkedRun !== loadRunRef.current) return;
+    if (!officialRead.isCurrentWrite() || checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Registrar asistencia',
       `¿Confirmas que ${row.dogName} asistió a la clase de hoy?`,
@@ -175,7 +173,7 @@ function TrainerClassesContent() {
         {
           text: 'Registrar',
           onPress: async () => {
-            if (!writeRef.current || checkedRun !== loadRunRef.current) return;
+            if (!officialRead.isCurrentWrite() || checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.enrollmentId);
               await registerStaffAttendance({
@@ -199,7 +197,7 @@ function TrainerClassesContent() {
   function markStagedAttendance(row: StaffPreregisteredRosterRow) {
     if (!canWrite || !stagedRead.canWrite || busyId || loading || error || stagedWarning || row.attended || row.authorizationStatus !== 'valid' || dateKey !== localDateKey()) return;
     const checkedRun = renderedRun;
-    if (!writeRef.current || checkedRun !== loadRunRef.current) return;
+    if (!officialRead.isCurrentWrite() || !stagedRead.isCurrentWrite() || checkedRun !== loadRunRef.current) return;
     showStaffDialog('Registrar asistencia',
       `¿Confirmas que ${row.dogName} asistió hoy? La fecha se conservará cuando el propietario vincule su cuenta.`,
       [
@@ -207,7 +205,7 @@ function TrainerClassesContent() {
         {
           text: 'Registrar',
           onPress: async () => {
-            if (!writeRef.current || checkedRun !== loadRunRef.current) return;
+            if (!officialRead.isCurrentWrite() || !stagedRead.isCurrentWrite() || checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.intakeProgramId);
               await registerStaffPreregisteredAttendance({
@@ -231,7 +229,7 @@ function TrainerClassesContent() {
   async function markAbsent(row: StaffRosterRow) {
     if (!canWrite || row.absent || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;
     const checkedRun = renderedRun;
-    if (!writeRef.current || checkedRun !== loadRunRef.current) return;
+    if (!officialRead.isCurrentWrite() || checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Registrar ausencia',
       `¿Confirmas que ${row.dogName} no asistió a esta clase?`,
@@ -241,7 +239,7 @@ function TrainerClassesContent() {
           text: 'No asistió',
           style: 'destructive',
           onPress: async () => {
-            if (!writeRef.current || checkedRun !== loadRunRef.current) return;
+            if (!officialRead.isCurrentWrite() || checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.enrollmentId);
               await markStaffAbsence({
@@ -265,7 +263,7 @@ function TrainerClassesContent() {
   async function requestMembership(row: StaffRosterRow) {
     if (!canWrite || busyId || loading || error) return;
     const checkedRun = renderedRun;
-    if (!writeRef.current || checkedRun !== loadRunRef.current) return;
+    if (!officialRead.isCurrentWrite() || checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Enviar a revisión de socio',
       `Administración recibirá una solicitud para revisar a ${row.clientName}. El entrenador no aprueba la membresía.`,
@@ -274,7 +272,7 @@ function TrainerClassesContent() {
         {
           text: 'Enviar',
           onPress: async () => {
-            if (!writeRef.current || checkedRun !== loadRunRef.current) return;
+            if (!officialRead.isCurrentWrite() || checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.userId);
               await requestMembershipReviewFromStaff(row.userId, `Solicitud enviada desde clase con ${row.dogName}.`);

@@ -111,7 +111,7 @@ must('src/app/(tabs)/admin-classes.tsx', /admin-clients\?intent=attendance/, 'Hu
 must('src/app/(tabs)/admin-classes.tsx', /<Metric label="Puppy activos"[^>]*\/>/, 'Clases perdió el resumen de Puppy.');
 must('src/app/(tabs)/admin-classes.tsx', /<Metric label="Comandos activos"[^>]*\/>/, 'Clases perdió el resumen de Comandos.');
 mustNot('src/app/(tabs)/admin-classes.tsx', /<Metric[^>]*onPress=/, 'Los indicadores de Clases volvieron a duplicar accesos operativos.');
-must('src/app/(tabs)/admin-classes.tsx', /getAdminProgramRows\(\)/, 'Los indicadores deben usar inscripciones canónicas.');
+must('src/app/(tabs)/admin-classes.tsx', /getProtectedAdminProgramWorkspace\(token\)/, 'Los indicadores deben usar inscripciones canónicas.');
 
 // Exámenes Entrenador: catálogo general separado por estado -> acciones sobre un examen concreto.
 must('src/app/(tabs)/trainer-exams.tsx', /catalogView === 'published'/, 'Falta vista de exámenes publicados.');

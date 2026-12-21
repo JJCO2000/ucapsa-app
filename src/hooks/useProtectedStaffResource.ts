@@ -74,6 +74,8 @@ export function useProtectedStaffResource<T>(resource: StaffResource, variant: s
   }, [enabled, refresh]));
 
   const state = stored.key === key && enabled ? stored : initial<T>(key);
-  return { ...state, refresh };
+  const viewGeneration = generation.current;
+  const isCurrentView = () => enabled && currentKey.current === key && generation.current === viewGeneration;
+  return { ...state, refresh, isCurrentView };
 }
 

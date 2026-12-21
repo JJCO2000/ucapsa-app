@@ -16,7 +16,7 @@ import { ContextualHelpTip } from '../../components/ui/ContextualHelpTip';
 import { CalendarActivityRing } from '../../components/calendar/CalendarActivityRing';
 import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
 import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
-import { getProtectedAdminProgramWorkspace } from '../../services/program-enrollments.service';
+import { getProtectedAdminProgramWorkspace } from '../../services/admin-program-workspace.service';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { getVisibleAnnouncements } from '../../services/announcements.service';

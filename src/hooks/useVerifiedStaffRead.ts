@@ -18,6 +18,6 @@ export function useVerifiedStaffRead<T>(resource: StaffResource, variant: string
   if (prior.scope !== scope || prior.role !== role || prior.resource !== resource || prior.variant !== variant || prior.data !== read.data || prior.canWrite !== canWrite)
     current.current = { scope, role, resource, variant, data: read.data, canWrite, epoch: prior.epoch + 1 };
   const epoch = current.current.epoch;
-  const isCurrentWrite = () => current.current.canWrite && current.current.epoch === epoch;
+  const isCurrentWrite = () => read.isCurrentView() && current.current.canWrite && current.current.epoch === epoch;
   return { ...read, loading: enabled && read.loading, canWrite, isCurrentWrite };
 }

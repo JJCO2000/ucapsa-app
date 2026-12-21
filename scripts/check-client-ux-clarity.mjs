@@ -250,7 +250,7 @@ if (!notificationService.includes('cancelIntroAgendaLocalRemindersForUser(userId
   || !localReminder.includes('LocalStorage.multiRemove(keys)')) {
   throw new Error('Desactivar alertas de clases debe cancelar avisos introductorios locales.');
 }
-if (!roster.includes('Promise.allSettled([') || !roster.includes('introWarning')) {
+if (!roster.includes("dateKey + ':official'") || !roster.includes("dateKey + ':visits'") || !roster.includes('introWarning')) {
   throw new Error('El roster oficial debe sobrevivir a fallas de consultas de visitas iniciales.');
 }
 if (!notificationRoute.includes('intro_class_reminder') || !notificationRoute.includes('class_date')) {
@@ -524,4 +524,5 @@ if (!membershipCopy.includes('active && membership && membershipFresh ? (')
   || !membershipCopy.includes('active && cachedMembership ? (')) {
   throw new Error('Membresía debe separar credencial confirmada de copia local.');
 }
+
 
