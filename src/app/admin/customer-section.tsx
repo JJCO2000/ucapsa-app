@@ -7,6 +7,8 @@ import { AdminCustomerContextHeader, adminCustomerDisplayName } from '../../comp
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
 import { useAdminCustomerDetail } from '../../hooks/useAdminCustomerDetail';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { formatDate as formatMembershipDate, getMembershipStatusLabel } from '../../services/memberships.service';
 import { formatProgramScheduleDisplayLabel, getProgramLevelLabel, getProgramStatusLabel } from '../../services/programs.service';
 
@@ -35,7 +37,7 @@ export default function CustomerSectionScreen() {
   const userId = typeof params.userId === 'string' ? params.userId.trim() : '';
   const rawSection = typeof params.section === 'string' ? params.section : 'profile';
   const section: SectionKey = ['profile', 'membership', 'classes', 'attendance', 'payments'].includes(rawSection) ? rawSection as SectionKey : 'profile';
-  const { record, loading, refreshing, error, refresh } = useAdminCustomerDetail(userId);
+  const { record, loading, refreshing, error, refresh, cached, savedAt } = useAdminCustomerDetail(userId);
 
   const attendanceRows = useMemo(() => {
     if (!record) return [];
@@ -65,6 +67,7 @@ export default function CustomerSectionScreen() {
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
       <AdminCustomerContextHeader customerName={adminCustomerDisplayName(record?.profile)} section={titles[section]} member={record?.membership?.status === 'active'} onBack={() => router.back()} />
 
+      {cached ? <OfflineDataNotice label={isOfflineDataStale(savedAt) ? 'Expediente guardado hace más de 72 h.' : 'Expediente guardado. Pendiente de actualizar.'} onRetry={() => void refresh()} /> : null}
       {loading ? <View style={styles.loading}><ActivityIndicator color={ucapsaBrand.colors.red} /><Text style={styles.muted}>Cargando...</Text></View> : null}
       {error ? <View style={styles.error}><Text style={styles.errorTitle}>No se pudo cargar</Text><Text style={styles.muted}>{error}</Text><Pressable accessibilityRole="button" onPress={() => void refresh()}><Text style={styles.muted}>Reintentar</Text></Pressable></View> : null}
 
@@ -194,3 +197,4 @@ const styles = StyleSheet.create({
   empty: { borderRadius: 16, borderWidth: 1, borderColor: ucapsaBrand.colors.border, backgroundColor: ucapsaBrand.colors.surface, padding: 15, marginBottom: 9 },
   sectionTitle: { color: ucapsaBrand.colors.text, fontSize: 16, fontWeight: '900', marginTop: 6, marginBottom: 8 },
 });
+

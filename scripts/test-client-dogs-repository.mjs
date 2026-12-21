@@ -24,7 +24,7 @@ const supabase={auth:{getSession:async()=>({data:{session:account?{user:{id:acco
   assert.equal(options?.count,'exact');
   return {setHeader(k,v){assert.equal(k,'Authorization');assert.equal(v,'Bearer token-A');return this},abortSignal(){return response}};
 }};
-const transport=load('src/services/dogs.service.ts',{'../constants/dogAvatar':avatar,'../lib/supabase':{supabase},'./dog-photos.service':{}});
+const transport=load('src/services/dogs.service.ts',{'../constants/dogAvatar':avatar,'../lib/supabase':{supabase},'./dog-photos.service':{},'../utils/complete-snapshot.utils':load('src/utils/complete-snapshot.utils.ts')});
 requests.push(Promise.resolve({data:[dog('1')],count:1}),Promise.resolve({data:[photo('1')],count:1}));
 assert.equal((await transport.fetchMyDogsSnapshot('token-A',new AbortController().signal))[0].id,'1');
 requests.push(Promise.resolve({data:[dog('1')],count:2}),Promise.resolve({data:[photo('1')],count:1}));
@@ -57,4 +57,5 @@ let late;next.push(()=>new Promise(r=>late=r));const pending=repository.syncClie
 assert.equal(await repository.readClientDogs('A'),null);
 assert.ok(events.length>=3);
 console.log('PASS: dog transport completeness, pinned credentials, offline freshness, durable publication, coalescing, creation ordering, failures, account isolation and logout');
+
 

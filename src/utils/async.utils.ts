@@ -85,3 +85,12 @@ export function friendlyWriteError(error: unknown, fallback = 'Intenta de nuevo.
   }
   return getErrorMessage(error, fallback);
 }
+
+
+// A locally confirmed snapshot stays readable when a new download is incomplete.
+// Explicit server denial is never classified as a transient incomplete download.
+export function isRecoverableStaffReadError(error: unknown) {
+  const candidate = error as { code?: string; status?: number } | null;
+  return isRecoverableSessionError(error) ||
+    (candidate?.code === 'UCAPSA_INCOMPLETE_SNAPSHOT' && candidate.status !== 401 && candidate.status !== 403);
+}

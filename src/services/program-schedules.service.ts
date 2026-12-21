@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { readCompleteSnapshot, incompleteSnapshotError } from '../utils/complete-snapshot.utils';
 import type { ProgramSchedule, ProgramScheduleVersion, UcapsaProgram } from '../types/app.types';
 import {
   buildProgramScheduleTimeline,
@@ -72,6 +73,33 @@ export async function getProgramSchedules(
   );
 }
 
+
+// An administrative dossier must not omit historical/inactive schedule references.
+// Use the same effective-version projection, with pinned, exact-count pages.
+export async function getCompleteProgramSchedules(scheduleIds: string[], accessToken: string): Promise<ProgramSchedule[]> {
+  const schedules: ProgramSchedule[] = [];
+  const versions: ProgramScheduleVersion[] = [];
+  for (let i = 0; i < scheduleIds.length; i += 50) {
+    const ids = scheduleIds.slice(i, i + 50);
+    const [bases, revisions] = await Promise.all([
+      readCompleteSnapshot((from, to) => supabase.from('program_schedules')
+        .select('id,program_id,name,day_of_week,start_time,repeat_type,cycle_start_date,sequence_order,is_active,created_at,updated_at', { count: 'exact' })
+        .in('id', ids).order('id').range(from, to).setHeader('Authorization', `Bearer ${accessToken}`)),
+      readCompleteSnapshot((from, to) => supabase.from('program_schedule_versions')
+        .select('id,schedule_id,effective_from,effective_to,name,day_of_week,start_time,repeat_type,cycle_start_date,sequence_order,is_active,change_note,created_by,created_at,retired_at,retired_by', { count: 'exact' })
+        .in('schedule_id', ids).is('retired_at', null).order('id').range(from, to).setHeader('Authorization', `Bearer ${accessToken}`)),
+    ]);
+    if (bases.length !== ids.length || bases.some(row => !ids.includes(row.id)) ||
+        revisions.some(row => !ids.includes(row.schedule_id)))
+      throw incompleteSnapshotError('Incomplete administrative schedule references.');
+    schedules.push(...bases.map(normalizeSchedule));
+    versions.push(...revisions.map(normalizeScheduleVersion));
+  }
+  const dateKey = localTodayKey();
+  return sortProgramSchedules(schedules.map(schedule =>
+    overlayScheduleVersion(schedule, effectiveVersionForDate(versions, schedule.id, dateKey))));
+}
+
 export async function getProgramScheduleTimeline(): Promise<ProgramSchedule[]> {
   const bundle = await loadScheduleBasesAndVersions();
   return buildProgramScheduleTimeline(bundle);
@@ -120,3 +148,4 @@ export async function updateProgramSchedule(
 ): Promise<void> {
   await changeProgramScheduleFromDate(scheduleId, localTodayKey(), input);
 }
+

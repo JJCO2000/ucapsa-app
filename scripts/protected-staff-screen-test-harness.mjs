@@ -31,6 +31,7 @@ export function staffHarness(file, resource, globals, options={}) {
   const callback=callbacks.get(binding.arguments[3]?.getText(ast));
   assert.ok(callback,'Actual screen loader required');
   const session={user:{id:'A'},role:options.role??'admin',localReadOnly:false};
+  const target={userId:options.customerId??''};
   let slots=[],index=0,focus;
   const react={
     useCallback:fn=>fn,
@@ -60,6 +61,8 @@ export function staffHarness(file, resource, globals, options={}) {
   vm.runInNewContext(hookCode,{exports:hooks,Error,require:id=>{assert.ok(id in mods,id);return mods[id];}});
   const screen={exports:{},Error,...globals,devWarn:()=>{}};
   Object.defineProperties(screen,{
+    actorId:{get:()=>session.user?.id??''},
+    userId:{get:()=>target.userId},
     isAdmin:{get:()=>['admin','super_admin'].includes(session.role)},
     capabilities:{get:()=>({canUseTrainingWorkspace:['trainer','admin','super_admin'].includes(session.role)})}
   });
@@ -67,7 +70,7 @@ export function staffHarness(file, resource, globals, options={}) {
   vm.runInNewContext(compile('const '+binding.arguments[3].getText(ast)+'='+callback.getText(ast)+'; exports.render=()=>'+binding.getText(ast)+';'),screen);
   function render(){index=0;return screen.exports.render();}
   const seed=(data,saved_at='2026-12-13T00:00:00Z',variant=options.variant??'all')=>disk.set(addrKey({scope:session.user.id,role:session.role,resource,variant}),{data,saved_at});
-  return {session,render,seed,disk,focus:()=>focus(),restart:()=>{slots=[];}};
+  return {session,target,render,seed,disk,focus:()=>focus(),restart:()=>{slots=[];}};
 }
 export function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{resolve,reject,promise};}
 export async function flush(){for(let i=0;i<20;i++)await Promise.resolve();}

@@ -49,7 +49,7 @@ const backend={
     }};
   },
 };
-const visits=load('src/services/member-visits.service.ts',{'../lib/supabase':{supabase:backend}});
+const visits=load('src/services/member-visits.service.ts',{'../lib/supabase':{supabase:backend},'../utils/complete-snapshot.utils':load('src/utils/complete-snapshot.utils.ts')});
 function syncFor(outbox) {
   return load('src/services/attendance-sync.service.ts',{
     '../lib/client-diagnostics':diag,'../lib/supabase':{supabase:backend},
@@ -226,4 +226,5 @@ account=B;
 const mismatch=await coordinator.warmClientOfflineData(A);
 assert.equal(mismatch.attendanceWork,'awaiting_account');assert.equal(announcementsReads,2);
 console.log('PASS: lifecycle reads update with empty outbox, coalesced work, partial failure preserves local snapshot, account guard');
+
 

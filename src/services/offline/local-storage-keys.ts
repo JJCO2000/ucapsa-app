@@ -89,6 +89,7 @@ const adminRoles: readonly AppRole[] = ['admin', 'super_admin'];
 export const staffResourceRoles = {
   'admin-classes': adminRoles,
   'admin-directory': adminRoles,
+  'admin-customer-record': adminRoles,
   'admin-payments': adminRoles,
   'admin-home': adminRoles,
   'admin-tomorrow': adminRoles,
@@ -105,3 +106,4 @@ export function protectedStaffKeyRole(key: string): string | null {
   return parts.length === 3 && variant && Object.prototype.hasOwnProperty.call(staffResourceRoles, resource)
     && staffResourceRoles[resource as StaffResource].includes(role as AppRole) ? role : '';
 }
+

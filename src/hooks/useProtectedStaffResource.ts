@@ -5,7 +5,7 @@ import { devWarn } from '../lib/client-diagnostics';
 import { protectedStaffRepository } from '../services/offline/protected-staff-read.service';
 import type { StaffResource } from '../services/offline/protected-staff-read.core';
 import { subscribeToForegroundReadRecovery } from '../services/foreground-read-recovery.service';
-import { DEFAULT_READ_TIMEOUT_MS, isRecoverableSessionError, withOperationTimeout } from '../utils/async.utils';
+import { DEFAULT_READ_TIMEOUT_MS, isRecoverableStaffReadError, withOperationTimeout } from '../utils/async.utils';
 
 type State<T> = { key: string; data: T | null; savedAt: string | null; cached: boolean; loading: boolean; refreshing: boolean; error: boolean };
 function initial<T>(key: string): State<T> {
@@ -63,7 +63,7 @@ export function useProtectedStaffResource<T>(resource: StaffResource, variant: s
     } catch (error) {
       if (!current()) return;
       devWarn('Could not refresh protected staff resource.', resource);
-      publish(cached && isRecoverableSessionError(error) ? { ...cached, refreshing: false } : { ...empty, loading: false, error: true });
+      publish(cached && isRecoverableStaffReadError(error) ? { ...cached, refreshing: false } : { ...empty, loading: false, error: true });
     }
   }, [enabled, scope, role, resource, variant, key, localReadOnly, load]);
 

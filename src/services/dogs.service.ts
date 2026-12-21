@@ -7,6 +7,7 @@ import {
   type DogAvatarKey,
 } from '../constants/dogAvatar';
 import { supabase } from '../lib/supabase';
+import { readCompleteSnapshot, incompleteSnapshotError } from '../utils/complete-snapshot.utils';
 import { getMyDogPhotoPaths } from './dog-photos.service';
 
 export type BasicDog = {
@@ -258,10 +259,20 @@ export async function getActiveDogNamesByUserIds(userIds: string[]): Promise<Rec
   return namesByUser;
 }
 
-export async function getDogsForUser(userId: string): Promise<BasicDog[]> {
+export async function getDogsForUser(userId: string, accessToken?: string): Promise<BasicDog[]> {
   const cleanUserId = userId.trim();
   if (!cleanUserId) return [];
 
+  if (accessToken) {
+    const rows = await readCompleteSnapshot((from, to) => supabase.from('dogs')
+      .select('id,user_id,name,avatar_key,avatar_color,photo_path,is_active,created_at,updated_at', { count: 'exact' })
+      .eq('user_id', cleanUserId).eq('is_active', true)
+      .order('created_at', { ascending: true }).order('id', { ascending: true })
+      .range(from, to).setHeader('Authorization', `Bearer ${accessToken}`));
+    if (rows.some(row => row.user_id !== cleanUserId || !row.is_active || !row.name))
+      throw incompleteSnapshotError('Invalid dog snapshot.');
+    return normalizeRows(rows);
+  }
   const { data, error } = await supabase
     .from('dogs')
     .select('id,name,avatar_key,avatar_color,photo_path,is_active,created_at,updated_at')
@@ -272,3 +283,4 @@ export async function getDogsForUser(userId: string): Promise<BasicDog[]> {
   if (error) throw error;
   return normalizeRows(data);
 }
+

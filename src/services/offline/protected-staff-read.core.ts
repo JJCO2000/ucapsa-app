@@ -2,7 +2,7 @@ import type { AppRole } from '../../types/app.types';
 import type { createProtectedStorageRouter } from '../../../experiments/offline-powersync/protected-storage-router';
 import { storageKeys, staffResourceRoles, type StaffResource } from './local-storage-keys';
 import { createKeyedMutationSerializer } from '../../utils/keyed-async.utils';
-import { isRecoverableSessionError } from '../../utils/async.utils';
+import { isRecoverableStaffReadError } from '../../utils/async.utils';
 
 export type { StaffResource } from './local-storage-keys';
 export type StaffAddress = { scope: string; role: AppRole; resource: StaffResource; variant: string };
@@ -58,10 +58,11 @@ export function createProtectedStaffRepository(
           assertCurrent();
           // Never resurrect a snapshot after a definitive rejection. This is
           // only local cache invalidation, never a mutation of server data.
-          if (!isRecoverableSessionError(error)) await lease.setItem(key, 'null');
+          if (!isRecoverableStaffReadError(error)) await lease.setItem(key, 'null');
           throw error;
         }
       });
     },
   };
 }
+

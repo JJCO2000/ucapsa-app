@@ -6,6 +6,8 @@ import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
 import { useAdminCustomerDetail } from '../../hooks/useAdminCustomerDetail';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useAdminCustomerFollowups } from '../../hooks/useAdminCustomerFollowups';
 import type { AdminClientFollowupRow } from '../../services/admin-client-followups.service';
 
@@ -36,7 +38,7 @@ function followupReasons(rows: AdminClientFollowupRow[]): string[] {
 export default function AdminCustomerScreen() {
   const params = useLocalSearchParams<{ userId?: string }>();
   const userId = typeof params.userId === 'string' ? params.userId.trim() : '';
-  const { record, loading, refreshing, error, refresh } = useAdminCustomerDetail(userId);
+  const { record, loading, refreshing, error, refresh, cached, savedAt } = useAdminCustomerDetail(userId);
   const { rows: followups, loading: followupsLoading, error: followupsError,
     refresh: refreshFollowups } = useAdminCustomerFollowups(userId);
   const reasons = useMemo(() => followupReasons(followups), [followups]);
@@ -73,6 +75,7 @@ export default function AdminCustomerScreen() {
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshAll()} tintColor={ucapsaBrand.colors.red} />}>
+      {cached ? <OfflineDataNotice label={isOfflineDataStale(savedAt) ? 'Expediente guardado hace más de 72 h.' : 'Expediente guardado. Pendiente de actualizar.'} onRetry={() => void refresh()} /> : null}
       {loading ? <View style={styles.loading}><ActivityIndicator color={ucapsaBrand.colors.red} /><Text style={styles.muted}>Cargando cliente...</Text></View> : null}
       {error ? <View style={styles.error}><Text style={styles.errorTitle}>No se pudo cargar</Text><Text style={styles.muted}>{error}</Text><Pressable style={styles.primary} onPress={() => void refresh()}><Text style={styles.primaryText}>Reintentar</Text></Pressable></View> : null}
 
@@ -208,3 +211,4 @@ const styles = StyleSheet.create({
   rowTitle: { color: ucapsaBrand.colors.text, fontSize: 15, fontWeight: '900' },
   rowSubtitle: { color: ucapsaBrand.colors.muted, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 2 },
 });
+

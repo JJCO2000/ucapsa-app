@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 
@@ -11,13 +11,16 @@ import { ucapsaBrand } from '../../constants/brand';
 import { showStaffDialog } from '../../utils/staff-dialog';
 import { devWarn } from '../../lib/client-diagnostics';
 import {
-  getAdminCustomerRecord,
   type AdminCustomerPayment,
   type AdminCustomerPaymentObligation,
-  type AdminCustomerRecord,
 } from '../../services/admin-customer.service';
 import { registerCustomerPayment, updateCustomerPayment, voidCustomerPayment } from '../../services/payments.service';
 import { createOfflineUuid } from '../../utils/offline-id.utils';
+import { useAdminCustomerDetail } from '../../hooks/useAdminCustomerDetail';
+import { useSession } from '../../hooks/useSession';
+import { getCurrentSession } from '../../services/auth.service';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 
 function money(value: number) {
   return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 2 }).format(value);
@@ -49,25 +52,39 @@ const emptyForm: PaymentForm = { payment: null, registrationId: '', amount: '', 
 export default function CustomerPaymentsScreen() {
   const params = useLocalSearchParams<{ userId?: string }>();
   const userId = typeof params.userId === 'string' ? params.userId.trim() : '';
-  const [record, setRecord] = useState<AdminCustomerRecord | null>(null);
-  const [loading, setLoading] = useState(true);
+  const {user, role} = useSession();
+  return <CustomerPaymentsContent key={JSON.stringify([user?.id, role, userId])} userId={userId} actorId={user?.id ?? ''} />;
+}
+
+function CustomerPaymentsContent({ userId, actorId }: { userId: string; actorId: string }) {
+  const {record, loading, error, refresh: load, cached, savedAt, canWrite} = useAdminCustomerDetail(userId);
+  const current = useRef(canWrite);
+  const busy = useRef(false);
+  const focused = useRef(false);
+  current.current = canWrite;
+  useFocusEffect(useCallback(() => {
+    focused.current = true;
+    return () => { focused.current = false; };
+  }, []));
+  async function verifyWrite() {
+    if (!focused.current || !current.current) return false;
+    const {data,error} = await getCurrentSession();
+    if (error) throw error;
+    return focused.current && current.current && data.session?.user.id === actorId && Boolean(data.session.access_token);
+  }
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [form, setForm] = useState<PaymentForm>(emptyForm);
   const [visibleCount, setVisibleCount] = useState(8);
   const [voidReason, setVoidReason] = useState('');
-
-  const load = useCallback(async () => {
-    if (!userId) return;
-    setRecord(await getAdminCustomerRecord(userId));
-  }, [userId]);
-
-  useFocusEffect(useCallback(() => {
-    setLoading(true);
-    void load().finally(() => setLoading(false));
-    return undefined;
-  }, [load]));
+  useEffect(() => {
+    if (!canWrite) {
+      setModalOpen(false);
+      setForm(emptyForm);
+      setVoidReason('');
+    }
+  }, [canWrite]);
 
   const obligations = useMemo<ObligationWithBalance[]>(() => {
     if (!record) return [];
@@ -87,6 +104,7 @@ export default function CustomerPaymentsScreen() {
   const totalBalance = openObligations.reduce((sum, item) => sum + item.balance, 0);
 
   function openNew(obligation?: ObligationWithBalance) {
+    if (!focused.current || !current.current || busy.current) return;
     setForm({
       payment: null,
       registrationId: createOfflineUuid(`admin-payment:${userId}`),
@@ -103,7 +121,7 @@ export default function CustomerPaymentsScreen() {
   }
 
   function openCorrection(payment: AdminCustomerPayment) {
-    if (payment.voided_at) return;
+    if (!focused.current || !current.current || busy.current || payment.voided_at) return;
     setForm({
       payment,
       registrationId: payment.id,
@@ -129,14 +147,16 @@ export default function CustomerPaymentsScreen() {
   }
 
   async function savePayment() {
-    if (!record) return;
+    if (!record || !focused.current || !current.current || busy.current) return;
     const amount = Number(form.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
       showStaffDialog('Monto invalido', 'Escribe un monto mayor a cero.');
       return;
     }
+    busy.current = true;
     try {
       setSaving(true);
+      if (!await verifyWrite()) return;
       if (form.payment) {
         await updateCustomerPayment(form.payment.id, {
           amount,
@@ -160,18 +180,21 @@ export default function CustomerPaymentsScreen() {
           periodLabel: form.obligationId ? obligations.find((item) => item.id === form.obligationId)?.concept ?? null : null,
         });
       }
+      if (!focused.current || !current.current) return;
       setModalOpen(false);
       await load();
-      showStaffDialog(form.payment ? 'Pago corregido' : 'Pago registrado', 'El historial y el saldo se actualizaron.');
+      if (focused.current) showStaffDialog(form.payment ? 'Pago corregido' : 'Pago registrado', 'El servidor confirmó la operación. Si el historial sigue guardado, reintenta la actualización.');
     } catch (cause) {
       devWarn('admin-customer-payments: operation failed', cause);
       showStaffDialog('No se pudo guardar', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   }
 
   function voidPayment(payment: AdminCustomerPayment) {
+    if (!focused.current || !current.current || busy.current || payment.voided_at) return;
     const reason = voidReason.trim();
     if (reason.length < 5) {
       showStaffDialog('Falta motivo', 'Escribe un motivo de anulación de al menos 5 caracteres.');
@@ -181,17 +204,22 @@ export default function CustomerPaymentsScreen() {
     showStaffDialog('Anular pago', 'El pago dejará de contar para el saldo, pero permanecerá en el historial como evidencia.', [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Anular', style: 'destructive', onPress: async () => {
+        if (!focused.current || !current.current || busy.current) return;
+        busy.current = true;
         try {
           setSaving(true);
+          if (!await verifyWrite()) return;
           await voidCustomerPayment(payment.id, reason);
+          if (!focused.current || !current.current) return;
           setModalOpen(false);
           setVoidReason('');
           await load();
-          showStaffDialog('Pago anulado', 'El saldo fue recalculado y el registro histórico se conservó.');
+          if (focused.current) showStaffDialog('Pago anulado', 'El servidor confirmó la anulación. El registro histórico se conserva.');
         } catch (cause) {
           devWarn('admin-customer-payments: operation failed', cause);
           showStaffDialog('No se pudo anular', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
         } finally {
+          busy.current = false;
           setSaving(false);
         }
       } },
@@ -202,19 +230,22 @@ export default function CustomerPaymentsScreen() {
     <KeyboardAwareScreen>
       <AdminCustomerContextHeader customerName={adminCustomerDisplayName(record?.profile)} section="Pagos" subtitle="Pagos, obligaciones y correcciones del cliente seleccionado." member={record?.membership?.status === 'active'} onBack={() => router.back()} />
 
+      {cached ? <OfflineDataNotice label={isOfflineDataStale(savedAt) ? 'Saldos guardados hace más de 72 h. No son confirmación de pago.' : 'Saldos guardados. No son confirmación de pago.'} onRetry={() => void load()} /> : null}
+      {error ? <View><Text style={styles.muted}>{error}</Text><Pressable onPress={() => void load()}><Text style={styles.linkText}>Reintentar</Text></Pressable></View> : null}
+      {!canWrite && record ? <Text style={styles.muted}>Consulta disponible. Para registrar, corregir o anular pagos, actualiza con conexión.</Text> : null}
       {loading ? <View style={styles.loading}><ActivityIndicator color={ucapsaBrand.colors.red} /><Text style={styles.muted}>Cargando...</Text></View> : null}
 
       {record ? (
         <>
           <View style={styles.summaryCard}>
             <View><Text style={styles.summaryLabel}>Saldo pendiente</Text><Text style={styles.summaryValue}>{money(totalBalance)}</Text></View>
-            <Pressable style={styles.addButton} onPress={() => openNew()}><MaterialIcons name="add" size={19} color={ucapsaBrand.colors.surface} /><Text style={styles.addText}>Registrar</Text></Pressable>
+            <Pressable disabled={!canWrite || saving} style={styles.addButton} onPress={() => openNew()}><MaterialIcons name="add" size={19} color={ucapsaBrand.colors.surface} /><Text style={styles.addText}>Registrar</Text></Pressable>
           </View>
 
           <Text style={styles.sectionTitle}>Pendientes</Text>
           {openObligations.length === 0 ? <View style={styles.empty}><Text style={styles.emptyTitle}>Sin cargos pendientes</Text><Text style={styles.muted}>Puedes registrar un pago manual si hace falta.</Text></View> : null}
           {openObligations.slice(0, 5).map((item) => (
-            <Pressable key={item.id} style={styles.obligation} onPress={() => openNew(item)}>
+            <Pressable key={item.id} disabled={!canWrite || saving} style={styles.obligation} onPress={() => openNew(item)}>
               <View style={{ flex: 1 }}><Text style={styles.rowTitle}>{item.concept}</Text><Text style={styles.rowMeta}>Vence {item.due_date}</Text></View>
               <View style={styles.balanceBox}><Text style={styles.balance}>{money(item.balance)}</Text><Text style={styles.linkText}>Registrar pago</Text></View>
             </Pressable>
@@ -229,7 +260,7 @@ export default function CustomerPaymentsScreen() {
               return (
                 <Pressable
                   key={payment.id}
-                  disabled={voided}
+                  disabled={voided || !canWrite || saving}
                   style={[styles.row, voided && styles.voidedRow, index === Math.min(record.payments.length, visibleCount) - 1 && styles.rowLast]}
                   onPress={() => openCorrection(payment)}
                 >
@@ -250,7 +281,7 @@ export default function CustomerPaymentsScreen() {
         </>
       ) : null}
 
-      <KeyboardAwareModal visible={modalOpen} onClose={() => setModalOpen(false)}>
+      <KeyboardAwareModal visible={modalOpen && canWrite} onClose={() => setModalOpen(false)}>
         <Text style={styles.modalCustomerName}>{adminCustomerDisplayName(record?.profile)}</Text>
         <Text style={styles.modalKicker}>Pago</Text>
         <Text style={styles.modalTitle}>{form.payment ? 'Corregir pago' : 'Registrar pago'}</Text>
@@ -278,13 +309,13 @@ export default function CustomerPaymentsScreen() {
         <Text style={styles.label}>Nota</Text>
         <TextInput value={form.notes} onChangeText={(notes) => setForm((current) => ({ ...current, notes }))} placeholder="Nota opcional" multiline style={[styles.input, styles.textArea]} />
 
-        <Pressable disabled={saving} style={styles.primary} onPress={savePayment}><Text style={styles.primaryText}>{saving ? 'Guardando...' : form.payment ? 'Guardar correccion' : 'Registrar pago'}</Text></Pressable>
+        <Pressable disabled={saving || !canWrite} style={styles.primary} onPress={savePayment}><Text style={styles.primaryText}>{saving ? 'Guardando...' : form.payment ? 'Guardar correccion' : 'Registrar pago'}</Text></Pressable>
         {form.payment ? (
           <>
             <Text style={styles.label}>Motivo de anulación</Text>
             <TextInput value={voidReason} onChangeText={setVoidReason} placeholder="Ej. captura duplicada o monto incorrecto" multiline style={[styles.input, styles.textArea]} />
             <Text style={styles.muted}>Anular no borra el pago: lo conserva como histórico y lo excluye del saldo.</Text>
-            <Pressable disabled={saving} style={styles.deleteFull} onPress={() => voidPayment(form.payment as AdminCustomerPayment)}><Text style={styles.deleteFullText}>Anular pago</Text></Pressable>
+            <Pressable disabled={saving || !canWrite} style={styles.deleteFull} onPress={() => voidPayment(form.payment as AdminCustomerPayment)}><Text style={styles.deleteFullText}>Anular pago</Text></Pressable>
           </>
         ) : null}
         <Pressable disabled={saving} style={styles.secondary} onPress={() => setModalOpen(false)}><Text style={styles.secondaryText}>Cancelar</Text></Pressable>
@@ -347,3 +378,4 @@ const styles = StyleSheet.create({
   secondaryText: { color: ucapsaBrand.colors.redDark, fontSize: 13, fontWeight: '900' },
   modalCustomerName: { color: ucapsaBrand.colors.redDark, fontSize: 13, fontWeight: '900', marginBottom: 6 },
 });
+

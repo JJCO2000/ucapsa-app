@@ -1,3 +1,4 @@
+import { readCompleteSnapshot, incompleteSnapshotError } from '../utils/complete-snapshot.utils';
 import { supabase } from '../lib/supabase';
 import type { MemberVisit, Profile } from '../types/app.types';
 
@@ -98,7 +99,15 @@ export async function getAdminMemberVisits(limit = 100): Promise<AdminMemberVisi
   return visits.map((visit) => ({ ...visit, profile: profiles[visit.user_id] ?? null }));
 }
 
-export async function getAdminMemberVisitsForUser(userId: string): Promise<MemberVisit[]> {
+export async function getAdminMemberVisitsForUser(userId: string, accessToken?: string): Promise<MemberVisit[]> {
+  if (accessToken) {
+    const rows = await readCompleteSnapshot<MemberVisit>((from, to) => supabase.from('member_visits')
+      .select('id,user_id,membership_id,visited_at,visit_date,source,recorded_by,notes,created_at,updated_at', { count: 'exact' })
+      .eq('user_id', userId).order('visited_at', { ascending: false }).order('id', { ascending: false })
+      .range(from, to).setHeader('Authorization', `Bearer ${accessToken}`));
+    if (rows.some(row => row.user_id !== userId)) throw incompleteSnapshotError('Unexpected visit owner.');
+    return rows;
+  }
   const { data, error } = await supabase.from('member_visits').select('*').eq('user_id', userId).order('visited_at', { ascending: false });
   if (error) throw error;
   return (data ?? []) as MemberVisit[];
@@ -128,3 +137,4 @@ export async function deleteMemberVisitAdmin(visitId: string): Promise<void> {
   const { error } = await supabase.rpc('delete_member_visit_admin', { p_visit_id: visitId });
   if (error) throw error;
 }
+
