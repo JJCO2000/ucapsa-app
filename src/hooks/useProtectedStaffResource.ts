@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { useSession } from './useSession';
+import { devWarn } from '../lib/client-diagnostics';
 import { protectedStaffRepository } from '../services/offline/protected-staff-read.service';
 import type { StaffResource } from '../services/offline/protected-staff-read.core';
 import { subscribeToForegroundReadRecovery } from '../services/foreground-read-recovery.service';
@@ -16,13 +17,20 @@ function initial<T>(key: string): State<T> {
 export function useProtectedStaffResource<T>(resource: StaffResource, variant: string, enabled: boolean, load: () => Promise<T>) {
   const { user, role, localReadOnly } = useSession();
   const scope = user?.id ?? '';
-  const key = JSON.stringify([scope, role, resource, variant, enabled]);
+  const addressKey = JSON.stringify([scope, role, resource, variant, enabled]);
+  const identity = useRef({ addressKey, epoch: 0 });
+  const generation = useRef(0);
+  if (identity.current.addressKey !== addressKey) {
+    identity.current = { addressKey, epoch: identity.current.epoch + 1 };
+    generation.current++;
+  }
+  // A → B → A is a new view identity, not permission to reuse A's old UI state.
+  const key = JSON.stringify([addressKey, identity.current.epoch]);
   const currentKey = useRef(key);
   currentKey.current = key;
-  const generation = useRef(0);
   const [stored, setStored] = useState<State<T>>(() => initial(key));
   const refresh = useCallback(async () => {
-    if (!enabled || !scope || !role) return;
+    if (!enabled || !scope || !role || currentKey.current !== key) return;
     const run = ++generation.current;
     const current = () => currentKey.current === key && generation.current === run;
     const publish = (state: State<T>) => { if (current()) setStored(state); };
@@ -53,6 +61,8 @@ export function useProtectedStaffResource<T>(resource: StaffResource, variant: s
         publish({ ...empty, data, loading: false });
       }
     } catch (error) {
+      if (!current()) return;
+      devWarn('Could not refresh protected staff resource.', resource);
       publish(cached && isRecoverableSessionError(error) ? { ...cached, refreshing: false } : { ...empty, loading: false, error: true });
     }
   }, [enabled, scope, role, resource, variant, key, localReadOnly, load]);
@@ -66,3 +76,4 @@ export function useProtectedStaffResource<T>(resource: StaffResource, variant: s
   const state = stored.key === key && enabled ? stored : initial<T>(key);
   return { ...state, refresh };
 }
+

@@ -139,6 +139,7 @@ const mockReact={
 const hookModules={
  'react':mockReact,'expo-router':{useFocusEffect:fn=>{focusEffect=fn}},
  './useSession':{useSession:()=>session},
+ '../lib/client-diagnostics':{devWarn:()=>{}},
  '../services/offline/protected-staff-read.service':{protectedStaffRepository:{
    read:async()=>hookDisk,refresh:async(_address,load)=>({data:await load(),saved_at:'2026-12-20T00:00:00Z'})
  }},
@@ -160,3 +161,4 @@ assert.equal(state.data,null,'old account hidden synchronously on rerender');
 releaseRemote(['old response']);await hookSync;state=renderHook();
 assert.equal(state.data,null,'old async response cannot reappear');
 console.log('PASS: actual shared read hook cold local-only, saved data before remote, and late account change');
+

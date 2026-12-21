@@ -1,0 +1,7 @@
+# P0 — recuperación de gates después de integrar lecturas protegidas
+
+Base: 85257c288c2cfc66357c17d03978b9f8516740ba. Ejecución fallida 50713892853.
+Los tests anteriores extraían callbacks con setters que ya fueron reemplazados; se cambia su harness para ejecutar el callback real unido al hook real con dobles de React, foco, repositorio y red. Se conservan contratos de conteo de clientes únicos, saldo oficial, membresía real, foco, cuenta, renovación, errores y permisos. Se diferencia fallo de red de RPC opcional ausente. La antigüedad de siete días no oculta datos locales.
+El hook invalida identidad de render A→B→A y evita que una función de refresh antigua invalide una carga actual; diagnostica fallo sin registrar datos privados. No cambia política de permisos, transportes ni persistencia.
+Validación focalizada sobre archivos exactos de la base descargados vía GitHub: check:client-followups, test:admin-home-account-isolation, test:trainer-home-latest-summary, test:admin-clients-subtab-ssot, check:payment-history y test-protected-storage-router correctos. Auditoría silent-catches de la copia parcial: 28 archivos, cero revisiones. La clonación completa no estuvo disponible por fallo TLS del entorno; verificación integral corresponde al CI de la rama. Los dobles no certifican SQLCipher ni Android físico.
+Pendientes: expediente/pagos de cliente, roster/horarios, exámenes, precarga y disponibilidad por fecha tras una semana; sonda física y cutover nativo permanecen desactivados. No se modifican main, Supabase, APK, OTA ni dependencias.
