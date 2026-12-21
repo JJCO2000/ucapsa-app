@@ -1,7 +1,7 @@
 import type { LocalStorageBackend } from '../../src/services/offline/local-storage';
-import { accountStorageKeyScope } from '../../src/services/offline/local-storage-keys';
+import { accountStorageKeyScope, protectedStaffKeyRole } from '../../src/services/offline/local-storage-keys';
 
-type Access = { scope: string; assertCurrent: () => void };
+type Access = { scope: string; role?: string; assertCurrent: () => void };
 type Cutover = {
   openAccount(access: Access, permitProvision: boolean): Promise<LocalStorageBackend>;
   lock(scope: string): Promise<void>;
@@ -23,7 +23,7 @@ export function createProtectedStorageRouter(
 ) {
   let chain: Promise<unknown> = Promise.resolve();
   let generation = 0;
-  let active: { scope: string; backend: LocalStorageBackend; assertCurrent: () => void } | null = null;
+  let active: { scope: string; role?: string; backend: LocalStorageBackend; assertCurrent: () => void } | null = null;
   let transitioning: string | null = null;
   const serialize = <T>(operation: () => Promise<T>): Promise<T> => {
     const next = chain.then(operation, operation);
@@ -46,6 +46,8 @@ export function createProtectedStorageRouter(
     if (scope === null) return legacy;
     if (!active || active.scope !== scope) throw Error('Protected account storage locked.');
     active.assertCurrent();
+    const staffRole = protectedStaffKeyRole(key);
+    if (staffRole !== null && (!staffRole || staffRole !== active.role)) throw Error('Protected staff role denied.');
     return active.backend;
   }
   // Global reads (identity installation marker, public data, preferences)
@@ -60,7 +62,10 @@ export function createProtectedStorageRouter(
     if (!keys.length) return empty;
     const scope = protectedKeyScope(keys[0]);
     if (keys.some(key => protectedKeyScope(key) !== scope)) throw Error('Mixed storage scopes.');
-    return single(keys[0], operation);
+    return single(keys[0], backend => {
+      if (scope !== null) keys.forEach(route);
+      return operation(backend);
+    });
   }
   const storage: LocalStorageBackend = {
     getItem: key => single(key, backend => backend.getItem(key)),
@@ -73,7 +78,7 @@ export function createProtectedStorageRouter(
       active.assertCurrent();
       const scoped = await active.backend.getAllKeys();
       active.assertCurrent();
-      return [...globals, ...scoped];
+      return [...globals, ...scoped.filter(key => protectedKeyScope(key) === active?.scope && (protectedStaffKeyRole(key) === null || protectedStaffKeyRole(key) === active?.role))];
     }),
     multiGet: keys => batch<readonly (readonly [string, string | null])[]>(keys, [], backend => backend.multiGet(keys)),
     multiRemove: keys => batch<void>(keys, undefined, backend => backend.multiRemove(keys)),
@@ -125,7 +130,7 @@ export function createProtectedStorageRouter(
         // to the transition. Repositories cannot see a provisional account.
         if (validateBeforePublish) await validateBeforePublish(backend);
         assertCurrent();
-        active = { scope: access.scope, backend, assertCurrent };
+        active = { scope: access.scope, role: access.role, backend, assertCurrent };
       } catch (error) {
         await cutover.lock(access.scope);
         throw error;
@@ -145,3 +150,4 @@ export function createProtectedStorageRouter(
   }
   return { storage, open, acquireProtectedAccount, lock: (scope: string) => invalidate(scope, false), revoke: (scope: string) => invalidate(scope, true) };
 }
+

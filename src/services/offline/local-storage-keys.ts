@@ -1,10 +1,15 @@
+import type { AppRole } from '../../types/app.types';
+
 /** Physical key names are a compatibility contract. Do not rename existing keys. */
 const clientReadPrefix = (scope: string) => `ucapsa:client-read:v1:${scope}:`;
+const staffReadPrefix = (scope: string) => `ucapsa:staff-read:v1:${scope}:`;
 const achievementPrefix = (scope: string) => `ucapsa:achievements:v2:${scope}:`;
 const reminderPrefix = (scope: string) => `@ucapsa:intro-reminder:${scope}:`;
 
 export const storageKeys = {
   clientReadPrefix,
+  staffReadPrefix,
+  staffRead: (scope: string, role: string, resource: string, variant: string) => staffReadPrefix(scope) + role + ':' + resource + ':' + encodeURIComponent(variant),
   clientRead: (scope: string, resource: string) => clientReadPrefix(scope) + resource,
   protectedPaymentOverview: (scope: string) => clientReadPrefix(scope) + 'payment-overview-protected-v1',
   legacyCustomerValue: (scope: string) => `ucapsa:customer-value:v1:${scope}`,
@@ -42,7 +47,7 @@ const exactAccountKeys = [
   storageKeys.practiceTargetDays, storageKeys.quickHelp,
 ];
 const prefixedAccountKeys = [
-  storageKeys.clientReadPrefix, storageKeys.achievementPrefix, storageKeys.reminderPrefix,
+  storageKeys.clientReadPrefix, storageKeys.staffReadPrefix, storageKeys.achievementPrefix, storageKeys.reminderPrefix,
   (scope: string) => storageKeys.tabHelp(scope, ''),
 ];
 
@@ -76,5 +81,27 @@ export function accountStorageKeyScope(key: string): string | null {
 // New protected-only records must not be imported from the plaintext source.
 export function legacyAccountStorageKeyMatcher(scope: string): (key: string) => boolean {
   const permits = accountStorageKeyMatcher(scope);
-  return key => permits(key) && key !== storageKeys.protectedPaymentOverview(scope);
+  return key => permits(key) && key !== storageKeys.protectedPaymentOverview(scope) && !key.startsWith(staffReadPrefix(scope));
+}
+
+const adminRoles: readonly AppRole[] = ['admin', 'super_admin'];
+// Resource authorization is independent of screen visibility.
+export const staffResourceRoles = {
+  'admin-classes': adminRoles,
+  'admin-directory': adminRoles,
+  'admin-payments': adminRoles,
+  'admin-home': adminRoles,
+  'admin-tomorrow': adminRoles,
+  'trainer-home': ['trainer'] as readonly AppRole[],
+} as const;
+export type StaffResource = keyof typeof staffResourceRoles;
+
+// A malformed staff key is private but never authorized.
+export function protectedStaffKeyRole(key: string): string | null {
+  if (!key.startsWith(staffReadPrefix('').slice(0,-1))) return null;
+  const scope = accountStorageKeyScope(key);
+  const parts = scope ? key.slice(staffReadPrefix(scope).length).split(':') : [];
+  const [role, resource, variant] = parts;
+  return parts.length === 3 && variant && Object.prototype.hasOwnProperty.call(staffResourceRoles, resource)
+    && staffResourceRoles[resource as StaffResource].includes(role as AppRole) ? role : '';
 }

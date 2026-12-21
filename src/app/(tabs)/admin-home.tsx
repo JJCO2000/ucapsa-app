@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Redirect, router } from 'expo-router';
+import { useCallback, useMemo } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
@@ -8,21 +8,20 @@ import { ucapsaBrand } from '../../constants/brand';
 import { preregistrationEnabled } from '../../constants/preregistrationFeature';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
-import { getAdminClassRsvpSummary, tomorrowDateKey, type AdminClassRsvpSummary } from '../../services/class-rsvp.service';
+import { getAdminClassRsvpSummary, tomorrowDateKey } from '../../services/class-rsvp.service';
 import { getProgramClassCancellations } from '../../services/program-cancellations.service';
 import { getPrograms, getProgramSchedules } from '../../services/program-schedules.service';
 import { groupOfficialStaffClasses, groupPublicStaffSchedules } from '../../services/staff-class-summary.domain';
 import { useStaffPublicSchedule } from '../../hooks/useStaffPublicSchedule';
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
-import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
+import { useProtectedStaffResource } from '../../hooks/useProtectedStaffResource';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
-import type { ProgramClassCancellation, ProgramSchedule, UcapsaProgram } from '../../types/app.types';
 import { getAdminMembershipRows } from '../../services/memberships.service';
 import { getAdminClientFollowupRows } from '../../services/admin-client-followups.service';
 import { getAdminProgramInterestRequests } from '../../services/program-interest.service';
 import { getAdminTrainingDecisionRows } from '../../services/admin-training-decisions.service';
 import { getAdminPaymentAttentionRows } from '../../services/payments.service';
-import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
+import { friendlyReadError } from '../../utils/async.utils';
 
 type DashboardStats = {
   pendingRequests: number;
@@ -45,138 +44,58 @@ export default function AdminHomeTab() {
   const { user, profile, role, isAdmin } = useSession();
   const userId = isAdmin ? user?.id ?? '' : '';
   const {snapshot:publicSchedule,refresh:refreshPublicSchedule} = useStaffPublicSchedule(Boolean(userId));
-  const activeUserIdRef = useRef(userId);
-  activeUserIdRef.current = userId;
-  const loadRunRef = useRef(0);
-  const [resolvedForUserId, setResolvedForUserId] = useState<string | null>(null);
-  const [stats, setStats] = useState<DashboardStats>(emptyStats);
-  const [tomorrowClasses, setTomorrowClasses] = useState<AdminClassRsvpSummary[]>([]);
-  const [tomorrowOfficial, setTomorrowOfficial] = useState<{
-    schedules: ProgramSchedule[];
-    programs: UcapsaProgram[];
-    cancellations: ProgramClassCancellation[];
-  } | null>(null);
-  const [tomorrowSummaryFailed, setTomorrowSummaryFailed] = useState(false);
-  const [interestRequestsUnavailable, setInterestRequestsUnavailable] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Keep the previous account's private indicators hidden even before focus effects run.
-  const hasData = Boolean(userId) && resolvedForUserId === userId;
-
+  const loadStats = useCallback(async () => {
+    const [memberships, paymentAttentionRows, trainingDecisions, clientFollowups, programInterests] = await Promise.all([
+      getAdminMembershipRows(), getAdminPaymentAttentionRows(), getAdminTrainingDecisionRows(), getAdminClientFollowupRows(),
+      getAdminProgramInterestRequests().catch((cause) => {
+        // Only the known missing RPC is optional, never an authorization or
+        // transport failure that could replace a complete committed snapshot.
+        if (!['PGRST202', '42883'].includes(cause?.code)) throw cause;
+        devWarn('admin-home: program interest requests unavailable before migration.', cause);
+        return null;
+      }),
+    ]);
+    const stats: DashboardStats = {
+      pendingRequests: memberships.filter(item => item.membership.status === 'pending').length,
+      paymentAttention: paymentAttentionRows.length,
+      trainingDecisions: trainingDecisions.length,
+      clientFollowups: new Set(clientFollowups.map(row => row.userId)).size,
+      programInterests: programInterests?.length ?? 0,
+    };
+    return { stats, interestRequestsUnavailable: programInterests === null };
+  }, []);
+  const tomorrow = tomorrowDateKey();
+  const loadTomorrow = useCallback(async () => {
+    const [tomorrowClasses, schedules, programs, cancellations] = await Promise.all([
+      getAdminClassRsvpSummary(tomorrow), getProgramSchedules(tomorrow),
+      getPrograms(), getProgramClassCancellations(),
+    ]);
+    return { tomorrowClasses, schedules, programs, cancellations };
+  }, [tomorrow]);
+  const summary = useProtectedStaffResource('admin-home', 'all', isAdmin, loadStats);
+  const official = useProtectedStaffResource('admin-tomorrow', tomorrow, isAdmin, loadTomorrow);
+  const stats = summary.data?.stats ?? emptyStats;
+  const hasData = summary.data !== null;
+  const interestRequestsUnavailable = summary.data?.interestRequestsUnavailable ?? false;
+  const tomorrowSummaryFailed = official.error;
+  const loading = summary.loading;
+  const refreshing = summary.refreshing || official.refreshing;
+  const error = summary.error ? friendlyReadError('No se pudo actualizar el resumen administrativo.') : null;
   const displayName = useMemo(
     () => profile?.full_name?.trim() || user?.email || 'Administrador',
     [profile?.full_name, user?.email],
   );
   const roleLabel = role === 'super_admin' ? 'Superadmin' : 'Admin';
   const pendingTotal = stats.trainingDecisions + stats.pendingRequests + stats.paymentAttention + stats.clientFollowups + stats.programInterests;
-  const officialTomorrowKnown = hasData && !tomorrowSummaryFailed && Boolean(tomorrowOfficial);
+  const officialTomorrowKnown = official.data !== null;
   const usingPublicSchedule = !officialTomorrowKnown && Boolean(publicSchedule);
-  const groupedTomorrowClasses = useMemo(() => officialTomorrowKnown && tomorrowOfficial ? groupOfficialStaffClasses(
-    tomorrowClasses, tomorrowOfficial.schedules, tomorrowOfficial.programs, tomorrowOfficial.cancellations, tomorrowDateKey(),
-  ) : publicSchedule ? groupPublicStaffSchedules(publicSchedule.data.schedules, publicSchedule.data.programs, publicSchedule.data.cancellations, tomorrowDateKey()) : [],
-  [officialTomorrowKnown, tomorrowClasses, tomorrowOfficial, publicSchedule]);
-
-
-  const load = useCallback(async () => {
-    const runId = ++loadRunRef.current;
-    const isCurrentRun = () => loadRunRef.current === runId
-      && activeUserIdRef.current === userId;
-    if (!isAdmin || !userId) return;
-
-    setLoading(true);
-    setError(null);
-    setResolvedForUserId(null);
-    setStats(emptyStats);
-    setTomorrowClasses([]);
-    setTomorrowOfficial(null);
-    setTomorrowSummaryFailed(false);
-    setInterestRequestsUnavailable(false);
-
-    try {
-      const [memberships, paymentAttentionRows, trainingDecisions, clientFollowups, programInterests] = await withOperationTimeout(
-        Promise.all([
-          getAdminMembershipRows(),
-          getAdminPaymentAttentionRows(),
-          getAdminTrainingDecisionRows(),
-          getAdminClientFollowupRows(),
-          getAdminProgramInterestRequests().catch((cause) => {
-            devWarn('admin-home: program interest requests unavailable before migration or offline.', cause);
-            return null;
-          }),
-        ]),
-        DEFAULT_READ_TIMEOUT_MS,
-        'admin-home-load',
-      );
-      if (!isCurrentRun()) return;
-
-      // Memberships, accredited payment debts and follow-ups remain separate SSOTs.
-      setInterestRequestsUnavailable(programInterests === null);
-      setStats({
-        pendingRequests: memberships.filter((item) => item.membership.status === 'pending').length,
-        paymentAttention: paymentAttentionRows.length,
-        trainingDecisions: trainingDecisions.length,
-        // One customer may have several dogs; this card counts PEOPLE.
-        // The detailed follow-up list retains one row per dog from the same RPC.
-        clientFollowups: new Set(clientFollowups.map((row) => row.userId)).size,
-        programInterests: programInterests?.length ?? 0,
-      });
-
-      try {
-        const tomorrow = tomorrowDateKey();
-        const [tomorrowSummary, schedules, programs, cancellations] = await withOperationTimeout(
-          Promise.all([
-            getAdminClassRsvpSummary(tomorrow),
-            getProgramSchedules(tomorrow),
-            getPrograms(),
-            getProgramClassCancellations(),
-          ]),
-          DEFAULT_READ_TIMEOUT_MS,
-          'admin-home-class-rsvp-and-schedules',
-        );
-        if (!isCurrentRun()) return;
-        setTomorrowClasses(tomorrowSummary);
-        setTomorrowOfficial({ schedules, programs, cancellations });
-        setTomorrowSummaryFailed(false);
-      } catch (cause) {
-        if (!isCurrentRun()) return;
-        devWarn('admin-home: could not load tomorrow class RSVP summary; showing unavailable state.', cause);
-        setTomorrowClasses([]);
-        setTomorrowOfficial(null);
-        setTomorrowSummaryFailed(true);
-      }
-
-      if (isCurrentRun()) setResolvedForUserId(userId);
-    } catch (cause) {
-      if (!isCurrentRun()) return;
-      devWarn('admin-home: could not verify administrative summary.', cause);
-      setStats(emptyStats);
-      setTomorrowClasses([]);
-      setTomorrowOfficial(null);
-      setResolvedForUserId(null);
-      setError(friendlyReadError('No se pudo actualizar el resumen administrativo.'));
-    } finally {
-      if (isCurrentRun()) setLoading(false);
-    }
-  }, [isAdmin, userId]);
-
-  useFocusEffect(useCallback(() => {
-    loadRunRef.current += 1;
-    activeUserIdRef.current = userId;
-    setResolvedForUserId(null);
-    setRefreshing(false);
-    if (isAdmin && userId) void load();
-    const unsubscribe = isAdmin && userId ? subscribeToForegroundReadRecovery(load) : undefined;
-    return () => { loadRunRef.current += 1; activeUserIdRef.current = ''; unsubscribe?.(); };
-  }, [isAdmin, userId, load]));
+  const groupedTomorrowClasses = useMemo(() => official.data ? groupOfficialStaffClasses(
+    official.data.tomorrowClasses, official.data.schedules, official.data.programs, official.data.cancellations, tomorrow,
+  ) : publicSchedule ? groupPublicStaffSchedules(publicSchedule.data.schedules, publicSchedule.data.programs, publicSchedule.data.cancellations, tomorrow) : [],
+  [official.data, publicSchedule, tomorrow]);
 
   async function refresh() {
-    setRefreshing(true);
-    try {
-      await Promise.all([load(),refreshPublicSchedule()]);
-    } finally {
-      if (activeUserIdRef.current === userId) setRefreshing(false);
-    }
+    await Promise.all([summary.refresh(), official.refresh(), refreshPublicSchedule()]);
   }
 
   if (!isAdmin) return <Redirect href="/home" />;
@@ -228,6 +147,7 @@ export default function AdminHomeTab() {
       ) : null}
 
 
+      {summary.cached || official.cached ? <OfflineDataNotice label={(summary.cached && isOfflineDataStale(summary.savedAt)) || (official.cached && isOfflineDataStale(official.savedAt)) ? 'Datos administrativos guardados hace más de 72 h.' : 'Datos administrativos guardados. Pendientes de actualizar.'} onRetry={() => void refresh()} /> : null}
       {loading ? (
         <View style={styles.loading}>
           <ActivityIndicator color={ucapsaBrand.colors.red} />
@@ -317,7 +237,7 @@ export default function AdminHomeTab() {
             <MaterialIcons name="cloud-off" size={20} color={ucapsaBrand.colors.muted} />
             <Text style={styles.tomorrowEmptyText}>No se pudo actualizar la asistencia esperada.</Text>
           </View>
-        ) : hasData && !loading && !error ? (
+        ) : officialTomorrowKnown ? (
           <View style={styles.tomorrowEmpty}>
             <MaterialIcons name="event-busy" size={20} color={ucapsaBrand.colors.muted} />
             <Text style={styles.tomorrowEmptyText}>No hay clases programadas mañana.</Text>

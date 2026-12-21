@@ -1,22 +1,25 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AdminStatusPill } from '../../components/admin/AdminStatusPill';
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
+import { useProtectedStaffResource } from '../../hooks/useProtectedStaffResource';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
 import { getAdminPaymentAttentionRows } from '../../services/payments.service';
 import { getAdminClientProfiles } from '../../services/profiles.service';
 import type { Profile } from '../../types/app.types';
-import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
+import { friendlyReadError } from '../../utils/async.utils';
 
 type PaymentView = 'attention' | 'overdue' | 'partial';
 
 type CustomerBalance = {
   userId: string;
-  profile: Profile | null;
+  profile: Pick<Profile, 'full_name' | 'email' | 'phone'> | null;
   balance: number;
   overdue: boolean;
   partial: boolean;
@@ -29,45 +32,30 @@ function money(value: number) {
 
 export default function AdminPaymentsTab() {
   const { isAdmin } = useSession();
-  const [rows, setRows] = useState<CustomerBalance[]>([]);
   const [view, setView] = useState<PaymentView>('attention');
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [hasData, setHasData] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!isAdmin) return;
-    setError(null);
-    const [attentionRows, profiles] = await withOperationTimeout(Promise.all([
-      getAdminPaymentAttentionRows(),
-      getAdminClientProfiles(),
-    ]), DEFAULT_READ_TIMEOUT_MS, 'admin-payments-load');
-
-    const profileByUser = new Map(profiles.map((profile) => [profile.user_id, profile]));
+  const load = useCallback(async (): Promise<CustomerBalance[]> => {
+    const [attentionRows, profiles] = await Promise.all([
+      getAdminPaymentAttentionRows(), getAdminClientProfiles(),
+    ]);
+    const profileByUser = new Map(profiles.map(({user_id, full_name, email, phone}) => [user_id, {full_name, email, phone}]));
     const byUser = new Map<string, CustomerBalance>();
     for (const row of attentionRows) {
       byUser.set(row.userId, {
         userId: row.userId,
         profile: profileByUser.get(row.userId) ?? null,
-        balance: row.balance,
-        overdue: row.overdue,
-        partial: row.partial,
-        obligations: row.obligations,
+        balance: row.balance, overdue: row.overdue, partial: row.partial, obligations: row.obligations,
       });
     }
-
-    setRows([...byUser.values()].sort((a, b) => Number(b.overdue) - Number(a.overdue) || b.balance - a.balance));
-    setHasData(true);
-  }, [isAdmin]);
-
-  useFocusEffect(useCallback(() => {
-    if (!isAdmin) return undefined;
-    setLoading(true);
-    void load().catch(() => setError(friendlyReadError('No se pudieron actualizar los pagos.'))).finally(() => setLoading(false));
-    return undefined;
-  }, [isAdmin, load]));
+    return [...byUser.values()].sort((a, b) => Number(b.overdue) - Number(a.overdue) || b.balance - a.balance);
+  }, []);
+  const read = useProtectedStaffResource('admin-payments', 'attention', isAdmin, load);
+  const rows = read.data ?? [];
+  const hasData = read.data !== null;
+  const loading = read.loading;
+  const error = read.error ? friendlyReadError('No se pudieron actualizar los pagos.') : null;
+  const refreshing = read.refreshing;
+  const refresh = read.refresh;
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -82,11 +70,6 @@ export default function AdminPaymentsTab() {
     });
   }, [rows, search, view]);
 
-  async function refresh() {
-    setRefreshing(true);
-    try { await load(); } catch { setError(friendlyReadError('No se pudieron actualizar los pagos.')); } finally { setRefreshing(false); }
-  }
-
   if (!isAdmin) return <Redirect href="/home" />;
 
   return (
@@ -97,6 +80,7 @@ export default function AdminPaymentsTab() {
         <Text style={styles.subtitle}>Obligaciones oficiales con saldo pendiente. El detalle se gestiona desde cada cliente.</Text>
       </View>
 
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Saldos guardados hace más de 72 h. No son confirmación de pago.' : 'Saldos guardados. No son confirmación de pago.'} onRetry={() => void refresh()} /> : null}
       {error ? <View style={styles.errorBox}><Text style={styles.errorTitle}>No se pudo actualizar</Text><Text style={styles.muted}>{error}</Text><Pressable style={styles.retryButton} onPress={() => void refresh()}><Text style={styles.retryText}>Reintentar</Text></Pressable></View> : null}
       {hasData && !loading && !error ? <View style={styles.metrics}>
         <Metric label="Con saldo" value={rows.length} />

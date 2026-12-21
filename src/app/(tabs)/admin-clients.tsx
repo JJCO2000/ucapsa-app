@@ -1,11 +1,14 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AdminStatusPill } from '../../components/admin/AdminStatusPill';
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
+import { useProtectedStaffResource } from '../../hooks/useProtectedStaffResource';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
 import { getActiveDogNamesByUserIds } from '../../services/dogs.service';
 import { getAdminClientFollowupRows } from '../../services/admin-client-followups.service';
@@ -13,7 +16,7 @@ import { getAdminClientProfiles } from '../../services/profiles.service';
 import { getAdminActiveMembershipUserIds } from '../../services/memberships-admin.service';
 import { directoryStatusLabel, matchesDirectoryFilter } from '../../services/admin-directory-classification.domain';
 import type { Profile } from '../../types/app.types';
-import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
+import { friendlyReadError } from '../../utils/async.utils';
 
 type ClientFilter = 'all' | 'members' | 'clients';
 type ClientIntent = 'default' | 'attendance' | 'payments';
@@ -22,72 +25,32 @@ export default function AdminClientsTab() {
   const { isAdmin } = useSession();
   const params = useLocalSearchParams<{ intent?: string }>();
   const intent: ClientIntent = params.intent === 'attendance' ? 'attendance' : params.intent === 'payments' ? 'payments' : 'default';
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [activeMemberIds, setActiveMemberIds] = useState<ReadonlySet<string>>(new Set());
-  const loadRunRef = useRef(0);
-  const [dogNamesByUser, setDogNamesByUser] = useState<Record<string, string[]>>({});
-  const [followupDogNamesByUser, setFollowupDogNamesByUser] = useState<Record<string, string[]>>({});
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ClientFilter>('all');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [hasData, setHasData] = useState(false);
-
   const load = useCallback(async () => {
-    if (!isAdmin) return;
-    const runId = ++loadRunRef.current;
-    const isCurrentRun = () => loadRunRef.current === runId;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await withOperationTimeout((async () => {
-        const [profileRows, memberIds, followups] = await Promise.all([
-          getAdminClientProfiles(),
-          getAdminActiveMembershipUserIds(),
-          getAdminClientFollowupRows(),
-        ]);
-        const nextDogNames = await getActiveDogNamesByUserIds(profileRows.map((item) => item.user_id));
-        const nextFollowupDogNames = followups.reduce<Record<string, string[]>>((acc, row) => {
-          acc[row.userId] = acc[row.userId] ?? [];
-          if (!acc[row.userId].includes(row.dogName)) acc[row.userId].push(row.dogName);
-          return acc;
-        }, {});
-        return { profileRows, memberIds, nextDogNames, nextFollowupDogNames };
-      })(), DEFAULT_READ_TIMEOUT_MS, 'admin-clients-load');
-      if (!isCurrentRun()) return;
-      setProfiles(result.profileRows);
-      setActiveMemberIds(new Set(result.memberIds));
-      setDogNamesByUser(result.nextDogNames);
-      setFollowupDogNamesByUser(result.nextFollowupDogNames);
-      setHasData(true);
-    } catch {
-      if (!isCurrentRun()) return;
-      // Never keep an obsolete directory or show guessed Socio membership.
-      setProfiles([]);
-      setActiveMemberIds(new Set());
-      setDogNamesByUser({});
-      setFollowupDogNamesByUser({});
-      setHasData(false);
-      setError(friendlyReadError('No se pudo cargar la lista de clientes.'));
-    } finally {
-      if (isCurrentRun()) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, [isAdmin]);
-
-  useFocusEffect(useCallback(() => {
-    loadRunRef.current += 1;
-    setProfiles([]);
-    setActiveMemberIds(new Set());
-    setDogNamesByUser({});
-    setFollowupDogNamesByUser({});
-    setHasData(false);
-    if (isAdmin) void load();
-    return () => { loadRunRef.current += 1; };
-  }, [isAdmin, load]));
+    const [profileRows, memberIds, followups] = await Promise.all([
+      getAdminClientProfiles(), getAdminActiveMembershipUserIds(), getAdminClientFollowupRows(),
+    ]);
+    const nextDogNames = await getActiveDogNamesByUserIds(profileRows.map(item => item.user_id));
+    const nextFollowupDogNames = followups.reduce<Record<string, string[]>>((acc, row) => {
+      acc[row.userId] = acc[row.userId] ?? [];
+      if (!acc[row.userId].includes(row.dogName)) acc[row.userId].push(row.dogName);
+      return acc;
+    }, {});
+    const directoryProfiles: Profile[] = profileRows.map(({ id, user_id, full_name, email, phone, role, avatar_color, created_at, updated_at }) =>
+      ({ id, user_id, full_name, email, phone, role, avatar_color, created_at, updated_at }));
+    return { profileRows: directoryProfiles, memberIds: Array.from(memberIds), nextDogNames, nextFollowupDogNames };
+  }, []);
+  const read = useProtectedStaffResource('admin-directory', 'all', isAdmin, load);
+  const profiles = read.data?.profileRows ?? [];
+  const activeMemberIds = useMemo(() => new Set(read.data?.memberIds ?? []), [read.data]);
+  const dogNamesByUser = read.data?.nextDogNames ?? {};
+  const followupDogNamesByUser = read.data?.nextFollowupDogNames ?? {};
+  const loading = read.loading;
+  const hasData = read.data !== null;
+  const error = read.error ? friendlyReadError('No se pudo cargar la lista de clientes.') : null;
+  const refreshing = read.refreshing;
+  const refresh = read.refresh;
 
   const rows = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -98,12 +61,6 @@ export default function AdminClientsTab() {
       return [profile.full_name, profile.email, profile.phone, ...(dogNamesByUser[profile.user_id] ?? [])].filter(Boolean).some((value) => String(value).toLowerCase().includes(needle));
     });
   }, [activeMemberIds, dogNamesByUser, filter, profiles, search]);
-
-  async function refresh() {
-    if (!isAdmin) return;
-    setRefreshing(true);
-    await load();
-  }
 
   function openClient(profile: Profile) {
     const encoded = encodeURIComponent(profile.user_id);
@@ -135,6 +92,7 @@ export default function AdminClientsTab() {
         <Text style={styles.subtitle}>{subtitle}</Text>
       </View>
 
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Directorio guardado hace más de 72 h.' : 'Directorio guardado. Pendiente de actualizar.'} onRetry={() => void refresh()} /> : null}
       {intent === 'default' ? (
         <>
           <Text style={styles.sectionTitle}>Gestión de clientes</Text>

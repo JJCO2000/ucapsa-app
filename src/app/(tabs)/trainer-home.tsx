@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { Redirect, router } from 'expo-router';
+import { useCallback } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
@@ -10,7 +10,7 @@ import { useSession } from '../../hooks/useSession';
 import { useStaffPublicSchedule } from '../../hooks/useStaffPublicSchedule';
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
 import { groupOfficialStaffClasses, groupPublicStaffSchedules, type StaffClassGroup } from '../../services/staff-class-summary.domain';
-import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
+import { useProtectedStaffResource } from '../../hooks/useProtectedStaffResource';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { getProgramClassCancellations } from '../../services/program-cancellations.service';
 import { getPrograms, getProgramSchedules } from '../../services/program-schedules.service';
@@ -45,64 +45,33 @@ export default function TrainerHomeTab() {
 function TrainerHomeContent() {
   const { profile, isAdmin, capabilities } = useSession();
   const {snapshot:publicSchedule,refresh:refreshPublicSchedule} = useStaffPublicSchedule(capabilities.canUseTrainingWorkspace && !isAdmin);
-  const [days, setDays] = useState<StaffDayOverview[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const loadRunRef = useRef(0);
-
   const today = localTodayKey();
   const tomorrow = tomorrowKey();
-  const officialKnown = !loading && !error;
+  const load = useCallback(async (): Promise<StaffDayOverview[]> => {
+    const [todayRows, tomorrowRows, todaySchedules, tomorrowSchedules, programs, cancellations] =
+      await Promise.all([
+        getStaffClassSummary(today), getStaffClassSummary(tomorrow),
+        getProgramSchedules(today), getProgramSchedules(tomorrow),
+        getPrograms(), getProgramClassCancellations(),
+      ]);
+    return [
+      { label: 'HOY', dateKey: today, groups: mergeOfficialSchedules(todayRows, todaySchedules, programs, cancellations, today) },
+      { label: 'MAÑANA', dateKey: tomorrow, groups: mergeOfficialSchedules(tomorrowRows, tomorrowSchedules, programs, cancellations, tomorrow) },
+    ];
+  }, [today, tomorrow]);
+  const read = useProtectedStaffResource('trainer-home', today + '/' + tomorrow, capabilities.canUseTrainingWorkspace && !isAdmin, load);
+  const loading = read.loading;
+  const error = read.error ? 'No se pudieron cargar las clases.' : null;
+  const refreshing = read.refreshing;
+  const officialKnown = read.data !== null;
   const usingPublicSchedule = !officialKnown && Boolean(publicSchedule);
-  const visibleDays = officialKnown ? days : publicSchedule ? ([
+  const visibleDays = officialKnown ? read.data! : publicSchedule ? ([
     {label:'HOY',dateKey:today,groups:groupPublicStaffSchedules(publicSchedule.data.schedules,publicSchedule.data.programs,publicSchedule.data.cancellations,today)},
     {label:'MAÑANA',dateKey:tomorrow,groups:groupPublicStaffSchedules(publicSchedule.data.schedules,publicSchedule.data.programs,publicSchedule.data.cancellations,tomorrow)},
   ] satisfies StaffDayOverview[]) : [];
   const firstName = (profile?.full_name || 'Entrenador').trim().split(/\s+/)[0] || 'Entrenador';
-
-  const load = useCallback(async () => {
-    if (!capabilities.canUseTrainingWorkspace) return;
-    const runId = ++loadRunRef.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const [todayRows, tomorrowRows, todaySchedules, tomorrowSchedules, programs, cancellations] =
-        await Promise.all([
-          getStaffClassSummary(today), getStaffClassSummary(tomorrow),
-          getProgramSchedules(today), getProgramSchedules(tomorrow),
-          getPrograms(), getProgramClassCancellations(),
-        ]);
-      if (runId !== loadRunRef.current) return;
-      setDays([
-        { label: 'HOY', dateKey: today,
-          groups: mergeOfficialSchedules(todayRows, todaySchedules, programs, cancellations, today) },
-        { label: 'MAÑANA', dateKey: tomorrow,
-          groups: mergeOfficialSchedules(tomorrowRows, tomorrowSchedules, programs, cancellations, tomorrow) },
-      ]);
-    } catch (cause) {
-      if (runId !== loadRunRef.current) return;
-      setDays([]);
-      setError(cause instanceof Error ? cause.message : 'No se pudieron cargar las clases.');
-    } finally {
-      if (runId === loadRunRef.current) setLoading(false);
-    }
-  }, [capabilities.canUseTrainingWorkspace, today, tomorrow]);
-
-  useFocusEffect(useCallback(() => {
-    // Prevent an older tab focus or different session from restoring stale data.
-    loadRunRef.current += 1;
-    setDays([]);
-    setError(null);
-    setLoading(true);
-    void load();
-    const unsubscribe = capabilities.canUseTrainingWorkspace && !isAdmin ? subscribeToForegroundReadRecovery(load) : undefined;
-    return () => { loadRunRef.current += 1; unsubscribe?.(); };
-  }, [load, capabilities.canUseTrainingWorkspace, isAdmin]));
-
   async function refresh() {
-    setRefreshing(true);
-    try { await Promise.all([load(),refreshPublicSchedule()]); } finally { setRefreshing(false); }
+    await Promise.all([read.refresh(), refreshPublicSchedule()]);
   }
 
   if (!capabilities.canUseTrainingWorkspace) return <Redirect href={isAdmin ? '/admin-home' : '/home'} />;
@@ -150,6 +119,7 @@ function TrainerHomeContent() {
         </View>
       ) : null}
 
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Inscripciones guardadas hace más de 72 h.' : 'Inscripciones guardadas. Pendientes de actualizar.'} onRetry={() => void refresh()} /> : null}
       {usingPublicSchedule ? <OfflineDataNotice label={isOfflineDataStale(publicSchedule?.saved_at) ? 'Horarios guardados sin actualizar durante 72 h. Inscripciones sin verificar.' : 'Horarios públicos guardados. Inscripciones sin verificar.'} onRetry={() => void refresh()} /> : null}
       {visibleDays.map(({ label, dateKey, groups }) => (
         <View key={dateKey}>

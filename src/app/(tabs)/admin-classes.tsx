@@ -1,49 +1,38 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { Redirect, router } from 'expo-router';
+import { useCallback } from 'react';
 import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
+import { useProtectedStaffResource } from '../../hooks/useProtectedStaffResource';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
 import { getAdminProgramRows } from '../../services/programs.service';
 import { isTrainingDecisionReady } from '../../services/admin-training-decisions.service';
-import { DEFAULT_READ_TIMEOUT_MS, friendlyReadError, withOperationTimeout } from '../../utils/async.utils';
+import { friendlyReadError } from '../../utils/async.utils';
 
 type ClassStats = { puppy: number; comandos: number; ready: number };
 const emptyStats: ClassStats = { puppy: 0, comandos: 0, ready: 0 };
 
 export default function AdminClassesTab() {
   const { isAdmin } = useSession();
-  const [stats, setStats] = useState<ClassStats>(emptyStats);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [hasData, setHasData] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!isAdmin) return;
-    setError(null);
-    const rows = await withOperationTimeout(getAdminProgramRows(), DEFAULT_READ_TIMEOUT_MS, 'admin-classes-load');
-    setStats({
+  const load = useCallback(async (): Promise<ClassStats> => {
+    const rows = await getAdminProgramRows();
+    return {
       puppy: rows.filter((row) => row.enrollment.status === 'active' && row.program.code === 'puppy').length,
       comandos: rows.filter((row) => row.enrollment.status === 'active' && row.program.code === 'comandos').length,
       ready: rows.filter(isTrainingDecisionReady).length,
-    });
-    setHasData(true);
-  }, [isAdmin]);
-
-  useFocusEffect(useCallback(() => {
-    if (!isAdmin) return undefined;
-    setLoading(true);
-    void load().catch(() => { setHasData(false); setError(friendlyReadError('No se pudo actualizar el resumen de clases.')); }).finally(() => setLoading(false));
-    return undefined;
-  }, [isAdmin, load]));
-
-  async function refresh() {
-    setRefreshing(true);
-    try { await load(); } catch { setHasData(false); setError(friendlyReadError('No se pudo actualizar el resumen de clases.')); } finally { setRefreshing(false); }
-  }
+    };
+  }, []);
+  const read = useProtectedStaffResource('admin-classes', 'all', isAdmin, load);
+  const stats = read.data ?? emptyStats;
+  const hasData = read.data !== null;
+  const loading = read.loading;
+  const error = read.error ? friendlyReadError('No se pudo actualizar el resumen de clases.') : null;
+  const refreshing = read.refreshing;
+  const refresh = read.refresh;
 
   if (!isAdmin) return <Redirect href="/home" />;
 
@@ -55,6 +44,7 @@ export default function AdminClassesTab() {
         <Text style={styles.subtitle}>Programas, asistencias, niveles, horarios y competencia en una sola sección.</Text>
       </View>
 
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Datos guardados hace más de 72 h.' : 'Datos guardados. Pendientes de actualizar.'} onRetry={() => void refresh()} /> : null}
       {loading ? <View style={styles.loading}><Text style={styles.muted}>Actualizando clases...</Text></View> : null}
       {error ? <View style={styles.errorBox}><Text style={styles.errorTitle}>No se pudo actualizar</Text><Text style={styles.muted}>{error}</Text><Pressable style={styles.retryButton} onPress={() => void refresh()}><Text style={styles.retryText}>Reintentar</Text></Pressable></View> : null}
       {hasData && !error ? (

@@ -63,7 +63,7 @@ export function createProtectedStorageSession(deps: Dependencies) {
       }
       scope = grant.user.id;
       const validated: { cached?: CachedProfileRecord } = {};
-      await deps.router.open({ scope, assertCurrent: attempt.assertCurrent }, false, async candidate => {
+      await deps.router.open({ scope, role: grant.role, assertCurrent: attempt.assertCurrent }, false, async candidate => {
         const record = await deps.readProfile(grant.user.id, candidate);
         attempt.assertCurrent();
         if (!record || record.profile.user_id !== grant.user.id || record.profile.role !== grant.role) {
@@ -147,7 +147,7 @@ export function createProtectedStorageSession(deps: Dependencies) {
       await deps.clearGrant();
       attempt.assertCurrent();
       const validated: { cached?: CachedProfileRecord } = {};
-      await deps.router.open({ scope, assertCurrent: attempt.assertCurrent }, permitProvision, async candidate => {
+      await deps.router.open({ scope, role: profile.role, assertCurrent: attempt.assertCurrent }, permitProvision, async candidate => {
         await deps.writeProfile(profile, candidate);
         attempt.assertCurrent();
         const committed = await deps.readProfile(userId, candidate);
