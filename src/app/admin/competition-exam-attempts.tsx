@@ -1,8 +1,12 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { useSession } from '../../hooks/useSession';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
 import {
@@ -39,38 +43,16 @@ function scoreLabel(value: number | null, max: number | null) {
 export default function AdminCompetitionExamAttemptsScreen() {
   const { examId: examIdParam } = useLocalSearchParams<{ examId?: string | string[] }>();
   const examId = Array.isArray(examIdParam) ? examIdParam[0] ?? '' : examIdParam ?? '';
-  const [workspace, setWorkspace] = useState<AdminCompetitionExamAttemptsWorkspace | null>(null);
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!examId) {
-      setError('Falta el examen.');
-      setLoading(false);
-      return;
-    }
-    setError(null);
-    try {
-      setWorkspace(await getAdminCompetitionExamAttemptsWorkspace(examId));
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'No se pudieron cargar los intentos.');
-    } finally {
-      setLoading(false);
-    }
-  }, [examId]);
+  const { isAdmin } = useSession();
+  const fetch=useCallback((token:string)=>getAdminCompetitionExamAttemptsWorkspace(examId,token),[examId]);
+  const read=useVerifiedStaffRead('admin-exam-attempts',examId,isAdmin && Boolean(examId),fetch);
+  const workspace=read.data;
+  const {loading,refreshing,refresh:load,canWrite}=read;
+  const refresh=load;
+  const error=read.error ? 'No hay una copia verificada del intento.' : null;
 
-  useFocusEffect(useCallback(() => {
-    setLoading(true);
-    void load();
-    return undefined;
-  }, [load]));
-
-  async function refresh() {
-    setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
-  }
 
   const visibleAttempts = useMemo(() => {
     const clean = query.trim().toLocaleLowerCase('es-MX');
@@ -89,6 +71,7 @@ export default function AdminCompetitionExamAttemptsScreen() {
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Intentos guardados hace más de 72 h' : 'Intentos guardados. Solo consulta.'} onRetry={() => void refresh()} /> : null}
       {loading ? (
         <View style={styles.loadingRow}>
           <ActivityIndicator color={ucapsaBrand.colors.red} />
@@ -114,7 +97,7 @@ export default function AdminCompetitionExamAttemptsScreen() {
           {canCreate ? (
             <Pressable
               style={styles.primaryButton}
-              onPress={() => router.push(`/admin/competition-exam-attempt-form?examId=${encodeURIComponent(workspace.exam.id)}` as never)}
+              disabled={!canWrite} onPress={() => router.push(`/admin/competition-exam-attempt-form?examId=${encodeURIComponent(workspace.exam.id)}` as never)}
             >
               <MaterialIcons name="add" size={20} color={ucapsaBrand.colors.surface} />
               <Text style={styles.primaryButtonText}>Nuevo intento</Text>
@@ -222,3 +205,4 @@ const styles = StyleSheet.create({
   auditNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderRadius: 15, backgroundColor: ucapsaBrand.colors.redSoftMuted, padding: 11, marginTop: 12 },
   auditText: { flex: 1, color: ucapsaBrand.colors.redDark, fontSize: 10, lineHeight: 15, fontWeight: '800' },
 });
+

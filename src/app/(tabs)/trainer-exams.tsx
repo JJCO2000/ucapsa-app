@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { Redirect, router } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { KeyboardAwareModal } from '../../components/ui/KeyboardAwareModal';
@@ -8,6 +8,9 @@ import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
 import { showStaffDialog } from '../../utils/staff-dialog';
 import { devWarn } from '../../lib/client-diagnostics';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
 import {
   createTrainerExamAttempt,
@@ -32,10 +35,7 @@ import {
 
 export default function TrainerExamsTab() {
   const { isAdmin, capabilities } = useSession();
-  const [exams, setExams] = useState<TrainerExamCatalogRow[]>([]);
-  const [drafts, setDrafts] = useState<TrainerExamDraftRow[]>([]);
   const [catalogView, setCatalogView] = useState<'published' | 'drafts'>('published');
-  const [dogs, setDogs] = useState<TrainerExamDog[]>([]);
   const [selectedExam, setSelectedExam] = useState<TrainerExamCatalogRow | null>(null);
   const [dogQuery, setDogQuery] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -50,41 +50,24 @@ export default function TrainerExamsTab() {
   const [newItemPoints, setNewItemPoints] = useState('');
   const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
   const [draftItems, setDraftItems] = useState<ExamDefinitionUploadItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (!capabilities.canUseTrainingWorkspace) return;
-    setError(null);
+  const fetch = useCallback(async (token: string) => {
     try {
-      const [examRows, draftRows, dogRows] = await Promise.all([
-        getTrainerExamCatalog(),
-        getStaffExamDrafts(),
-        getTrainerExamDogs(),
-      ]);
-      setExams(examRows);
-      setDrafts(draftRows);
-      setDogs(dogRows);
+      const [exams, drafts, dogs] = await Promise.all([getTrainerExamCatalog(token), getStaffExamDrafts(token), getTrainerExamDogs(token)]);
+      return { exams, drafts, dogs };
     } catch (cause) {
-      devWarn('trainer-exams: could not complete requested operation.', cause);
-      setError(cause instanceof Error ? cause.message : 'No se pudieron cargar los exámenes.');
-    } finally {
-      setLoading(false);
+      devWarn('trainer-exams: could not refresh protected catalog.', cause);
+      throw cause;
     }
-  }, [capabilities.canUseTrainingWorkspace]);
-
-  useFocusEffect(useCallback(() => {
-    setLoading(true);
-    void load();
-    return undefined;
-  }, [load]));
-
-  async function refresh() {
-    setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
-  }
+  }, []);
+  const read = useVerifiedStaffRead('staff-exam-catalog', 'all', capabilities.canUseTrainingWorkspace, fetch);
+  const { loading, refreshing, refresh: load, canWrite } = read;
+  const { exams, drafts, dogs } = read.data ?? { exams: [], drafts: [], dogs: [] };
+  const error = read.error ? 'No hay catálogo de exámenes verificado.' : null;
+  useEffect(() => {
+    if (!canWrite) { setSelectedExam(null); setUploadOpen(false); }
+  }, [canWrite]);
+  const refresh = load;
 
   const filteredDogs = useMemo(() => {
     const term = dogQuery.trim().toLocaleLowerCase('es-MX');
@@ -95,7 +78,7 @@ export default function TrainerExamsTab() {
   }, [dogQuery, dogs]);
 
   async function startAttempt(dog: TrainerExamDog) {
-    if (!selectedExam || saving) return;
+    if (!read.isCurrentWrite() || !selectedExam || saving) return;
     try {
       setSaving(true);
       const attemptId = await createTrainerExamAttempt(selectedExam.examId, dog.dogId);
@@ -111,7 +94,7 @@ export default function TrainerExamsTab() {
   }
 
   async function uploadExamScores(exam: TrainerExamCatalogRow) {
-    if (saving) return;
+    if (!read.isCurrentWrite() || saving) return;
     try {
       setSaving(true);
       const items = await getTrainerExamItems(exam.examId);
@@ -152,7 +135,7 @@ export default function TrainerExamsTab() {
   }
 
   async function openSavedDraft(draft: TrainerExamDraftRow) {
-    if (saving) return;
+    if (!read.isCurrentWrite() || saving) return;
     try {
       setSaving(true);
       const definition = await getStaffEditableExamDraft(draft.examId);
@@ -251,7 +234,7 @@ export default function TrainerExamsTab() {
   }
 
   async function chooseExamDefinition() {
-    if (saving) return;
+    if (!read.isCurrentWrite() || saving) return;
     try {
       setSaving(true);
       const picked = await pickAndParseUcapsaExamDefinitionXlsx();
@@ -267,7 +250,7 @@ export default function TrainerExamsTab() {
   }
 
   async function saveExamDraft() {
-    if (saving) return;
+    if (!read.isCurrentWrite() || saving) return;
     const code = draftCode.trim();
     const title = draftTitle.trim();
     const date = draftDate.trim();
@@ -329,7 +312,7 @@ export default function TrainerExamsTab() {
   }
 
   function confirmPublishDraft(draft: TrainerExamDraftRow) {
-    if (saving || !capabilities.canPublishExamDefinition) return;
+    if (!read.isCurrentWrite() || saving || !capabilities.canPublishExamDefinition) return;
     showStaffDialog(
       'Publicar examen',
       'Al publicarlo, la estructura del examen queda congelada. Podrás capturar y subir calificaciones después.',
@@ -344,7 +327,7 @@ export default function TrainerExamsTab() {
   }
 
   async function runPublishDraft(draft: TrainerExamDraftRow) {
-    if (saving || !capabilities.canPublishExamDefinition) return;
+    if (!read.isCurrentWrite() || saving || !capabilities.canPublishExamDefinition) return;
     try {
       setSaving(true);
       await publishTrainerExam(draft.examId);
@@ -363,12 +346,13 @@ export default function TrainerExamsTab() {
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Exámenes guardados hace más de 72 h' : 'Exámenes guardados. Solo consulta.'} onRetry={() => void refresh()} /> : null}
       <View style={styles.header}>
         <Text style={styles.kicker}>{isAdmin ? 'Administración' : 'Entrenador'} · Evaluación</Text>
         <Text style={styles.title}>Exámenes</Text>
         <Text style={styles.subtitle}>Consulta exámenes publicados o borradores. Solo Administración oficializa resultados y cambios de nivel.</Text>
         <Pressable
-          disabled={saving}
+          disabled={saving || !canWrite}
           style={styles.newExamButton}
           onPress={() => { resetDraftUpload(); setUploadOpen(true); }}
         >
@@ -428,7 +412,7 @@ export default function TrainerExamsTab() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Editar borrador ${draft.examTitle}`}
-                      disabled={saving}
+                      disabled={saving || !canWrite}
                       style={[styles.editDraftButton, saving && styles.disabled]}
                       onPress={() => void openSavedDraft(draft)}
                     >
@@ -438,7 +422,7 @@ export default function TrainerExamsTab() {
                   ) : null}
                   {capabilities.canPublishExamDefinition ? (
                     <Pressable
-                      disabled={saving}
+                      disabled={saving || !canWrite}
                       style={[styles.publishDraftButton, saving && styles.disabled]}
                       onPress={() => confirmPublishDraft(draft)}
                     >
@@ -485,7 +469,7 @@ export default function TrainerExamsTab() {
               <Text style={styles.examMeta}>{exam.seasonName} · {exam.itemCount} ejercicios · {exam.maxPoints} pts</Text>
               <View style={styles.examActions}>
                 <Pressable
-                  disabled={saving}
+                  disabled={saving || !canWrite}
                   style={styles.captureButton}
                   onPress={() => { setSelectedExam(exam); setDogQuery(''); }}
                 >
@@ -493,7 +477,7 @@ export default function TrainerExamsTab() {
                   <Text style={styles.captureText}>Capturar</Text>
                 </Pressable>
                 <Pressable
-                  disabled={saving}
+                  disabled={saving || !canWrite}
                   style={styles.uploadButton}
                   onPress={() => void uploadExamScores(exam)}
                 >
@@ -507,7 +491,7 @@ export default function TrainerExamsTab() {
       </View> : null}
 
       <KeyboardAwareModal
-        visible={uploadOpen}
+        visible={uploadOpen && canWrite}
         onClose={() => { setUploadOpen(false); resetDraftUpload(); }}
       >
         <Text style={styles.modalKicker}>{editingDraft ? 'Editar borrador' : 'Nuevo examen'}</Text>
@@ -547,18 +531,18 @@ export default function TrainerExamsTab() {
 
         <Text style={styles.fieldLabel}>Cómo agregar ejercicios</Text>
         <View style={styles.inputModeRow}>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: draftInputMode === 'manual' }} disabled={saving} style={[styles.inputModeButton, draftInputMode === 'manual' && styles.inputModeSelected]} onPress={() => chooseDraftInputMode('manual')}>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: draftInputMode === 'manual' }} disabled={saving || !canWrite} style={[styles.inputModeButton, draftInputMode === 'manual' && styles.inputModeSelected]} onPress={() => chooseDraftInputMode('manual')}>
             <MaterialIcons name="edit-note" size={18} color={draftInputMode === 'manual' ? ucapsaBrand.colors.surface : ucapsaBrand.colors.redDark} />
             <Text style={[styles.inputModeText, draftInputMode === 'manual' && styles.inputModeTextSelected]}>Crear manual</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected: draftInputMode === 'excel' }} disabled={saving} style={[styles.inputModeButton, draftInputMode === 'excel' && styles.inputModeSelected]} onPress={() => chooseDraftInputMode('excel')}>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: draftInputMode === 'excel' }} disabled={saving || !canWrite} style={[styles.inputModeButton, draftInputMode === 'excel' && styles.inputModeSelected]} onPress={() => chooseDraftInputMode('excel')}>
             <MaterialIcons name="upload-file" size={18} color={draftInputMode === 'excel' ? ucapsaBrand.colors.surface : ucapsaBrand.colors.redDark} />
             <Text style={[styles.inputModeText, draftInputMode === 'excel' && styles.inputModeTextSelected]}>Importar Excel</Text>
           </Pressable>
         </View>
 
         {draftInputMode === 'excel' ? (
-          <Pressable disabled={saving} style={styles.definitionButton} onPress={() => void chooseExamDefinition()}>
+          <Pressable disabled={saving || !canWrite} style={styles.definitionButton} onPress={() => void chooseExamDefinition()}>
             <MaterialIcons name="upload-file" size={19} color={ucapsaBrand.colors.purpleDark} />
             <View style={{ flex: 1 }}>
               <Text style={styles.definitionTitle}>{draftFileName || 'Seleccionar Excel del examen'}</Text>
@@ -573,7 +557,7 @@ export default function TrainerExamsTab() {
             <TextInput value={newItemDescription} onChangeText={setNewItemDescription} placeholder="Qué se evaluará" multiline placeholderTextColor={ucapsaBrand.colors.muted} style={[styles.fieldInput, styles.multiInput]} />
             <Text style={styles.fieldLabel}>Puntos máximos</Text>
             <TextInput value={newItemPoints} onChangeText={setNewItemPoints} keyboardType="decimal-pad" placeholder="Ej. 10" placeholderTextColor={ucapsaBrand.colors.muted} style={styles.fieldInput} />
-            <Pressable accessibilityRole="button" disabled={saving} style={styles.addItemButton} onPress={addManualExamItem}>
+            <Pressable accessibilityRole="button" disabled={saving || !canWrite} style={styles.addItemButton} onPress={addManualExamItem}>
               <MaterialIcons name="add-circle-outline" size={18} color={ucapsaBrand.colors.blueDark} />
               <Text style={styles.addItemText}>{editingItemIndex === null ? 'Agregar ejercicio' : 'Guardar ejercicio'}</Text>
             </Pressable>
@@ -590,10 +574,10 @@ export default function TrainerExamsTab() {
                 <Text style={styles.previewPoints}>{item.max_points} pts</Text>
                 {draftInputMode === 'manual' ? (
                   <>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Editar ejercicio ${index + 1}: ${item.title}`} disabled={saving} onPress={() => editManualExamItem(index)}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Editar ejercicio ${index + 1}: ${item.title}`} disabled={saving || !canWrite} onPress={() => editManualExamItem(index)}>
                       <MaterialIcons name="edit" size={19} color={ucapsaBrand.colors.blueDark} />
                     </Pressable>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Quitar ejercicio ${index + 1}: ${item.title}`} disabled={saving} onPress={() => removeManualExamItem(index)}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Quitar ejercicio ${index + 1}: ${item.title}`} disabled={saving || !canWrite} onPress={() => removeManualExamItem(index)}>
                       <MaterialIcons name="delete-outline" size={20} color={ucapsaBrand.colors.danger} />
                     </Pressable>
                   </>
@@ -604,7 +588,7 @@ export default function TrainerExamsTab() {
         ) : null}
 
         <Pressable
-          disabled={saving || !draftCode.trim() || !draftTitle.trim() || draftItems.length === 0}
+          disabled={!canWrite || saving || !draftCode.trim() || !draftTitle.trim() || draftItems.length === 0}
           style={[styles.saveDraftButton, (saving || !draftCode.trim() || !draftTitle.trim() || draftItems.length === 0) && styles.disabled]}
           onPress={() => void saveExamDraft()}
         >
@@ -613,7 +597,7 @@ export default function TrainerExamsTab() {
         </Pressable>
       </KeyboardAwareModal>
 
-      <KeyboardAwareModal visible={Boolean(selectedExam)} onClose={() => setSelectedExam(null)}>
+      <KeyboardAwareModal visible={Boolean(selectedExam) && canWrite} onClose={() => setSelectedExam(null)}>
         <Text style={styles.modalKicker}>Nuevo intento</Text>
         <Text style={styles.modalTitle}>{selectedExam?.examTitle ?? 'Examen'}</Text>
         <Text style={styles.modalSubtitle}>Selecciona el perro que vas a evaluar.</Text>
@@ -631,7 +615,7 @@ export default function TrainerExamsTab() {
 
         <View style={styles.dogList}>
           {filteredDogs.map((dog) => (
-            <Pressable key={dog.dogId} disabled={saving} style={styles.dogRow} onPress={() => void startAttempt(dog)}>
+            <Pressable key={dog.dogId} disabled={saving || !canWrite} style={styles.dogRow} onPress={() => void startAttempt(dog)}>
               <View style={styles.dogIcon}><MaterialIcons name="pets" size={19} color={ucapsaBrand.colors.redDark} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.dogName}>{dog.dogName}</Text>
@@ -728,3 +712,4 @@ const styles = StyleSheet.create({
   dogName: { color: ucapsaBrand.colors.text, fontSize: 13, fontWeight: '900' },
   ownerName: { color: ucapsaBrand.colors.muted, fontSize: 9, fontWeight: '700', marginTop: 2 },
 });
+

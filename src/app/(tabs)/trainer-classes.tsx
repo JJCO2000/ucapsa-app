@@ -1,5 +1,5 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { Calendar, type DateData } from 'react-native-calendars';
@@ -16,10 +16,9 @@ import { getStaffPreregisteredRoster, registerStaffPreregisteredAttendance,
 import { getPrograms, getProgramSchedules } from '../../services/program-schedules.service';
 import { groupPublicStaffSchedules } from '../../services/staff-class-summary.domain';
 import { useStaffPublicSchedule } from '../../hooks/useStaffPublicSchedule';
-import { subscribeToForegroundReadRecovery } from '../../services/foreground-read-recovery.service';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
-import { DEFAULT_READ_TIMEOUT_MS, withOperationTimeout } from '../../utils/async.utils';
 import type { ProgramClassCancellation, ProgramSchedule, UcapsaProgram } from '../../types/app.types';
 import { useSession } from '../../hooks/useSession';
 import {
@@ -103,20 +102,42 @@ function TrainerClassesContent() {
   const [focusedScheduleId, setFocusedScheduleId] = useState(routeScheduleId);
   const [expandedScheduleId, setExpandedScheduleId] = useState<string | null>(routeScheduleId || null);
   const loadRunRef = useRef(0);
-  const [rows, setRows] = useState<StaffRosterRow[]>([]);
-  const [official, setOfficial] = useState<OfficialRosterContext | null>(null);
-  const [introVisits, setIntroVisits] = useState<StaffIntroVisit[]>([]);
-  const [stagedRows, setStagedRows] = useState<StaffPreregisteredRosterRow[]>([]);
-  const [stagedWarning, setStagedWarning] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [introWarning, setIntroWarning] = useState<string | null>(null);
-
-  const renderedRun = loadRunRef.current;
+  const enabled = capabilities.canUseTrainingWorkspace;
+  const fetchRoster = useCallback(async (token: string) => {
+    const [rows, schedules, programs, cancellations] = await Promise.all([
+      getStaffClassRoster(dateKey, token), getProgramSchedules(dateKey, undefined, token),
+      getPrograms(token), getProgramClassCancellations(false, token),
+    ]);
+    return { rows, official: { schedules, programs, cancellations } };
+  }, [dateKey]);
+  const fetchVisits = useCallback((token: string) => getStaffIntroAgendaPlans(dateKey, token), [dateKey]);
+  const fetchStaged = useCallback((token: string) => getStaffPreregisteredRoster(dateKey, token), [dateKey]);
+  const officialRead = useVerifiedStaffRead('staff-class-roster', dateKey + ':official', enabled, fetchRoster);
+  const visitsRead = useVerifiedStaffRead('staff-class-roster', dateKey + ':visits', enabled, fetchVisits);
+  const stagedRead = useVerifiedStaffRead('staff-class-roster', dateKey + ':staged', enabled && preregistrationEnabled, fetchStaged);
+  const rows = officialRead.data?.rows ?? [];
+  const official = officialRead.data?.official ?? null;
+  const introVisits = visitsRead.data ?? [];
+  const stagedRows = stagedRead.data ?? [];
+  const loading = officialRead.loading;
+  const refreshing = officialRead.refreshing || visitsRead.refreshing || stagedRead.refreshing;
+  const error = officialRead.error ? 'No hay roster oficial guardado para esta fecha.' : null;
+  const introWarning = visitsRead.error ? 'No hay visitas iniciales verificadas para esta fecha.' : null;
+  const stagedWarning = stagedRead.error ? 'No hay registro sin cuenta verificado para esta fecha.' : null;
   const officialKnown = !loading && !error && official !== null;
   const usingPublicSchedule = !officialKnown && Boolean(publicSchedule);
+  const canWrite = officialRead.canWrite;
+  const writeState = useRef({dateKey, canWrite, data: officialRead.data, staged: stagedRead.data, stagedWrite: stagedRead.canWrite});
+  const writeRef = useRef(canWrite);
+  writeRef.current = canWrite;
+  if (writeState.current.dateKey !== dateKey || writeState.current.canWrite !== canWrite ||
+      writeState.current.data !== officialRead.data || writeState.current.staged !== stagedRead.data ||
+      writeState.current.stagedWrite !== stagedRead.canWrite) {
+    loadRunRef.current += 1;
+    writeState.current = {dateKey, canWrite, data: officialRead.data, staged: stagedRead.data, stagedWrite: stagedRead.canWrite};
+  }
+  const renderedRun = loadRunRef.current;
   const groups = useMemo(() => {
     const all = officialKnown ? groupRoster(rows, official, dateKey)
       : publicSchedule ? groupRoster([], publicSchedule.data, dateKey) : [];
@@ -124,95 +145,28 @@ function TrainerClassesContent() {
   }, [dateKey, focusedScheduleId, official, rows, officialKnown, publicSchedule]);
 
   const load = useCallback(async () => {
-    if (!capabilities.canUseTrainingWorkspace) return;
-    const runId = ++loadRunRef.current;
-    setLoading(true);
-    setError(null);
-    setIntroWarning(null);
-    setStagedWarning(null);
-    try {
-      // La sección opcional de visitas no debe bloquear el roster oficial.
-      const [roster, schedules, programs, cancellations, visits, preregistered] = await Promise.allSettled([
-        withOperationTimeout(getStaffClassRoster(dateKey), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getStaffClassRoster'),
-        withOperationTimeout(getProgramSchedules(dateKey), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getProgramSchedules'),
-        withOperationTimeout(getPrograms(), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getPrograms'),
-        withOperationTimeout(getProgramClassCancellations(), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getProgramClassCancellations'),
-        withOperationTimeout(getStaffIntroAgendaPlans(dateKey), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getStaffIntroAgendaPlans'),
-        withOperationTimeout(getStaffPreregisteredRoster(dateKey), DEFAULT_READ_TIMEOUT_MS, 'staff-roster-getStaffPreregisteredRoster'),
-      ]);
-      if (runId === loadRunRef.current) {
-        if (roster.status === 'fulfilled') {
-          setRows(roster.value);
-        } else {
-          setRows([]);
-          setError('No pudimos verificar el roster oficial. Reintenta antes de registrar asistencias.');
-        }
-        if (schedules.status === 'fulfilled'
-            && programs.status === 'fulfilled'
-            && cancellations.status === 'fulfilled') {
-          setOfficial({
-            schedules: schedules.value,
-            programs: programs.value,
-            cancellations: cancellations.value,
-          });
-        } else {
-          setOfficial(null);
-          setError('No pudimos verificar los horarios oficiales. Reintenta antes de registrar asistencias.');
-        }
-        if (visits.status === 'fulfilled') {
-          setIntroVisits(visits.value);
-        } else {
-          setIntroVisits([]);
-          setIntroWarning('No pudimos verificar las visitas iniciales. Reintenta para actualizar.');
-        }
-        if (preregistered.status === 'fulfilled') {
-          setStagedRows(preregistered.value);
-        } else {
-          setStagedRows([]);
-          if (preregistrationEnabled) setStagedWarning('No se pudo consultar el registro de perros sin cuenta.');
-        }
-      }
-    } finally {
-      if (runId === loadRunRef.current) setLoading(false);
-    }
-  }, [capabilities.canUseTrainingWorkspace, dateKey]);
-
-  useFocusEffect(useCallback(() => {
-    setLoading(true);
-    void load();
-    const unsubscribe = capabilities.canUseTrainingWorkspace ? subscribeToForegroundReadRecovery(load) : undefined;
-    return () => { loadRunRef.current += 1; unsubscribe?.(); };
-  }, [load, capabilities.canUseTrainingWorkspace]));
+    loadRunRef.current += 1;
+    await Promise.all([officialRead.refresh(), visitsRead.refresh(), stagedRead.refresh()]);
+  }, [officialRead.refresh, visitsRead.refresh, stagedRead.refresh]);
 
   async function refresh() {
-    setRefreshing(true);
-    try { await Promise.all([load(), refreshPublicSchedule()]); } finally { setRefreshing(false); }
+    await Promise.all([load(), refreshPublicSchedule()]);
   }
 
   function selectDate(nextDate: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
     setCalendarOpen(false);
-    setLoading(true);
-    if (nextDate === dateKey) {
-      void load();
-      return;
-    }
-    // Cambiar fecha no debe mantener un filtro de clase de la navegación anterior.
+    if (nextDate === dateKey) { void load(); return; }
     loadRunRef.current += 1;
     setFocusedScheduleId('');
     setExpandedScheduleId(null);
-    setRows([]);
-    setOfficial(null);
-    setIntroVisits([]);
-    setStagedRows([]);
-    setStagedWarning(null);
     setDateKey(nextDate);
   }
 
   async function markAttendance(row: StaffRosterRow) {
-    if (row.attended || busyId || loading || error || dateKey !== localDateKey()) return;
+    if (!canWrite || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;
     const checkedRun = renderedRun;
-    if (checkedRun !== loadRunRef.current) return;
+    if (!writeRef.current || checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Registrar asistencia',
       `¿Confirmas que ${row.dogName} asistió a la clase de hoy?`,
@@ -221,7 +175,7 @@ function TrainerClassesContent() {
         {
           text: 'Registrar',
           onPress: async () => {
-            if (checkedRun !== loadRunRef.current) return;
+            if (!writeRef.current || checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.enrollmentId);
               await registerStaffAttendance({
@@ -243,9 +197,9 @@ function TrainerClassesContent() {
   }
 
   function markStagedAttendance(row: StaffPreregisteredRosterRow) {
-    if (busyId || loading || error || stagedWarning || row.attended || row.authorizationStatus !== 'valid' || dateKey !== localDateKey()) return;
+    if (!canWrite || !stagedRead.canWrite || busyId || loading || error || stagedWarning || row.attended || row.authorizationStatus !== 'valid' || dateKey !== localDateKey()) return;
     const checkedRun = renderedRun;
-    if (checkedRun !== loadRunRef.current) return;
+    if (!writeRef.current || checkedRun !== loadRunRef.current) return;
     showStaffDialog('Registrar asistencia',
       `¿Confirmas que ${row.dogName} asistió hoy? La fecha se conservará cuando el propietario vincule su cuenta.`,
       [
@@ -253,7 +207,7 @@ function TrainerClassesContent() {
         {
           text: 'Registrar',
           onPress: async () => {
-            if (checkedRun !== loadRunRef.current) return;
+            if (!writeRef.current || checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.intakeProgramId);
               await registerStaffPreregisteredAttendance({
@@ -275,9 +229,9 @@ function TrainerClassesContent() {
   }
 
   async function markAbsent(row: StaffRosterRow) {
-    if (row.absent || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;
+    if (!canWrite || row.absent || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;
     const checkedRun = renderedRun;
-    if (checkedRun !== loadRunRef.current) return;
+    if (!writeRef.current || checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Registrar ausencia',
       `¿Confirmas que ${row.dogName} no asistió a esta clase?`,
@@ -287,7 +241,7 @@ function TrainerClassesContent() {
           text: 'No asistió',
           style: 'destructive',
           onPress: async () => {
-            if (checkedRun !== loadRunRef.current) return;
+            if (!writeRef.current || checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.enrollmentId);
               await markStaffAbsence({
@@ -309,9 +263,9 @@ function TrainerClassesContent() {
   }
 
   async function requestMembership(row: StaffRosterRow) {
-    if (busyId || loading || error) return;
+    if (!canWrite || busyId || loading || error) return;
     const checkedRun = renderedRun;
-    if (checkedRun !== loadRunRef.current) return;
+    if (!writeRef.current || checkedRun !== loadRunRef.current) return;
     showStaffDialog(
       'Enviar a revisión de socio',
       `Administración recibirá una solicitud para revisar a ${row.clientName}. El entrenador no aprueba la membresía.`,
@@ -320,7 +274,7 @@ function TrainerClassesContent() {
         {
           text: 'Enviar',
           onPress: async () => {
-            if (checkedRun !== loadRunRef.current) return;
+            if (!writeRef.current || checkedRun !== loadRunRef.current) return;
             try {
               setBusyId(row.userId);
               await requestMembershipReviewFromStaff(row.userId, `Solicitud enviada desde clase con ${row.dogName}.`);
@@ -342,7 +296,7 @@ function TrainerClassesContent() {
   const today = localDateKey();
   const tomorrow = tomorrowKey();
   // Fechas históricas son de consulta; correcciones usan el flujo administrativo auditado.
-  const canMarkAttendance = dateKey === today && officialKnown;
+  const canMarkAttendance = dateKey === today && officialKnown && canWrite;
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
@@ -380,6 +334,9 @@ function TrainerClassesContent() {
       ) : null}
       {dateKey !== today ? <Text style={styles.dateReadOnlyHint}>Fecha de consulta: solo se registra asistencia del día actual. Las correcciones históricas se realizan desde Administración.</Text> : null}
 
+      {officialRead.cached ? <OfflineDataNotice label={isOfflineDataStale(officialRead.savedAt) ? 'Alumnos y asistencias guardados hace más de 72 h' : 'Alumnos y asistencias guardados. Solo consulta.'} onRetry={() => void refresh()} /> : null}
+      {visitsRead.cached ? <OfflineDataNotice label={isOfflineDataStale(visitsRead.savedAt) ? 'Visitas guardadas hace más de 72 h' : 'Visitas guardadas'} /> : null}
+      {stagedRead.cached ? <OfflineDataNotice label={isOfflineDataStale(stagedRead.savedAt) ? 'Preinscritos guardados hace más de 72 h' : 'Preinscritos guardados'} /> : null}
       {usingPublicSchedule ? <OfflineDataNotice label={isOfflineDataStale(publicSchedule?.saved_at)
         ? 'Horarios guardados sin actualizar durante 72 h. Roster sin verificar.'
         : 'Horarios públicos guardados. Roster sin verificar.'} onRetry={() => void refresh()} /> : null}
@@ -485,7 +442,7 @@ function TrainerClassesContent() {
                           <MaterialIcons name="description" size={18} color={ucapsaBrand.colors.blueDark} />
                         </Pressable>
                       ) : null}
-                      <Pressable accessibilityLabel="Solicitar revisión de socio" disabled={busy} style={styles.iconAction} onPress={() => void requestMembership(row)}>
+                      <Pressable accessibilityLabel="Solicitar revisión de socio" disabled={busy || !canWrite} style={styles.iconAction} onPress={() => void requestMembership(row)}>
                         <MaterialIcons name="workspace-premium" size={18} color={ucapsaBrand.colors.purpleDark} />
                       </Pressable>
                       <Pressable
@@ -546,11 +503,11 @@ function TrainerClassesContent() {
                     <View style={styles.actions}>
                       <Pressable accessibilityRole="button"
                         accessibilityLabel={`Registrar asistencia de ${row.dogName} sin cuenta`}
-                        disabled={!canMarkAttendance || !authorized || row.attended || busy}
+                        disabled={!canMarkAttendance || !stagedRead.canWrite || !authorized || row.attended || busy}
                         onPress={() => markStagedAttendance(row)}
                         style={[styles.attendanceButton,
                           row.attended && styles.attendanceDone,
-                          (!canMarkAttendance || !authorized || row.attended || busy) && styles.disabled]}
+                          (!canMarkAttendance || !stagedRead.canWrite || !authorized || row.attended || busy) && styles.disabled]}
                       >
                         <MaterialIcons name={row.attended ? 'check-circle' : 'how-to-reg'} size={18}
                           color={row.attended ? ucapsaBrand.colors.surface : ucapsaBrand.colors.greenDark} />
@@ -628,3 +585,4 @@ const styles = StyleSheet.create({
   absenceTextDone: { color: ucapsaBrand.colors.surface },
   disabled: { opacity: 0.45 },
 });
+

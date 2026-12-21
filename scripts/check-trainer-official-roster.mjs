@@ -33,9 +33,9 @@ assert.equal(typeof groupRoster, 'function');
 for (const token of [
   "const officialKnown = !loading && !error && official !== null",
   "const canMarkAttendance = dateKey === today && officialKnown",
-  "if (row.attended || busyId || loading || error || dateKey !== localDateKey()) return;",
-  "if (row.absent || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;",
-  "if (busyId || loading || error || stagedWarning || row.attended",
+  "if (!canWrite || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;",
+  "if (!canWrite || row.absent || row.attended || busyId || loading || error || dateKey !== localDateKey()) return;",
+  "if (!canWrite || !stagedRead.canWrite || busyId || loading || error || stagedWarning || row.attended",
 ]) {
   assert.ok(source.includes(token), 'Attendance must not mutate on stale/unverified roster: ' + token);
 }
@@ -80,10 +80,11 @@ assert.equal(comandos.rows.length, 2,
   'Shared Comandos schedule must contain Basic and Advanced in one group');
 assert.equal(grouped.filter((g) => g.scheduleId === 'comandos-only').length, 1);
 assert.ok(!grouped.some((g) => g.scheduleId === 'cancelled' || g.scheduleId === 'off-cycle'));
-assert.ok(source.includes('getProgramSchedules(dateKey)'), 'Must project schedule versions for selected date');
-assert.ok(source.includes('getProgramClassCancellations()'), 'Must respect official cancellations');
+assert.ok(source.includes('getProgramSchedules(dateKey, undefined, token)'), 'Must project schedule versions for selected date');
+assert.ok(source.includes('getProgramClassCancellations(false, token)'), 'Must respect official cancellations');
 assert.ok(source.includes('Sin alumnos inscritos en este horario.'),
   'Empty official classes need an explicit accessible description');
 assert.ok(source.includes("const canMarkAttendance = dateKey === today"),
   'Historical dates must remain read-only in Trainer');
 console.log('UCAPSA roster: official empty schedules, Comandos, cancellations, cycles PASS');
+

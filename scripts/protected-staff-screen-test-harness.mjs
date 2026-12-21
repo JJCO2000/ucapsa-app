@@ -22,7 +22,7 @@ export function staffHarness(file, resource, globals, options={}) {
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer)) {
       const call=node.initializer;
       if (call.expression.getText(ast)==='useCallback' && ts.isArrowFunction(call.arguments[0])) callbacks.set(node.name.getText(ast),call.arguments[0]);
-      if (call.expression.getText(ast)==='useProtectedStaffResource' && call.arguments[0]?.text===resource) binding=call;
+      if (['useProtectedStaffResource','useVerifiedStaffRead'].includes(call.expression.getText(ast)) && call.arguments[0]?.text===resource) binding=call;
     }
     ts.forEachChild(node,walk);
   }
@@ -67,6 +67,15 @@ export function staffHarness(file, resource, globals, options={}) {
     capabilities:{get:()=>({canUseTrainingWorkspace:['trainer','admin','super_admin'].includes(session.role)})}
   });
   screen.useProtectedStaffResource=hooks.useProtectedStaffResource;
+  const verifiedHooks={};
+  const verifiedMods={...mods,'./useProtectedStaffResource':hooks,
+    '../services/offline/verified-staff-read.service':{verifiedStaffRead:async(scope,role,resource,load)=>{
+      assert.equal(scope,session.user?.id);assert.equal(role,session.role);
+      if(!['admin','super_admin','trainer'].includes(role)) throw Object.assign(Error('denied'),{status:403});
+      return load('pinned-token');
+    }}};
+  vm.runInNewContext(compile(fs.readFileSync('src/hooks/useVerifiedStaffRead.ts','utf8')),{exports:verifiedHooks,Error,require:id=>{assert.ok(id in verifiedMods,id);return verifiedMods[id];}});
+  screen.useVerifiedStaffRead=verifiedHooks.useVerifiedStaffRead;
   vm.runInNewContext(compile('const '+binding.arguments[3].getText(ast)+'='+callback.getText(ast)+'; exports.render=()=>'+binding.getText(ast)+';'),screen);
   function render(){index=0;return screen.exports.render();}
   const seed=(data,saved_at='2026-12-13T00:00:00Z',variant=options.variant??'all')=>disk.set(addrKey({scope:session.user.id,role:session.role,resource,variant}),{data,saved_at});
@@ -74,3 +83,4 @@ export function staffHarness(file, resource, globals, options={}) {
 }
 export function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{resolve,reject,promise};}
 export async function flush(){for(let i=0;i<20;i++)await Promise.resolve();}
+

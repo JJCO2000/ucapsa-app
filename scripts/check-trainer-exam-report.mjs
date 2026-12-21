@@ -42,7 +42,7 @@ for (const token of [
   }
 }
 for (const token of [
-  'getStaffExamReport(selectedExamId)',
+  "getStaffExamReport(selectedExamId ?? '',token)",
   'selectedDogIds',
   'Exportar Excel',
   'Seleccionar todos',
@@ -62,3 +62,4 @@ assert.ok(!/expo-file-system|expo-sharing/.test(service),
 assert.ok(nativeDownload.includes('Sharing.shareAsync') && webDownload.includes('URL.createObjectURL'),
   'Falta una de las entregas oficiales por plataforma');
 console.log('UCAPSA Excel exámenes con entrega nativa/web SSOT: PASS');
+

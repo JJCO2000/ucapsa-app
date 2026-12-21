@@ -1,11 +1,14 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Redirect, router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
 import { devWarn } from '../../lib/client-diagnostics';
 import { buildTrainingReportStats, exportTrainingReportXlsx, formatTrainingPercentage } from '../../services/training-report-export.service';
@@ -32,92 +35,45 @@ export default function StaffTrainingReportScreen() {
   const [startDate, setStartDate] = useState(month.startDate);
   const [endDate, setEndDate] = useState(month.endDate);
   const [calendarTarget, setCalendarTarget] = useState<DateTarget | null>(null);
-  const [rows, setRows] = useState<StaffTrainingReportRow[]>([]);
-  const [generating, setGenerating] = useState(false);
-  const [previewed, setPreviewed] = useState(false);
-  const [historyRows, setHistoryRows] = useState<StaffRecordedAttendanceRow[]>([]);
-  const [historyLoaded, setHistoryLoaded] = useState(false);
-  const [historyVisible, setHistoryVisible] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [reportError, setReportError] = useState<string | null>(null);
-
-  function showReportError(title: string, message: string) {
-    if (Platform.OS === 'web') setReportError(`${title}: ${message}`);
-    else Alert.alert(title, message);
+  const [exporting,setExporting]=useState(false);
+  const [showPreview,setPreviewed]=useState(false);
+  const [historyVisible,setHistoryVisible]=useState(false);
+  const [reportError,setReportError]=useState<string|null>(null);
+  const fetch=useCallback(async(token:string)=>{
+    const [rows,historyRows]=await Promise.all([getStaffTrainingReport(startDate,endDate,token),getStaffRecordedAttendance(startDate,endDate,token)]);
+    return {rows,historyRows};
+  },[startDate,endDate]);
+  const read=useVerifiedStaffRead('staff-class-roster',JSON.stringify(['report',startDate,endDate]),capabilities.canUseTrainingWorkspace && endDate>=startDate,fetch);
+  const previewed=showPreview && read.data!==null;
+  const rows=read.data?.rows ?? [];
+  const historyRows=read.data?.historyRows ?? [];
+  const historyLoaded=read.data!==null;
+  const generating=read.loading || exporting;
+  const historyLoading=read.loading;
+  function showReportError(title:string,message:string) {
+    if(Platform.OS==='web') setReportError(title+': '+message);
+    else Alert.alert(title,message);
   }
-
-  if (!capabilities.canUseTrainingWorkspace) return <Redirect href={isAdmin ? '/admin-home' : '/home'} />;
-
   async function loadRows() {
     setReportError(null);
-    if (endDate < startDate) {
-      showReportError('Rango inválido', 'La fecha final debe ser igual o posterior a la inicial.');
-      return null;
-    }
-    try {
-      setGenerating(true);
-      const next = await getStaffTrainingReport(startDate, endDate);
-      setRows(next);
-      setPreviewed(true);
-      return next;
-    } catch (cause) {
-      devWarn('UCAPSA staff report preview failed.', cause);
-      showReportError('No se pudo generar', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
-      return null;
-    } finally {
-      setGenerating(false);
-    }
+    setPreviewed(true);
+    if(!read.data) await read.refresh();
   }
-
   async function exportExcel() {
-    const next = await loadRows();
-    if (!next) return;
-    try {
-      setGenerating(true);
-      const recorded = await getStaffRecordedAttendance(startDate, endDate);
-      await exportTrainingReportXlsx(next, startDate, endDate, recorded);
-      setHistoryRows(recorded);
-      setHistoryLoaded(true);
-    } catch (cause) {
-      devWarn('UCAPSA staff report XLSX export failed.', cause);
-      showReportError('No se pudo exportar', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
-    } finally {
-      setGenerating(false);
-    }
+    if(!read.isCurrentWrite() || !read.data) {showReportError('Actualización necesaria','Actualiza con conexión antes de emitir el reporte oficial.');return;}
+    try {setExporting(true);await exportTrainingReportXlsx(rows,startDate,endDate,historyRows);}
+    catch(cause) {devWarn('UCAPSA staff report XLSX export failed.',cause);showReportError('No se pudo exportar',cause instanceof Error?cause.message:'Intenta de nuevo.');}
+    finally {setExporting(false);}
   }
-
   async function openRecordedHistory() {
-    if (historyVisible) { setHistoryVisible(false); return; }
-    if (endDate < startDate) {
-      showReportError('Rango inválido', 'La fecha final debe ser igual o posterior a la inicial.');
-      return;
-    }
-    if (historyLoaded) { setHistoryVisible(true); return; }
-    try {
-      setHistoryLoading(true);
-      const records = await getStaffRecordedAttendance(startDate, endDate);
-      setHistoryRows(records);
-      setHistoryLoaded(true);
-      setHistoryVisible(true);
-    } catch (cause) {
-      devWarn('UCAPSA staff recorded attendance query failed.', cause);
-      showReportError('No se pudo consultar el historial', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
-    } finally {
-      setHistoryLoading(false);
-    }
+    setHistoryVisible(!historyVisible);
+    if(!read.data) await read.refresh();
   }
-
-  function resetRecordedHistory() {
-    setHistoryRows([]);
-    setHistoryLoaded(false);
-    setHistoryVisible(false);
-  }
-
+  function resetRecordedHistory() {setHistoryVisible(false);}
   function setCurrentMonth() {
     const next = currentMonthRange();
     setStartDate(next.startDate);
     setEndDate(next.endDate);
-    setRows([]);
     setPreviewed(false);
     resetRecordedHistory();
   }
@@ -127,15 +83,17 @@ export default function StaffTrainingReportScreen() {
     const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29, 12, 0, 0, 0);
     setStartDate(localDateKey(start));
     setEndDate(localDateKey(today));
-    setRows([]);
     setPreviewed(false);
     resetRecordedHistory();
   }
 
   const stats = useMemo(() => buildTrainingReportStats(rows), [rows]);
 
+  if(!capabilities.canUseTrainingWorkspace) return <Redirect href={isAdmin?'/admin-home':'/home'}/>;
   return (
     <KeyboardAwareScreen>
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt)?'Reporte guardado hace más de 72 h':'Reporte guardado. Solo consulta.'} onRetry={()=>void read.refresh()}/> : null}
+      {read.error?<Text accessibilityRole="alert" style={styles.webError}>No hay reporte verificado para este rango.</Text>:null}
       <View style={styles.header}>
         <Pressable style={styles.backButton} onPress={() => router.back()}>
           <MaterialIcons name="arrow-back" size={20} color={ucapsaBrand.colors.redDark} />
@@ -189,8 +147,7 @@ export default function StaffTrainingReportScreen() {
                 if (day.dateString < startDate) setStartDate(day.dateString);
               }
               setCalendarTarget(null);
-              setRows([]);
-              setPreviewed(false);
+                        setPreviewed(false);
               resetRecordedHistory();
             }}
             theme={{ todayTextColor: ucapsaBrand.colors.red, arrowColor: ucapsaBrand.colors.red }}
@@ -203,7 +160,7 @@ export default function StaffTrainingReportScreen() {
           {generating ? <ActivityIndicator color={ucapsaBrand.colors.redDark} /> : <MaterialIcons name="visibility" size={19} color={ucapsaBrand.colors.redDark} />}
           <Text style={styles.previewText}>Vista previa</Text>
         </Pressable>
-        <Pressable disabled={generating} style={[styles.exportButton, generating && styles.disabled]} onPress={() => void exportExcel()}>
+        <Pressable disabled={generating || !read.canWrite} style={[styles.exportButton, generating && styles.disabled]} onPress={() => void exportExcel()}>
           <MaterialIcons name="table-view" size={19} color={ucapsaBrand.colors.surface} />
           <Text style={styles.exportText}>Exportar estadísticas</Text>
         </Pressable>
@@ -348,3 +305,4 @@ const styles = StyleSheet.create({
   moreText: { color: ucapsaBrand.colors.muted, fontSize: 9, fontWeight: '800', padding: 10, textAlign: 'center' },
   disabled: { opacity: 0.5 },
 });
+

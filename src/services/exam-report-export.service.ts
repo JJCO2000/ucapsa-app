@@ -1,3 +1,4 @@
+import { completeStaffRows } from './offline/verified-staff-read.service';
 import { downloadTrainingReport } from './training-report-download';
 import { strToU8, zipSync } from 'fflate';
 
@@ -27,10 +28,9 @@ export type StaffExamReportRow = {
   evaluatorNote: string | null;
 };
 
-export async function getStaffExamReport(examId: string): Promise<StaffExamReportRow[]> {
-  const { data, error } = await supabase.rpc('get_staff_exam_report', {
-    p_exam_id: examId,
-  });
+export async function getStaffExamReport(examId: string, token?: string): Promise<StaffExamReportRow[]> {
+  const query=()=>supabase.rpc('get_staff_exam_report',{p_exam_id:examId},token?{count:'exact'}:undefined);
+  const {data,error}=token?{error:null,data:await completeStaffRows((from,to)=>query().order('attempt_id').order('item_id').range(from,to).setHeader('Authorization','Bearer '+token),row=>row.attempt_id?JSON.stringify([row.attempt_id,row.item_id]):'')}:await query();
   if (error) throw error;
   return (data ?? []).map((row) => ({
     attemptId: row.attempt_id,
@@ -245,3 +245,4 @@ export async function exportStaffExamReportXlsx(
   const name = `UCAPSA_comparativo_${safe}.xlsx`;
   return downloadTrainingReport(buildStaffExamWorkbookBytes(rows, selectedDogIds), name);
 }
+

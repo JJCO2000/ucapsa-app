@@ -1,8 +1,13 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useMemo, useState, useEffect } from 'react';
 import { Alert, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { getProtectedAdminProgramWorkspace } from '../../services/program-enrollments.service';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { useSession } from '../../hooks/useSession';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { AdminStatusPill } from '../../components/admin/AdminStatusPill';
 import { AdminDogPicker, type AdminDogMode } from '../../components/domain/AdminDogPicker';
 import { KeyboardAwareModal } from '../../components/ui/KeyboardAwareModal';
@@ -15,14 +20,10 @@ import {
   formatProgramScheduleDetailLabel,
   formatProgramScheduleDisplayLabel,
   formatProgramScheduleName,
-  getAdminProgramRows,
   getDefaultProgramLevel,
-  getProgramClientProfiles,
   getProgramEnrollmentDogName,
   getProgramLevelLabel,
-  getProgramSchedules,
   getProgramStatusLabel,
-  getPrograms,
   getRecommendedScheduleId,
   programLevelOptions,
   sortProgramSchedules,
@@ -89,10 +90,6 @@ export default function AdminClassesScreen() {
   const params = useLocalSearchParams<{ userId?: string; program?: string; status?: string }>();
   const routeUserId = typeof params.userId === 'string' ? params.userId.trim() : '';
 
-  const [programs, setPrograms] = useState<UcapsaProgram[]>([]);
-  const [schedules, setSchedules] = useState<ProgramSchedule[]>([]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [rows, setRows] = useState<ProgramEnrollmentWithDetails[]>([]);
   const [createDogs, setCreateDogs] = useState<BasicDog[]>([]);
   const [form, setForm] = useState<EnrollmentFormState>(() => emptyForm());
   const [clientSearch, setClientSearch] = useState('');
@@ -110,50 +107,20 @@ export default function AdminClassesScreen() {
   const [filtersOpen, setFiltersOpen] = useState(Boolean(params.program || params.status));
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [programResult, scheduleResult, profileResult, rowResult] = await Promise.all([
-        getPrograms(),
-        getProgramSchedules(),
-        getProgramClientProfiles(),
-        getAdminProgramRows(),
-      ]);
-      setPrograms(programResult);
-      setSchedules(scheduleResult);
-      setProfiles(profileResult);
-      setRows(rowResult);
-      setForm((current) => {
-        const selected = programResult.find((program) => program.id === current.programId) ?? programResult[0] ?? null;
-        return {
-          ...current,
-          programId: selected?.id ?? '',
-          programLevel: current.programId ? current.programLevel : getDefaultProgramLevel(selected),
-        };
-      });
-    } catch (cause) {
-      Alert.alert('No se pudieron cargar inscripciones', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useFocusEffect(useCallback(() => {
-    void loadData();
-    return undefined;
-  }, [loadData]));
-
-  async function refresh() {
-    setRefreshing(true);
-    try {
-      await loadData();
-    } finally {
-      setRefreshing(false);
-    }
-  }
+  const {isAdmin}=useSession();
+  const fetch=useCallback((token:string)=>getProtectedAdminProgramWorkspace(token),[]);
+  const read=useVerifiedStaffRead('admin-classes','enrollment-list',isAdmin,fetch);
+  const {programs,schedules,profiles,rows}=read.data ?? {programs:[],schedules:[],profiles:[],rows:[]};
+  const {loading,refreshing,refresh:loadData,canWrite}=read;
+  const refresh=loadData;
+  useEffect(()=>{
+    if(!read.data) return;
+    setForm(current=>{
+      const selected=read.data!.programs.find(program=>program.id===current.programId) ?? read.data!.programs[0] ?? null;
+      return {...current,programId:selected?.id ?? '',programLevel:current.programId?current.programLevel:getDefaultProgramLevel(selected)};
+    });
+  },[read.data]);
+  useEffect(()=>{if(!canWrite) setCreateOpen(false);},[canWrite]);
 
   const activeSchedules = useMemo(
     () => schedules.filter((schedule) => schedule.is_active),
@@ -228,6 +195,7 @@ export default function AdminClassesScreen() {
   }
 
   async function chooseProfile(profile: Profile) {
+    if(!read.isCurrentWrite()) return;
     setClientSearch(profileLabel(profile));
     setCreateDogs([]);
     setForm((current) => ({ ...current, userId: profile.user_id, dogId: '', dogMode: 'new', dogName: '' }));
@@ -253,6 +221,7 @@ export default function AdminClassesScreen() {
   }
 
   function openCreate(userId = routeUserId) {
+    if(!read.isCurrentWrite()) return;
     const firstProgram = programs[0] ?? null;
     setForm({
       ...emptyForm(),
@@ -269,6 +238,7 @@ export default function AdminClassesScreen() {
   }
 
   async function handleCreate() {
+    if(!read.isCurrentWrite()) return;
     if (!form.userId) {
       Alert.alert('Selecciona cliente', 'Elige a la persona que se inscribe al programa.');
       return;
@@ -300,6 +270,7 @@ export default function AdminClassesScreen() {
     try {
       setSaving(true);
       const linkedDog = selectedDog ?? await createDogForUserAdmin(form.userId, resolvedDogName);
+      if(!read.isCurrentWrite()) throw new Error('La sesión cambió.');
       await createProgramEnrollment({
         userId: form.userId,
         programId: form.programId,
@@ -323,13 +294,15 @@ export default function AdminClassesScreen() {
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Inscripciones guardadas hace más de 72 h' : 'Inscripciones guardadas. Solo consulta.'} onRetry={() => void refresh()} /> : null}
+      {read.error ? <Pressable onPress={() => void refresh()}><Text style={styles.muted}>No hay inscripciones verificadas. Reintentar</Text></Pressable> : null}
       <View style={styles.hero}>
         <View style={{ flex: 1 }}>
           <Text style={styles.kicker}>Admin · Clases</Text>
           <Text style={styles.title}>Inscripciones</Text>
           <Text style={styles.subtitle}>Busca una inscripción, abre su ficha o crea una nueva. Horarios, cancelaciones y asistencias viven en sus pantallas propias.</Text>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Nueva inscripción" style={styles.addButton} onPress={() => openCreate()}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Nueva inscripción" disabled={!canWrite} style={styles.addButton} onPress={() => openCreate()}>
           <MaterialIcons name="add" size={22} color={ucapsaBrand.colors.surface} />
         </Pressable>
       </View>
@@ -453,7 +426,7 @@ export default function AdminClassesScreen() {
 
       {loading ? <Text style={styles.muted}>Cargando inscripciones...</Text> : null}
 
-      {!loading && filteredRows.length === 0 ? (
+      {!loading && !read.error && filteredRows.length === 0 ? (
         <View style={styles.emptyCard}>
           <MaterialIcons name="school" size={30} color={ucapsaBrand.colors.redDark} />
           <Text style={styles.emptyTitle}>Sin inscripciones visibles</Text>
@@ -492,7 +465,7 @@ export default function AdminClassesScreen() {
       </View>
 
       <CreateEnrollmentModal
-        visible={createOpen}
+        visible={createOpen && canWrite}
         saving={saving}
         form={form}
         programs={programs}
@@ -780,3 +753,4 @@ const styles = StyleSheet.create({
   secondaryButtonText: { color: ucapsaBrand.colors.text, fontSize: 13, fontWeight: '900' },
   disabled: { opacity: 0.5 },
 });
+

@@ -408,7 +408,7 @@ if (/\b(insert|update|delete|truncate)\s+(into|public|from)/i.test(recordedHisto
 for (const token of ['get_staff_recorded_attendance', 'p_start_date', 'p_end_date']) {
   if (!databaseTypes.includes(token)) throw new Error('Tipos de Supabase no fueron regenerados para historial staff: ' + token);
 }
-for (const token of ['getStaffRecordedAttendance(startDate, endDate)', 'historyRows', 'Asistencias registradas', 'getStaffRecordedAttendance(startDate, endDate, recorded)']) {
+for (const token of ['getStaffRecordedAttendance(startDate,endDate,token)', 'historyRows', 'Asistencias registradas', 'getStaffRecordedAttendance(startDate, endDate, recorded)']) {
   // La llamada de exportación es a exportTrainingReportXlsx; se valida por separado.
   if (token === 'getStaffRecordedAttendance(startDate, endDate, recorded)') continue;
   if (!recordedReportUi.includes(token)) throw new Error('Reporte perdió consulta histórica: ' + token);
@@ -416,7 +416,7 @@ for (const token of ['getStaffRecordedAttendance(startDate, endDate)', 'historyR
 for (const token of ['Asistencias registradas', 'sheet4.xml', 'recordedDetailRows', 'recordedRows.filter']) {
   if (!recordedReportExport.includes(token)) throw new Error('Excel histórico perdió hoja/fuente real: ' + token);
 }
-if (!recordedReportUi.includes('exportTrainingReportXlsx(next, startDate, endDate, recorded)')) {
+if (!recordedReportUi.includes('exportTrainingReportXlsx(rows,startDate,endDate,historyRows)')) {
   throw new Error('Excel debe recibir filas reales y programadas de la misma ventana.');
 }
 
@@ -584,3 +584,4 @@ for (const path of [
 }
 
 console.log('UCAPSA trainer role, least privilege, exams, staff notes, reporting and next-day summary: PASS');
+

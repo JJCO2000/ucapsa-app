@@ -5,11 +5,11 @@ import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native'
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
-import { useProtectedStaffResource } from '../../hooks/useProtectedStaffResource';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
 import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
 import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
-import { getAdminProgramRows } from '../../services/programs.service';
+import { getProtectedAdminProgramWorkspace } from '../../services/program-enrollments.service';
 import { isTrainingDecisionReady } from '../../services/admin-training-decisions.service';
 import { friendlyReadError } from '../../utils/async.utils';
 
@@ -18,16 +18,14 @@ const emptyStats: ClassStats = { puppy: 0, comandos: 0, ready: 0 };
 
 export default function AdminClassesTab() {
   const { isAdmin } = useSession();
-  const load = useCallback(async (): Promise<ClassStats> => {
-    const rows = await getAdminProgramRows();
-    return {
-      puppy: rows.filter((row) => row.enrollment.status === 'active' && row.program.code === 'puppy').length,
-      comandos: rows.filter((row) => row.enrollment.status === 'active' && row.program.code === 'comandos').length,
-      ready: rows.filter(isTrainingDecisionReady).length,
-    };
-  }, []);
-  const read = useProtectedStaffResource('admin-classes', 'all', isAdmin, load);
-  const stats = read.data ?? emptyStats;
+  const load=useCallback((token:string)=>getProtectedAdminProgramWorkspace(token),[]);
+  const read=useVerifiedStaffRead('admin-classes','enrollment-list',isAdmin,load);
+  const rows=read.data?.rows;
+  const stats:ClassStats=rows?{
+    puppy: rows.filter(row=>row.enrollment.status==='active' && row.program.code==='puppy').length,
+    comandos: rows.filter(row=>row.enrollment.status==='active' && row.program.code==='comandos').length,
+    ready: rows.filter(isTrainingDecisionReady).length,
+  }:emptyStats;
   const hasData = read.data !== null;
   const loading = read.loading;
   const error = read.error ? friendlyReadError('No se pudo actualizar el resumen de clases.') : null;
@@ -127,3 +125,4 @@ const styles = StyleSheet.create({
   rowTitle: { color: ucapsaBrand.colors.text, fontSize: 15, fontWeight: '900' },
   rowSubtitle: { color: ucapsaBrand.colors.muted, fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 2 },
 });
+

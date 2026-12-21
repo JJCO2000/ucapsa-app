@@ -1,10 +1,13 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
 import {
   exportStaffExamReportXlsx,
@@ -15,53 +18,21 @@ import { getTrainerExamCatalog, type TrainerExamCatalogRow } from '../../service
 
 export default function StaffExamReportScreen() {
   const { capabilities, isAdmin } = useSession();
-  const [exams, setExams] = useState<TrainerExamCatalogRow[]>([]);
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
   const [examOptionsOpen, setExamOptionsOpen] = useState(false);
-  const [rows, setRows] = useState<StaffExamReportRow[]>([]);
   const [selectedDogIds, setSelectedDogIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingResults, setLoadingResults] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [resultsError, setResultsError] = useState<string | null>(null);
-
-  useFocusEffect(useCallback(() => {
-    let mounted = true;
-    if (!capabilities.canExportOperationalReports) return () => { mounted = false; };
-    setLoading(true);
-    void getTrainerExamCatalog().then((value) => {
-      if (!mounted) return;
-      setExams(value);
-      setError(null);
-    }).catch(() => {
-      if (mounted) setError('No se pudo consultar el catálogo. Reintenta más tarde.');
-    }).finally(() => { if (mounted) setLoading(false); });
-    return () => { mounted = false; };
-  }, [capabilities.canExportOperationalReports]));
-
-  useEffect(() => {
-    let mounted = true;
-    setRows([]);
-    setSelectedDogIds([]);
-    setResultsError(null);
-    if (!selectedExamId || !capabilities.canExportOperationalReports) {
-      setLoadingResults(false);
-      return () => { mounted = false; };
-    }
-    setLoadingResults(true);
-    void getStaffExamReport(selectedExamId).then((value) => {
-      if (!mounted) return;
-      const official = value.filter((r) => r.isOfficial &&
-        r.status === 'published' && r.voidedAt === null);
-      setRows(official);
-      setSelectedDogIds([...new Set(official.map((r) => r.dogId))]);
-    }).catch(() => {
-      if (mounted) setResultsError('No fue posible consultar los resultados oficiales.');
-    }).finally(() => { if (mounted) setLoadingResults(false); });
-    return () => { mounted = false; };
-  }, [capabilities.canExportOperationalReports, selectedExamId]);
-
+  const [exporting,setExporting]=useState(false);
+  const fetchCatalog=useCallback((token:string)=>getTrainerExamCatalog(token),[]);
+  const fetchResults=useCallback(async(token:string)=>(await getStaffExamReport(selectedExamId ?? '',token)).filter(row=>row.isOfficial && row.status==='published' && row.voidedAt===null),[selectedExamId]);
+  const catalog=useVerifiedStaffRead('staff-exam-catalog','published',capabilities.canExportOperationalReports,fetchCatalog);
+  const results=useVerifiedStaffRead('staff-exam-catalog',JSON.stringify(['report',selectedExamId]),capabilities.canExportOperationalReports && Boolean(selectedExamId),fetchResults);
+  const exams=catalog.data ?? [];
+  const rows=results.data ?? [];
+  const loading=catalog.loading;
+  const loadingResults=results.loading;
+  const error=catalog.error?'No hay catálogo verificado.':null;
+  const resultsError=results.error?'No hay resultados oficiales guardados.':null;
+  useEffect(()=>setSelectedDogIds([...new Set((results.data ?? []).map(row=>row.dogId))]),[results.data]);
   const dogs = useMemo(() => {
     const all = new Map<string, { id: string; name: string; client: string }>();
     for (const row of rows) {
@@ -85,7 +56,7 @@ export default function StaffExamReportScreen() {
   }, [rows]);
 
   async function exportExcel() {
-    if (exporting || loadingResults) return;
+    if (exporting || loadingResults || !results.isCurrentWrite()) return;
     const exam = exams.find((candidate) => candidate.examId === selectedExamId);
     if (!exam || selectedDogIds.length === 0) {
       Alert.alert('Selecciona resultados', 'Elige un examen y al menos un perro con evaluación oficial.');
@@ -108,6 +79,7 @@ export default function StaffExamReportScreen() {
 
   return (
     <KeyboardAwareScreen style={{ backgroundColor: ucapsaBrand.colors.background }}>
+      {catalog.cached || results.cached ? <OfflineDataNotice label={isOfflineDataStale(results.savedAt ?? catalog.savedAt)?'Resultados guardados hace más de 72 h':'Resultados guardados. Solo consulta.'} onRetry={()=>{void catalog.refresh();void results.refresh();}}/>:null}
       <View style={styles.header}>
         <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.back}>
           <MaterialIcons name="arrow-back" size={20} color={ucapsaBrand.colors.redDark} />
@@ -233,3 +205,4 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.6 },
   note: { color: ucapsaBrand.colors.muted, fontSize: 11, lineHeight: 16, marginTop: 11 },
 });
+

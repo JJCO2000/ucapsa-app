@@ -40,7 +40,7 @@ export default function AdminCustomerScreen() {
   const userId = typeof params.userId === 'string' ? params.userId.trim() : '';
   const { record, loading, refreshing, error, refresh, cached, savedAt } = useAdminCustomerDetail(userId);
   const { rows: followups, loading: followupsLoading, error: followupsError,
-    refresh: refreshFollowups } = useAdminCustomerFollowups(userId);
+    refresh: refreshFollowups, cached: followupsCached, savedAt: followupsSavedAt } = useAdminCustomerFollowups(userId);
   const reasons = useMemo(() => followupReasons(followups), [followups]);
 
   async function refreshAll() {
@@ -114,6 +114,7 @@ export default function AdminCustomerScreen() {
                   ) : null}
                 </View>
               ) : null}
+              {followupsCached ? <OfflineDataNotice label={isOfflineDataStale(followupsSavedAt) ? 'Seguimiento guardado hace más de 72 h' : 'Seguimiento guardado'} onRetry={() => void refreshFollowups()} /> : null}
               {followupsError ? (
                 <Text style={styles.followupUnavailable}>
                   No se pudieron confirmar las alertas. Desliza hacia abajo para actualizar.

@@ -1,3 +1,4 @@
+import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
 import { supabase } from '../lib/supabase';
 import type { TableInsert } from '../types/database.helpers';
 import type { ProgramClassCancellation } from '../types/app.types';
@@ -29,7 +30,7 @@ export type CreateProgramDayCancellationsInput = {
   createAnnouncement?: boolean;
 };
 
-export async function getProgramClassCancellations(includeRestored = false): Promise<ProgramClassCancellation[]> {
+export async function getProgramClassCancellations(includeRestored = false, token?: string): Promise<ProgramClassCancellation[]> {
   let query = supabase
     .from('program_class_cancellations')
     .select('*, schedule:program_schedules(*)')
@@ -38,12 +39,16 @@ export async function getProgramClassCancellations(includeRestored = false): Pro
 
   if (!includeRestored) query = query.is('restored_at', null);
 
-  const { data, error } = await query;
+  const { data, error } = token ? { error: null, data: await readCompleteSnapshot((from,to) => {
+    let page = supabase.from('program_class_cancellations').select('*, schedule:program_schedules(*)', {count:'exact'}).order('cancellation_date').order('created_at',{ascending:false}).order('id').range(from,to).setHeader('Authorization','Bearer '+token);
+    if (!includeRestored) page = page.is('restored_at',null);
+    return page;
+  }) } : await query;
   if (error) throw error;
   const items = (data ?? []).map(normalizeClassCancellation);
   if (items.length === 0) return [];
 
-  const timeline = await getProgramScheduleTimeline();
+  const timeline = await getProgramScheduleTimeline(token);
   return items.map((item) => ({
     ...item,
     schedule: getProgramScheduleFromTimeline(timeline, item.schedule_id, item.cancellation_date) ?? item.schedule ?? null,
@@ -272,3 +277,4 @@ export async function restoreProgramClassCancellation(cancellationId: string): P
     if (announcementError) throw announcementError;
   }
 }
+

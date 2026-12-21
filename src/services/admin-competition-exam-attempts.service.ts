@@ -1,3 +1,5 @@
+import { readCompleteSnapshot, incompleteSnapshotError } from '../utils/complete-snapshot.utils';
+import { completeStaffRows } from './offline/verified-staff-read.service';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../types/database.types';
 
@@ -47,8 +49,8 @@ export type AdminCompetitionExamAttemptDetail = {
   isComplete: boolean;
 };
 
-async function getCompetitionExamDogsWithOwners(): Promise<CompetitionExamDog[]> {
-  const dogsResult = await supabase
+async function getCompetitionExamDogsWithOwners(token?: string): Promise<CompetitionExamDog[]> {
+  const dogsResult = token ? {error:null, data: await readCompleteSnapshot((from,to) => supabase.from('dogs').select('id,name,user_id,is_active',{count:'exact'}).order('name').order('id').range(from,to).setHeader('Authorization','Bearer '+token))} : await supabase
     .from('dogs')
     .select('id,name,user_id,is_active')
     .order('name', { ascending: true })
@@ -59,7 +61,13 @@ async function getCompetitionExamDogsWithOwners(): Promise<CompetitionExamDog[]>
   const ownerIds = [...new Set(dogs.map((dog) => dog.user_id).filter(Boolean))];
   let profiles: Array<Pick<Database['public']['Tables']['profiles']['Row'], 'user_id' | 'full_name' | 'email'>> = [];
 
-  if (ownerIds.length > 0) {
+  if (token) {
+    for (let i=0;i<ownerIds.length;i+=50) {
+      const ids=ownerIds.slice(i,i+50);
+      profiles.push(...await completeStaffRows((from,to) => supabase.from('profiles').select('user_id,full_name,email',{count:'exact'}).in('user_id',ids).order('user_id').range(from,to).setHeader('Authorization','Bearer '+token), row=>row.user_id));
+    }
+    if (profiles.length !== ownerIds.length) throw incompleteSnapshotError('Missing exam dog owners.');
+  } else if (ownerIds.length > 0) {
     const profilesResult = await supabase
       .from('profiles')
       .select('user_id,full_name,email')
@@ -80,20 +88,22 @@ async function getCompetitionExamDogsWithOwners(): Promise<CompetitionExamDog[]>
 
 export async function getAdminCompetitionExamAttemptsWorkspace(
   examId: string,
+  token?: string,
 ): Promise<AdminCompetitionExamAttemptsWorkspace> {
   const cleanExamId = examId.trim();
   if (!cleanExamId) throw new Error('Falta el examen.');
 
+  const pin = <T extends {setHeader(name:string,value:string):T}>(query:T):T => token ? query.setHeader('Authorization','Bearer '+token) : query;
   const [examResult, seasons, dogs, attemptsResult, rawAttemptsResult] = await Promise.all([
-    supabase.from('ucapsa_exams').select('*').eq('id', cleanExamId).single(),
-    getAdminCompetitionSeasons(),
-    getCompetitionExamDogsWithOwners(),
-    supabase
+    pin(supabase.from('ucapsa_exams').select('*').eq('id', cleanExamId).single()),
+    getAdminCompetitionSeasons(token),
+    getCompetitionExamDogsWithOwners(token),
+    token ? completeStaffRows((from,to)=>supabase.from('ucapsa_exam_attempt_summary').select('*',{count:'exact'}).eq('exam_id',cleanExamId).order('presented_at',{ascending:false}).order('attempt_id').range(from,to).setHeader('Authorization','Bearer '+token), row=>row.attempt_id ?? '').then(data=>({data,error:null})) : supabase
       .from('ucapsa_exam_attempt_summary')
       .select('*')
       .eq('exam_id', cleanExamId)
       .order('presented_at', { ascending: false }),
-    supabase
+    token ? readCompleteSnapshot((from,to)=>supabase.from('ucapsa_exam_attempts').select('*',{count:'exact'}).eq('exam_id',cleanExamId).order('presented_at',{ascending:false}).order('id').range(from,to).setHeader('Authorization','Bearer '+token)).then(data=>({data,error:null})) : supabase
       .from('ucapsa_exam_attempts')
       .select('*')
       .eq('exam_id', cleanExamId)
@@ -119,6 +129,7 @@ export async function getAdminCompetitionExamAttemptsWorkspace(
     }];
   });
 
+  if (token && (examResult.data.id !== cleanExamId || !seasons.some(season=>season.id===examResult.data.season_id) || attempts.length !== rawAttemptById.size || attempts.length !== (attemptsResult.data ?? []).length || attempts.some(row=>row.attempt.exam_id !== cleanExamId || !dogById.has(row.attempt.dog_id)))) throw incompleteSnapshotError('Incomplete exam attempt references.');
   return {
     exam: examResult.data,
     season: seasons.find((season) => season.id === examResult.data.season_id) ?? null,
@@ -129,36 +140,38 @@ export async function getAdminCompetitionExamAttemptsWorkspace(
 
 export async function getAdminCompetitionExamAttemptDetail(
   attemptId: string,
+  token?: string,
 ): Promise<AdminCompetitionExamAttemptDetail> {
   const cleanAttemptId = attemptId.trim();
   if (!cleanAttemptId) throw new Error('Falta el intento.');
 
-  const attemptResult = await supabase
+  const pin = <T extends {setHeader(name:string,value:string):T}>(query:T):T => token ? query.setHeader('Authorization','Bearer '+token) : query;
+  const attemptResult = await pin(supabase
     .from('ucapsa_exam_attempts')
     .select('*')
     .eq('id', cleanAttemptId)
-    .single();
+    .single());
   if (attemptResult.error) throw attemptResult.error;
 
   const attempt = attemptResult.data;
   const [examResult, itemsResult, resultsResult, dogResult, seasons] = await Promise.all([
-    supabase.from('ucapsa_exams').select('*').eq('id', attempt.exam_id).single(),
-    supabase
+    pin(supabase.from('ucapsa_exams').select('*').eq('id', attempt.exam_id).single()),
+    token ? readCompleteSnapshot((from,to)=>supabase.from('ucapsa_exam_items').select('*',{count:'exact'}).eq('exam_id',attempt.exam_id).order('sort_order').order('item_number').order('id').range(from,to).setHeader('Authorization','Bearer '+token)).then(data=>({data,error:null})) : supabase
       .from('ucapsa_exam_items')
       .select('*')
       .eq('exam_id', attempt.exam_id)
       .order('sort_order', { ascending: true })
       .order('item_number', { ascending: true }),
-    supabase
+    token ? completeStaffRows((from,to)=>supabase.from('ucapsa_exam_item_results').select('*',{count:'exact'}).eq('attempt_id',cleanAttemptId).order('exam_item_id').range(from,to).setHeader('Authorization','Bearer '+token),row=>row.exam_item_id).then(data=>({data,error:null})) : supabase
       .from('ucapsa_exam_item_results')
       .select('*')
       .eq('attempt_id', cleanAttemptId),
-    supabase
+    pin(supabase
       .from('dogs')
       .select('id,name,user_id,is_active')
       .eq('id', attempt.dog_id)
-      .single(),
-    getAdminCompetitionSeasons(),
+      .single()),
+    getAdminCompetitionSeasons(token),
   ]);
 
   if (examResult.error) throw examResult.error;
@@ -166,11 +179,11 @@ export async function getAdminCompetitionExamAttemptDetail(
   if (resultsResult.error) throw resultsResult.error;
   if (dogResult.error) throw dogResult.error;
 
-  const profileResult = await supabase
+  const profileResult = await pin(supabase
     .from('profiles')
     .select('user_id,full_name,email')
     .eq('user_id', dogResult.data.user_id)
-    .maybeSingle();
+    .maybeSingle());
   if (profileResult.error) throw profileResult.error;
 
   const dog: CompetitionExamDog = {
@@ -181,6 +194,7 @@ export async function getAdminCompetitionExamAttemptDetail(
   const results = resultsResult.data ?? [];
   const itemIds = new Set(items.map((item) => item.id));
   const validResults = results.filter((result) => itemIds.has(result.exam_item_id));
+  if (token && (attempt.id !== cleanAttemptId || examResult.data.id !== attempt.exam_id || dog.id !== attempt.dog_id || !profileResult.data || !seasons.some(season=>season.id===examResult.data.season_id) || validResults.length !== results.length || new Set(results.map(row=>row.exam_item_id)).size !== results.length || items.some(item=>item.exam_id!==attempt.exam_id) || results.some(row=>row.attempt_id!==cleanAttemptId))) throw incompleteSnapshotError('Incomplete exam results.');
   const totalPointsAwarded = validResults.reduce((sum, result) => sum + Number(result.points_awarded ?? 0), 0);
   const maxPoints = items.reduce((sum, item) => sum + Number(item.max_points ?? 0), 0);
 
@@ -298,3 +312,4 @@ export async function voidCompetitionExamAttempt(attemptId: string) {
   if (error) throw error;
   return data;
 }
+

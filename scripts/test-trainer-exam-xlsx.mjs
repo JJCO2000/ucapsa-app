@@ -19,6 +19,7 @@ function mockRequire(name) {
       return 'downloaded:' + fileName;
     },
   };
+  if (name === './offline/verified-staff-read.service') return {};
   if (name === '../lib/supabase') return { supabase: {} };
   throw new Error('Dependencia inesperada: ' + name);
 }
@@ -85,3 +86,4 @@ const downloadXml = strFromU8(unzipSync(downloadCalls[0].bytes)['xl/worksheets/s
 assert.ok(downloadXml.includes('Luna') && !downloadXml.includes('Rocky'),
   'La descarga debe respetar exactamente la selección oficial de perros');
 console.log('UCAPSA Excel exámenes usa el descargador multiplataforma SSOT: PASS');
+

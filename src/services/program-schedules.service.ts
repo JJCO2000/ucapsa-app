@@ -26,6 +26,15 @@ async function loadScheduleBasesAndVersions(
   scheduleIds?: string[],
   accessToken?: string,
 ): Promise<{ schedules: ProgramSchedule[]; versions: ProgramScheduleVersion[] }> {
+  if (accessToken && !scheduleIds) {
+    const [bases, revisions] = await Promise.all([
+      readCompleteSnapshot((from,to) => supabase.from('program_schedules').select('*', {count:'exact'}).order('id').range(from,to).setHeader('Authorization', 'Bearer ' + accessToken)),
+      readCompleteSnapshot((from,to) => supabase.from('program_schedule_versions').select('*', {count:'exact'}).is('retired_at',null).order('id').range(from,to).setHeader('Authorization', 'Bearer ' + accessToken)),
+    ]);
+    const ids = new Set(bases.map(row => row.id));
+    if (revisions.some(row => !ids.has(row.schedule_id))) throw incompleteSnapshotError('Incomplete schedule timeline.');
+    return { schedules: bases.map(normalizeSchedule), versions: revisions.map(normalizeScheduleVersion) };
+  }
   let scheduleQuery = supabase.from('program_schedules').select('*');
   let versionQuery = supabase.from('program_schedule_versions').select('*').is('retired_at', null);
 
@@ -48,7 +57,11 @@ async function loadScheduleBasesAndVersions(
   };
 }
 
-export async function getPrograms(): Promise<UcapsaProgram[]> {
+export async function getPrograms(accessToken?: string): Promise<UcapsaProgram[]> {
+  if (accessToken) {
+    const rows = await readCompleteSnapshot((from,to) => supabase.from('programs').select('*',{count:'exact'}).order('name').order('id').range(from,to).setHeader('Authorization','Bearer '+accessToken));
+    return rows.map(normalizeProgram).sort((a,b) => (a.code === 'puppy' ? -1 : 1) - (b.code === 'puppy' ? -1 : 1));
+  }
   const { data, error } = await supabase
     .from('programs')
     .select('*')
@@ -100,8 +113,8 @@ export async function getCompleteProgramSchedules(scheduleIds: string[], accessT
     overlayScheduleVersion(schedule, effectiveVersionForDate(versions, schedule.id, dateKey))));
 }
 
-export async function getProgramScheduleTimeline(): Promise<ProgramSchedule[]> {
-  const bundle = await loadScheduleBasesAndVersions();
+export async function getProgramScheduleTimeline(accessToken?: string): Promise<ProgramSchedule[]> {
+  const bundle = await loadScheduleBasesAndVersions(undefined, accessToken);
   return buildProgramScheduleTimeline(bundle);
 }
 
@@ -149,3 +162,11 @@ export async function updateProgramSchedule(
   await changeProgramScheduleFromDate(scheduleId, localTodayKey(), input);
 }
 
+
+export async function getProtectedScheduleBundle(token: string) {
+  const [programs, bundle] = await Promise.all([getPrograms(token), loadScheduleBasesAndVersions(undefined, token)]);
+  if (bundle.schedules.some(row => !programs.some(program => program.id === row.program_id)))
+    throw incompleteSnapshotError('Missing program for schedule.');
+  const timeline = buildProgramScheduleTimeline(bundle);
+  return { programs, timeline, bases: bundle.schedules };
+}

@@ -88,6 +88,16 @@ const adminRoles: readonly AppRole[] = ['admin', 'super_admin'];
 // Resource authorization is independent of screen visibility.
 export const staffResourceRoles = {
   'admin-classes': adminRoles,
+  'admin-schedule-timeline': adminRoles,
+  'admin-customer-attendance-context': adminRoles,
+  'admin-followups': adminRoles,
+  'admin-exam-catalog': adminRoles,
+  'admin-exam-detail': adminRoles,
+  'admin-exam-attempts': adminRoles,
+  'admin-exam-attempt-detail': adminRoles,
+  'staff-class-roster': ['trainer', ...adminRoles] as readonly AppRole[],
+  'staff-exam-catalog': ['trainer', ...adminRoles] as readonly AppRole[],
+  'staff-exam-attempt': ['trainer', ...adminRoles] as readonly AppRole[],
   'admin-directory': adminRoles,
   'admin-customer-record': adminRoles,
   'admin-payments': adminRoles,

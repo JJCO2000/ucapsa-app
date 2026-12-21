@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { Redirect, router } from 'expo-router';
+import { useCallback } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
@@ -8,13 +8,10 @@ import { ucapsaBrand } from '../../constants/brand';
 import { useSession } from '../../hooks/useSession';
 import {
   getAdminClientFollowupRows,
-  type AdminClientFollowupRow,
 } from '../../services/admin-client-followups.service';
-import {
-  DEFAULT_READ_TIMEOUT_MS,
-  friendlyReadError,
-  withOperationTimeout,
-} from '../../utils/async.utils';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 
 function dateLabel(value: string | null) {
   if (!value) return 'Sin fecha';
@@ -30,48 +27,11 @@ function dateLabel(value: string | null) {
 
 export default function AdminClientFollowupsScreen() {
   const { isAdmin } = useSession();
-  const loadRunRef = useRef(0);
-  const [rows, setRows] = useState<AdminClientFollowupRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const runId = ++loadRunRef.current;
-    const isCurrentRun = () => runId === loadRunRef.current;
-    if (!isAdmin) return;
-    setLoading(true);
-    setError(null);
-    setRows([]);
-    try {
-      const nextRows = await withOperationTimeout(
-        getAdminClientFollowupRows(),
-        DEFAULT_READ_TIMEOUT_MS,
-        'admin-client-followups-load',
-      );
-      if (!isCurrentRun()) return;
-      setRows(nextRows);
-    } catch {
-      if (!isCurrentRun()) return;
-      setRows([]);
-      setError(friendlyReadError('No se pudo actualizar el seguimiento de clientes.'));
-    } finally {
-      if (isCurrentRun()) setLoading(false);
-    }
-  }, [isAdmin]);
-
-  useFocusEffect(useCallback(() => {
-    if (!isAdmin) return undefined;
-    void load();
-    return () => { loadRunRef.current += 1; setRows([]); };
-  }, [isAdmin, load]));
-
-  async function refresh() {
-    if (!isAdmin) return;
-    setRefreshing(true);
-    try { await load(); }
-    finally { setRefreshing(false); }
-  }
+  const fetch = useCallback((token: string) => getAdminClientFollowupRows(token), []);
+  const read = useVerifiedStaffRead('admin-followups', 'all', isAdmin, fetch);
+  const rows = read.data ?? [];
+  const { loading, refreshing, refresh } = read;
+  const error = read.error ? 'No se pudo actualizar el seguimiento de clientes.' : null;
 
   if (!isAdmin) return <Redirect href="/home" />;
 
@@ -87,6 +47,7 @@ export default function AdminClientFollowupsScreen() {
         </Text>
       </View>
 
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Seguimiento guardado hace más de 72 h; reglas calculadas al descargar.' : 'Seguimiento guardado; reglas calculadas al descargar.'} onRetry={() => void refresh()} /> : null}
       <View style={styles.ruleCard}>
         <View style={styles.ruleRow}>
           <MaterialIcons name="school" size={19} color={ucapsaBrand.colors.danger} />
@@ -119,7 +80,7 @@ export default function AdminClientFollowupsScreen() {
         <View style={styles.allClear}>
           <MaterialIcons name="check-circle" size={30} color={ucapsaBrand.colors.success} />
           <Text style={styles.allClearTitle}>Sin seguimientos pendientes</Text>
-          <Text style={styles.muted}>Ningún perro cumple ahora las reglas de 14 o 30 días.</Text>
+          <Text style={styles.muted}>{read.cached ? 'Ningún perro cumplía las reglas en la última descarga.' : 'Ningún perro cumple ahora las reglas de 14 o 30 días.'}</Text>
         </View>
       ) : null}
 
@@ -217,3 +178,4 @@ const styles = StyleSheet.create({
   openText: { color: ucapsaBrand.colors.danger, fontSize: 11, fontWeight: '900' },
   pressed: { opacity: 0.8, transform: [{ scale: 0.99 }] },
 });
+

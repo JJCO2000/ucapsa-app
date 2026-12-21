@@ -17,7 +17,7 @@ for (const token of [
 }
 
 for (const token of [
-  'getAdminProgramRows',
+  'getProtectedAdminProgramWorkspace',
   'getAdminClassRosterRows',
   'getAdminCommandLevelCounts',
   'Ver inscritos',
@@ -32,3 +32,4 @@ for (const token of ['Básico', 'Intermedio', 'Avanzado']) {
 }
 
 console.log('UCAPSA admin calendar rosters: PASS');
+

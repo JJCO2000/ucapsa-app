@@ -1,3 +1,4 @@
+import { readCompleteSnapshot } from '../utils/complete-snapshot.utils';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../types/database.types';
 
@@ -92,7 +93,8 @@ export async function getAdminCompetitionHubSummary(): Promise<CompetitionHubSum
   };
 }
 
-export async function getAdminCompetitionSeasons(): Promise<CompetitionSeason[]> {
+export async function getAdminCompetitionSeasons(token?: string): Promise<CompetitionSeason[]> {
+  if (token) return readCompleteSnapshot((from,to) => supabase.from('ucapsa_competition_seasons').select('*',{count:'exact'}).order('starts_at',{ascending:false}).order('id').range(from,to).setHeader('Authorization','Bearer '+token));
   const { data, error } = await supabase
     .from('ucapsa_competition_seasons')
     .select('*')
@@ -187,3 +189,4 @@ export async function reopenCompetitionSeason(seasonId: string) {
   if (error) throw error;
   return data;
 }
+

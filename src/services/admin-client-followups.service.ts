@@ -1,3 +1,4 @@
+import { completeStaffRows } from './offline/verified-staff-read.service';
 import { supabase } from '../lib/supabase';
 
 export type AdminClientFollowupRow = {
@@ -15,8 +16,12 @@ export type AdminClientFollowupRow = {
   puppyDaysSinceCompletion: number;
 };
 
-export async function getAdminClientFollowupRows(): Promise<AdminClientFollowupRow[]> {
-  const { data, error } = await supabase.rpc('get_admin_client_followups');
+export async function getAdminClientFollowupRows(token?: string): Promise<AdminClientFollowupRow[]> {
+  const query = () => supabase.rpc('get_admin_client_followups', undefined, token ? { count: 'exact' } : undefined);
+  const { data, error } = token ? { error: null, data: await completeStaffRows(
+    (from, to) => query().order('dog_id').range(from, to).setHeader('Authorization', 'Bearer ' + token),
+    row => row.user_id && row.dog_id ? row.dog_id : '',
+  ) } : await supabase.rpc('get_admin_client_followups');
   if (error) throw error;
 
   return (data ?? []).map((row) => ({
@@ -34,3 +39,4 @@ export async function getAdminClientFollowupRows(): Promise<AdminClientFollowupR
     puppyDaysSinceCompletion: Number(row.puppy_days_since_completion ?? 0),
   })).filter((row) => row.userId && row.dogId);
 }
+

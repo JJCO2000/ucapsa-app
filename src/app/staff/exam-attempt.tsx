@@ -1,10 +1,13 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { useSession } from '../../hooks/useSession';
 import {
   getTrainerExamAttempt,
@@ -22,39 +25,25 @@ export default function StaffExamAttemptScreen() {
   const params = useLocalSearchParams<{ attemptId?: string }>();
   const attemptId = typeof params.attemptId === 'string' ? params.attemptId : '';
   const { isAdmin, capabilities } = useSession();
-  const [detail, setDetail] = useState<TrainerExamAttempt | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, ScoreDraft>>({});
-  const [loading, setLoading] = useState(true);
+  const [draftState,setDraftState]=useState<{detail:TrainerExamAttempt|null;values:Record<string,ScoreDraft>}>({detail:null,values:{}});
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (!capabilities.canUseTrainingWorkspace || !attemptId) return;
-    setError(null);
-    try {
-      const next = await getTrainerExamAttempt(attemptId);
-      setDetail(next);
-      const resultByItem = new Map(next.results.map((row) => [row.exam_item_id, row]));
-      setDrafts(Object.fromEntries(next.items.map((item) => {
-        const existing = resultByItem.get(item.id);
-        return [item.id, {
-          points: existing ? String(existing.points_awarded) : '',
-          note: existing?.evaluator_note ?? '',
-        }];
-      })));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'No se pudo cargar el intento.');
-    } finally {
-      setLoading(false);
-    }
-  }, [attemptId, capabilities.canUseTrainingWorkspace]);
-
-  useFocusEffect(useCallback(() => {
-    setLoading(true);
-    void load();
-    return undefined;
-  }, [load]));
-
+  const fetch = useCallback((token:string)=>getTrainerExamAttempt(attemptId,token),[attemptId]);
+  const read=useVerifiedStaffRead('staff-exam-attempt',attemptId, capabilities.canUseTrainingWorkspace && Boolean(attemptId),fetch);
+  const detail=read.data;
+  const {loading,refresh:load,canWrite}=read;
+  const error=read.error?'No hay intento verificado.':null;
+  const initialDrafts=useMemo(()=>{
+    const resultByItem = new Map(detail?.results.map(row=>[row.exam_item_id,row]));
+    return Object.fromEntries((detail?.items ?? []).map(item=>{
+      const existing=resultByItem.get(item.id);
+      return [item.id,{points:existing?String(existing.points_awarded):'',note:existing?.evaluator_note ?? ''}];
+    }));
+  },[detail]);
+  const drafts=draftState.detail===detail?draftState.values:initialDrafts;
+  function setDrafts(update:(current:Record<string,ScoreDraft>)=>Record<string,ScoreDraft>){
+    if(!read.isCurrentWrite())return;
+    setDraftState(previous=>({detail,values:update(previous.detail===detail?previous.values:initialDrafts)}));
+  }
   const complete = useMemo(() => {
     if (!detail || detail.items.length === 0) return false;
     return detail.items.every((item) => {
@@ -79,10 +68,11 @@ export default function StaffExamAttemptScreen() {
   const maxTotal = useMemo(() => detail?.items.reduce((sum, item) => sum + Number(item.max_points), 0) ?? 0, [detail]);
 
   async function saveAll() {
-    if (!detail || !complete || saving) return;
+    if (!read.isCurrentWrite() || !detail || !complete || saving) return;
     try {
       setSaving(true);
       for (const item of detail.items) {
+        if (!read.isCurrentWrite()) throw new Error('La sesión cambió.');
         const draft = drafts[item.id];
         const points = Number(draft.points.replace(',', '.'));
         await saveTrainerExamResult({
@@ -102,7 +92,7 @@ export default function StaffExamAttemptScreen() {
   }
 
   async function sendForReview() {
-    if (!detail || !complete || saving) return;
+    if (!read.isCurrentWrite() || !detail || !complete || saving) return;
     Alert.alert(
       'Enviar a revisión',
       'Después de enviarlo, el entrenador ya no podrá cambiar los resultados. Administración conserva la publicación y el intento oficial.',
@@ -111,9 +101,11 @@ export default function StaffExamAttemptScreen() {
         {
           text: 'Enviar',
           onPress: async () => {
+            if (!read.isCurrentWrite()) return;
             try {
               setSaving(true);
               for (const item of detail.items) {
+        if (!read.isCurrentWrite()) throw new Error('La sesión cambió.');
                 const draft = drafts[item.id];
                 await saveTrainerExamResult({
                   attemptId: detail.attempt.id,
@@ -140,6 +132,7 @@ export default function StaffExamAttemptScreen() {
 
   return (
     <KeyboardAwareScreen>
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Intento guardado hace más de 72 h' : 'Intento guardado. Solo consulta.'} onRetry={() => void load()} /> : null}
       <View style={styles.header}>
         <Pressable style={styles.backButton} onPress={() => router.back()}>
           <MaterialIcons name="arrow-back" size={20} color={ucapsaBrand.colors.redDark} />
@@ -189,7 +182,7 @@ export default function StaffExamAttemptScreen() {
                     onChangeText={(points) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, points } }))}
                     keyboardType="decimal-pad"
                     placeholder="0"
-                    editable={detail.attempt.status === 'draft' && !saving}
+                    editable={canWrite && detail.attempt.status === 'draft' && !saving}
                     style={styles.input}
                   />
                   {invalid ? <Text style={styles.invalidText}>Debe estar entre 0 y {item.max_points}.</Text> : null}
@@ -199,7 +192,7 @@ export default function StaffExamAttemptScreen() {
                     value={draft.note}
                     onChangeText={(note) => setDrafts((current) => ({ ...current, [item.id]: { ...draft, note } }))}
                     placeholder="Opcional"
-                    editable={detail.attempt.status === 'draft' && !saving}
+                    editable={canWrite && detail.attempt.status === 'draft' && !saving}
                     multiline
                     style={[styles.input, styles.noteInput]}
                   />
@@ -271,3 +264,4 @@ const styles = StyleSheet.create({
   reviewedText: { flex: 1, color: ucapsaBrand.colors.purpleDark, fontSize: 10, lineHeight: 15, fontWeight: '800' },
   disabled: { opacity: 0.45 },
 });
+

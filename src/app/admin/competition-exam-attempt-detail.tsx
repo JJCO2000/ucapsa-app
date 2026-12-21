@@ -1,8 +1,12 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { useSession } from '../../hooks/useSession';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
 import {
@@ -43,38 +47,16 @@ function numberLabel(value: number) {
 export default function AdminCompetitionExamAttemptDetailScreen() {
   const { attemptId: attemptIdParam } = useLocalSearchParams<{ attemptId?: string | string[] }>();
   const attemptId = Array.isArray(attemptIdParam) ? attemptIdParam[0] ?? '' : attemptIdParam ?? '';
-  const [detail, setDetail] = useState<AdminCompetitionExamAttemptDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [working, setWorking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!attemptId) {
-      setError('Falta el intento.');
-      setLoading(false);
-      return;
-    }
-    setError(null);
-    try {
-      setDetail(await getAdminCompetitionExamAttemptDetail(attemptId));
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'No se pudo cargar el intento.');
-    } finally {
-      setLoading(false);
-    }
-  }, [attemptId]);
+  const { isAdmin } = useSession();
+  const fetch=useCallback((token:string)=>getAdminCompetitionExamAttemptDetail(attemptId,token),[attemptId]);
+  const read=useVerifiedStaffRead('admin-exam-attempt-detail',attemptId,isAdmin && Boolean(attemptId),fetch);
+  const detail=read.data;
+  const {loading,refreshing,refresh:load,canWrite}=read;
+  const refresh=load;
+  const error=read.error ? 'No hay una copia verificada del intento.' : null;
 
-  useFocusEffect(useCallback(() => {
-    setLoading(true);
-    void load();
-    return undefined;
-  }, [load]));
-
-  async function refresh() {
-    setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
-  }
 
   const resultByItem = useMemo(
     () => new Map((detail?.results ?? []).map((result) => [result.exam_item_id, result])),
@@ -84,13 +66,14 @@ export default function AdminCompetitionExamAttemptDetailScreen() {
   const imported = Boolean(detail?.attempt.import_batch_id);
   const seasonClosed = detail?.season?.status === 'closed';
   const voided = detail?.attempt.status === 'voided';
-  const manuallyMutable = Boolean(detail && !imported && !seasonClosed && !voided);
-  const canReview = Boolean(detail && manuallyMutable && detail.attempt.status === 'draft' && detail.isComplete);
-  const canPublish = Boolean(detail && manuallyMutable && detail.attempt.status === 'reviewed' && detail.isComplete);
-  const canSetOfficial = Boolean(detail && manuallyMutable && detail.attempt.status === 'published' && !detail.attempt.is_official);
-  const canVoid = Boolean(detail && manuallyMutable && !voided);
+  const manuallyMutable = Boolean(canWrite && detail && !imported && !seasonClosed && !voided);
+  const canReview = Boolean(canWrite && detail && manuallyMutable && detail.attempt.status === 'draft' && detail.isComplete);
+  const canPublish = Boolean(canWrite && detail && manuallyMutable && detail.attempt.status === 'reviewed' && detail.isComplete);
+  const canSetOfficial = Boolean(canWrite && detail && manuallyMutable && detail.attempt.status === 'published' && !detail.attempt.is_official);
+  const canVoid = Boolean(canWrite && detail && manuallyMutable && !voided);
 
   async function runReview() {
+    if (!read.isCurrentWrite()) return;
     if (!detail || !canReview || working) return;
     setWorking(true);
     try {
@@ -118,7 +101,8 @@ export default function AdminCompetitionExamAttemptDetailScreen() {
   }
 
   async function runPublish(makeOfficial: boolean) {
-    if (!detail || working) return;
+    if (!read.isCurrentWrite()) return;
+    if (!read.isCurrentWrite() || !detail || working) return;
     setWorking(true);
     try {
       await publishCompetitionExamAttempt({ attemptId: detail.attempt.id, makeOfficial });
@@ -143,7 +127,8 @@ export default function AdminCompetitionExamAttemptDetailScreen() {
   }
 
   async function runOfficial() {
-    if (!detail || working) return;
+    if (!read.isCurrentWrite()) return;
+    if (!read.isCurrentWrite() || !detail || working) return;
     setWorking(true);
     try {
       await setCompetitionExamOfficialAttempt(detail.attempt.id);
@@ -170,7 +155,8 @@ export default function AdminCompetitionExamAttemptDetailScreen() {
   }
 
   async function runVoid() {
-    if (!detail || working) return;
+    if (!read.isCurrentWrite()) return;
+    if (!read.isCurrentWrite() || !detail || working) return;
     setWorking(true);
     try {
       await voidCompetitionExamAttempt(detail.attempt.id);
@@ -184,6 +170,7 @@ export default function AdminCompetitionExamAttemptDetailScreen() {
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Intentos guardados hace más de 72 h' : 'Intentos guardados. Solo consulta.'} onRetry={() => void refresh()} /> : null}
       {loading ? <View style={styles.loadingRow}><ActivityIndicator color={ucapsaBrand.colors.red} /><Text style={styles.muted}>Cargando intento…</Text></View> : null}
       {error ? <View style={styles.errorCard}><Text style={styles.errorTitle}>No se pudo cargar</Text><Text style={styles.muted}>{error}</Text></View> : null}
 
@@ -240,30 +227,30 @@ export default function AdminCompetitionExamAttemptDetailScreen() {
 
           <View style={styles.actionRow}>
             {canReview ? (
-              <Pressable disabled={working} style={styles.secondaryButton} onPress={() => void runReview()}>
+              <Pressable disabled={working || !canWrite} style={styles.secondaryButton} onPress={() => void runReview()}>
                 <MaterialIcons name="fact-check" size={18} color={ucapsaBrand.colors.redDark} />
                 <Text style={styles.secondaryButtonText}>Marcar revisado</Text>
               </Pressable>
             ) : null}
             {canPublish ? (
               <>
-                <Pressable disabled={working} style={styles.primaryAction} onPress={() => confirmPublish(true)}>
+                <Pressable disabled={working || !canWrite} style={styles.primaryAction} onPress={() => confirmPublish(true)}>
                   <MaterialIcons name="publish" size={18} color={ucapsaBrand.colors.surface} />
                   <Text style={styles.primaryActionText}>Publicar oficial</Text>
                 </Pressable>
-                <Pressable disabled={working} style={styles.secondaryButton} onPress={() => confirmPublish(false)}>
+                <Pressable disabled={working || !canWrite} style={styles.secondaryButton} onPress={() => confirmPublish(false)}>
                   <Text style={styles.secondaryButtonText}>Publicar sin oficial</Text>
                 </Pressable>
               </>
             ) : null}
             {canSetOfficial ? (
-              <Pressable disabled={working} style={styles.secondaryButton} onPress={confirmOfficial}>
+              <Pressable disabled={working || !canWrite} style={styles.secondaryButton} onPress={confirmOfficial}>
                 <MaterialIcons name="workspace-premium" size={18} color={ucapsaBrand.colors.redDark} />
                 <Text style={styles.secondaryButtonText}>Hacer oficial</Text>
               </Pressable>
             ) : null}
             {canVoid ? (
-              <Pressable disabled={working} style={styles.dangerButton} onPress={confirmVoid}>
+              <Pressable disabled={working || !canWrite} style={styles.dangerButton} onPress={confirmVoid}>
                 <MaterialIcons name="block" size={18} color={ucapsaBrand.colors.danger} />
                 <Text style={styles.dangerButtonText}>Anular</Text>
               </Pressable>
@@ -366,3 +353,4 @@ const styles = StyleSheet.create({
   scoreText: { color: ucapsaBrand.colors.redDark, fontSize: 10, fontWeight: '900', marginTop: 2 },
   workingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12 },
 });
+

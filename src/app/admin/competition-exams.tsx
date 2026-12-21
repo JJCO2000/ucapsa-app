@@ -1,8 +1,12 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { useSession } from '../../hooks/useSession';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
 import {
@@ -30,34 +34,17 @@ function dateLabel(value: string | null) {
 export default function AdminCompetitionExamsScreen() {
   const { intent } = useLocalSearchParams<{ intent?: string | string[] }>();
   const importMode = (Array.isArray(intent) ? intent[0] : intent) === 'imports';
-  const [workspace, setWorkspace] = useState<AdminCompetitionExamWorkspace>(emptyWorkspace);
   const [seasonId, setSeasonId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      setWorkspace(await getAdminCompetitionExamWorkspace());
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'No se pudieron cargar los exámenes.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const { isAdmin } = useSession();
+  const fetch = useCallback((token: string) => getAdminCompetitionExamWorkspace(token), []);
+  const read = useVerifiedStaffRead('admin-exam-catalog', 'all', isAdmin, fetch);
+  const workspace = read.data ?? emptyWorkspace;
+  const {loading, refreshing, refresh: load, canWrite} = read;
+  const refresh = load;
+  const error = read.error ? 'No hay una copia verificada del examen.' : null;
 
-  useFocusEffect(useCallback(() => {
-    setLoading(true);
-    void load();
-    return undefined;
-  }, [load]));
-
-  async function refresh() {
-    setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
-  }
 
   const visibleExams = useMemo(() => {
     const clean = query.trim().toLocaleLowerCase('es-MX');
@@ -74,6 +61,7 @@ export default function AdminCompetitionExamsScreen() {
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Examen guardado hace más de 72 h' : 'Examen guardado. Solo consulta.'} onRetry={() => void refresh()} /> : null}
       <View style={styles.header}>
         <Text style={styles.kicker}>Competencia UCAPSA</Text>
         <Text style={styles.title}>{importMode ? 'Importar resultados Excel' : 'Exámenes'}</Text>
@@ -90,15 +78,15 @@ export default function AdminCompetitionExamsScreen() {
       ) : null}
       {!importMode ? (
       <>
-      <Pressable style={styles.primaryButton} onPress={() => router.push('/admin/competition-quick-create' as never)}>
+      <Pressable disabled={!canWrite} style={styles.primaryButton} onPress={() => router.push('/admin/competition-quick-create' as never)}>
         <MaterialIcons name="add" size={20} color={ucapsaBrand.colors.surface} />
         <Text style={styles.primaryButtonText}>Nuevo examen rápido</Text>
       </Pressable>
-      <Pressable style={styles.primaryButton} onPress={() => router.push('/admin/competition-quick-grade' as never)}>
+      <Pressable disabled={!canWrite} style={styles.primaryButton} onPress={() => router.push('/admin/competition-quick-grade' as never)}>
         <MaterialIcons name="fact-check" size={20} color={ucapsaBrand.colors.surface} />
         <Text style={styles.primaryButtonText}>Calificar examen</Text>
       </Pressable>
-      <Pressable onPress={() => router.push('/admin/competition-exam-form' as never)} style={{ paddingVertical: 12, alignSelf: 'center' }}>
+      <Pressable disabled={!canWrite} onPress={() => router.push('/admin/competition-exam-form' as never)} style={{ paddingVertical: 12, alignSelf: 'center' }}>
         <Text style={{ color: ucapsaBrand.colors.redDark, fontWeight: '900' }}>Crear examen detallado por ejercicios</Text>
       </Pressable>
       </>
@@ -219,3 +207,4 @@ const styles = StyleSheet.create({
   statusArchived: { opacity: 0.75 },
   meta: { color: ucapsaBrand.colors.text, fontSize: 10, lineHeight: 15, fontWeight: '800', marginTop: 3 },
 });
+

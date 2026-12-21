@@ -1,3 +1,5 @@
+import { incompleteSnapshotError } from '../utils/complete-snapshot.utils';
+import { completeStaffRows } from './offline/verified-staff-read.service';
 import { supabase } from '../lib/supabase';
 
 import { normalizeStaffClassSummary, type StaffClassSummaryRow } from './staff-class-summary.domain';
@@ -205,8 +207,12 @@ export async function getStaffClassSummary(dateKey: string): Promise<StaffClassS
   return (data ?? []).map(normalizeStaffClassSummary);
 }
 
-export async function getStaffClassRoster(dateKey: string): Promise<StaffRosterRow[]> {
-  const { data, error } = await supabase.rpc('get_staff_class_roster', { p_class_date: dateKey });
+export async function getStaffClassRoster(dateKey: string, token?: string): Promise<StaffRosterRow[]> {
+  const query = () => supabase.rpc('get_staff_class_roster', { p_class_date: dateKey }, token ? { count: 'exact' } : undefined);
+  const { data, error } = token ? { error: null, data: await completeStaffRows(
+    (from, to) => query().order('schedule_id').order('enrollment_id').range(from, to).setHeader('Authorization', 'Bearer ' + token),
+    row => row.schedule_id && row.enrollment_id ? row.schedule_id + ':' + row.enrollment_id : '',
+  ) } : await query();
   if (error) throw error;
   return (data ?? []).map((row) => ({
     scheduleId: row.schedule_id,
@@ -439,11 +445,9 @@ export async function publishTrainerExam(examId: string) {
   return data;
 }
 
-export async function getStaffTrainingReport(startDate: string, endDate: string): Promise<StaffTrainingReportRow[]> {
-  const { data, error } = await supabase.rpc('get_staff_training_report', {
-    p_start_date: startDate,
-    p_end_date: endDate,
-  });
+export async function getStaffTrainingReport(startDate: string, endDate: string, token?: string): Promise<StaffTrainingReportRow[]> {
+  const query=()=>supabase.rpc('get_staff_training_report',{p_start_date:startDate,p_end_date:endDate},token?{count:'exact'}:undefined);
+  const {data,error}=token?{error:null,data:await completeStaffRows((from,to)=>query().order('class_date').order('schedule_id').order('enrollment_id').range(from,to).setHeader('Authorization','Bearer '+token),row=>row.class_date && row.schedule_id && row.enrollment_id ? JSON.stringify([row.class_date,row.schedule_id,row.enrollment_id]) : '')}:await query();
   if (error) throw error;
   return (data ?? []).map((row) => ({
     classDate: row.class_date,
@@ -467,11 +471,10 @@ export async function getStaffTrainingReport(startDate: string, endDate: string)
 export async function getStaffRecordedAttendance(
   startDate: string,
   endDate: string,
+  token?: string,
 ): Promise<StaffRecordedAttendanceRow[]> {
-  const { data, error } = await supabase.rpc('get_staff_recorded_attendance', {
-    p_start_date: startDate,
-    p_end_date: endDate,
-  });
+  const query=()=>supabase.rpc('get_staff_recorded_attendance',{p_start_date:startDate,p_end_date:endDate},token?{count:'exact'}:undefined);
+  const {data,error}=token?{error:null,data:await completeStaffRows((from,to)=>query().order('attendance_id').range(from,to).setHeader('Authorization','Bearer '+token),row=>row.attendance_id)}:await query();
   if (error) throw error;
   return (data ?? []).map((row) => ({
     attendanceId: row.attendance_id,
@@ -491,8 +494,12 @@ export async function getStaffRecordedAttendance(
   }));
 }
 
-export async function getStaffExamDrafts(): Promise<TrainerExamDraftRow[]> {
-  const { data, error } = await supabase.rpc('get_staff_exam_drafts');
+export async function getStaffExamDrafts(token?: string): Promise<TrainerExamDraftRow[]> {
+  const query = () => supabase.rpc('get_staff_exam_drafts', undefined, token ? { count: 'exact' } : undefined);
+  const { data, error } = token ? { error: null, data: await completeStaffRows(
+    (from, to) => query().order('exam_id').range(from, to).setHeader('Authorization', 'Bearer ' + token),
+    row => row.exam_id,
+  ) } : await query();
   if (error) throw error;
   return (data ?? []).map((row) => ({
     examId: row.exam_id,
@@ -506,8 +513,12 @@ export async function getStaffExamDrafts(): Promise<TrainerExamDraftRow[]> {
   }));
 }
 
-export async function getTrainerExamCatalog(): Promise<TrainerExamCatalogRow[]> {
-  const { data, error } = await supabase.rpc('get_trainer_exam_catalog');
+export async function getTrainerExamCatalog(token?: string): Promise<TrainerExamCatalogRow[]> {
+  const query = () => supabase.rpc('get_trainer_exam_catalog', undefined, token ? { count: 'exact' } : undefined);
+  const { data, error } = token ? { error: null, data: await completeStaffRows(
+    (from, to) => query().order('exam_id').range(from, to).setHeader('Authorization', 'Bearer ' + token),
+    row => row.exam_id,
+  ) } : await query();
   if (error) throw error;
   return (data ?? []).map((row) => ({
     examId: row.exam_id,
@@ -522,8 +533,12 @@ export async function getTrainerExamCatalog(): Promise<TrainerExamCatalogRow[]> 
   }));
 }
 
-export async function getTrainerExamDogs(): Promise<TrainerExamDog[]> {
-  const { data, error } = await supabase.rpc('get_trainer_exam_dogs');
+export async function getTrainerExamDogs(token?: string): Promise<TrainerExamDog[]> {
+  const query = () => supabase.rpc('get_trainer_exam_dogs', undefined, token ? { count: 'exact' } : undefined);
+  const { data, error } = token ? { error: null, data: await completeStaffRows(
+    (from, to) => query().order('dog_id').range(from, to).setHeader('Authorization', 'Bearer ' + token),
+    row => row.dog_id,
+  ) } : await query();
   if (error) throw error;
   return (data ?? []).map((row) => ({
     dogId: row.dog_id,
@@ -584,11 +599,14 @@ export async function createTrainerExamAttempt(examId: string, dogId: string) {
   return data;
 }
 
-export async function getTrainerExamAttempt(attemptId: string): Promise<TrainerExamAttempt> {
-  const { data, error } = await supabase.rpc('get_trainer_exam_attempt', { p_attempt_id: attemptId });
+export async function getTrainerExamAttempt(attemptId: string, token?: string): Promise<TrainerExamAttempt> {
+  const query = supabase.rpc('get_trainer_exam_attempt', { p_attempt_id: attemptId });
+  const { data, error } = await (token ? query.setHeader('Authorization','Bearer '+token) : query);
   if (error) throw error;
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Intento de examen inválido.');
-  return data as unknown as TrainerExamAttempt;
+  const detail=data as unknown as TrainerExamAttempt;
+  if (token && (detail.attempt?.id !== attemptId || detail.exam?.id !== detail.attempt.exam_id || detail.dog?.id !== detail.attempt.dog_id || !Array.isArray(detail.items) || !Array.isArray(detail.results) || detail.items.some(row=>!row.id || row.exam_id!==detail.exam.id) || new Set(detail.items.map(row=>row.id)).size !== detail.items.length || detail.results.some(row=>row.attempt_id!==attemptId || !detail.items.some(item=>item.id===row.exam_item_id)) || new Set(detail.results.map(row=>row.exam_item_id)).size !== detail.results.length)) throw incompleteSnapshotError('Incomplete trainer exam attempt.');
+  return detail;
 }
 
 export async function saveTrainerExamResult(input: {
@@ -614,3 +632,4 @@ export async function reviewTrainerExamAttempt(attemptId: string) {
   if (error) throw error;
   return data;
 }
+

@@ -1,3 +1,5 @@
+import { supabase } from '../lib/supabase';
+import { completeStaffRows } from './offline/verified-staff-read.service';
 import { preregistrationEnabled } from '../constants/preregistrationFeature';
 import { callPreregistrationRpc } from './dog-preregistration.service';
 
@@ -14,11 +16,11 @@ export type StaffPreregisteredRosterRow = {
   totalAttendances: number;
 };
 
-export async function getStaffPreregisteredRoster(date: string): Promise<StaffPreregisteredRosterRow[]> {
+export async function getStaffPreregisteredRoster(date: string, token?: string): Promise<StaffPreregisteredRosterRow[]> {
   if (!preregistrationEnabled) return [];
-  const { data } = await callPreregistrationRpc('get_staff_preregistered_class_roster', {
-    p_class_date: date,
-  });
+  const { data } = token ? { data: await completeStaffRows((from,to) =>
+    supabase.rpc('get_staff_preregistered_class_roster', {p_class_date:date}, {count:'exact'}).order('intake_program_id').range(from,to).setHeader('Authorization','Bearer '+token),
+    row => row.intake_program_id) } : await callPreregistrationRpc('get_staff_preregistered_class_roster', { p_class_date: date });
   if (!Array.isArray(data)) throw new Error('El servidor no devolvió una lista de preinscritos.');
   return data.map((value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -59,3 +61,4 @@ export async function registerStaffPreregisteredAttendance(input: {
     p_attendance_date: input.attendanceDate,
   });
 }
+

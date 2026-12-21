@@ -1,3 +1,4 @@
+import { readCompleteSnapshot, incompleteSnapshotError } from '../utils/complete-snapshot.utils';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../types/database.types';
 
@@ -27,15 +28,15 @@ export type AdminCompetitionExamDetail = {
   structureLocked: boolean;
 };
 
-export async function getAdminCompetitionExamWorkspace(): Promise<AdminCompetitionExamWorkspace> {
+export async function getAdminCompetitionExamWorkspace(token?: string): Promise<AdminCompetitionExamWorkspace> {
   const [seasons, examsResult, itemsResult] = await Promise.all([
-    getAdminCompetitionSeasons(),
-    supabase
+    getAdminCompetitionSeasons(token),
+    token ? readCompleteSnapshot((from,to) => supabase.from('ucapsa_exams').select('*',{count:'exact'}).order('sort_order').order('title').order('id').range(from,to).setHeader('Authorization','Bearer '+token)).then(data=>({data,error:null})) : supabase
       .from('ucapsa_exams')
       .select('*')
       .order('sort_order', { ascending: true })
       .order('title', { ascending: true }),
-    supabase
+    token ? readCompleteSnapshot((from,to) => supabase.from('ucapsa_exam_items').select('id,exam_id,max_points',{count:'exact'}).order('id').range(from,to).setHeader('Authorization','Bearer '+token)).then(data=>({data,error:null})) : supabase
       .from('ucapsa_exam_items')
       .select('id,exam_id,max_points'),
   ]);
@@ -43,6 +44,7 @@ export async function getAdminCompetitionExamWorkspace(): Promise<AdminCompetiti
   if (examsResult.error) throw examsResult.error;
   if (itemsResult.error) throw itemsResult.error;
 
+  if (token && ((examsResult.data ?? []).some(exam => !seasons.some(season => season.id === exam.season_id)) || (itemsResult.data ?? []).some(item => !(examsResult.data ?? []).some(exam => exam.id === item.exam_id)))) throw incompleteSnapshotError('Incomplete exam catalog references.');
   const seasonById = new Map(seasons.map((season) => [season.id, season]));
   const itemStats = (itemsResult.data ?? []).reduce<Record<string, { count: number; maxPoints: number }>>((acc, item) => {
     const current = acc[item.exam_id] ?? { count: 0, maxPoints: 0 };
@@ -63,37 +65,39 @@ export async function getAdminCompetitionExamWorkspace(): Promise<AdminCompetiti
   };
 }
 
-export async function getAdminCompetitionExamDetail(examId: string): Promise<AdminCompetitionExamDetail> {
+export async function getAdminCompetitionExamDetail(examId: string, token?: string): Promise<AdminCompetitionExamDetail> {
   const cleanId = examId.trim();
   if (!cleanId) throw new Error('Falta el examen.');
 
-  const examResult = await supabase
+  const examQuery = supabase
     .from('ucapsa_exams')
     .select('*')
     .eq('id', cleanId)
     .single();
+  const examResult = await (token ? examQuery.setHeader('Authorization','Bearer '+token) : examQuery);
   if (examResult.error) throw examResult.error;
 
   const exam = examResult.data;
   const [seasons, itemsResult, lockedAttemptResult] = await Promise.all([
-    getAdminCompetitionSeasons(),
-    supabase
+    getAdminCompetitionSeasons(token),
+    token ? readCompleteSnapshot((from,to) => supabase.from('ucapsa_exam_items').select('*',{count:'exact'}).eq('exam_id',cleanId).order('sort_order').order('item_number').order('id').range(from,to).setHeader('Authorization','Bearer '+token)).then(data=>({data,error:null})) : supabase
       .from('ucapsa_exam_items')
       .select('*')
       .eq('exam_id', cleanId)
       .order('sort_order', { ascending: true })
       .order('item_number', { ascending: true }),
-    supabase
+    (token ? supabase.from('ucapsa_exam_attempts').select('id').eq('exam_id',cleanId).in('status',['reviewed','published','voided']).limit(1).setHeader('Authorization','Bearer '+token) : supabase
       .from('ucapsa_exam_attempts')
       .select('id')
       .eq('exam_id', cleanId)
       .in('status', ['reviewed', 'published', 'voided'])
-      .limit(1),
+      .limit(1)),
   ]);
 
   if (itemsResult.error) throw itemsResult.error;
   if (lockedAttemptResult.error) throw lockedAttemptResult.error;
 
+  if (token && (exam.id !== cleanId || !seasons.some(season => season.id === exam.season_id) || (itemsResult.data ?? []).some(item => item.exam_id !== cleanId))) throw incompleteSnapshotError('Incomplete exam details.');
   return {
     exam,
     season: seasons.find((season) => season.id === exam.season_id) ?? null,
@@ -228,3 +232,4 @@ export async function deleteCompetitionExamItem(examItemId: string) {
   if (error) throw error;
   return data;
 }
+

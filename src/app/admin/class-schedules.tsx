@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 
@@ -12,11 +12,13 @@ import {
   formatProgramScheduleDetailLabel,
   formatProgramScheduleName,
   getProgramScheduleFromTimeline,
-  getProgramScheduleTimeline,
-  getProgramSchedules,
-  getPrograms,
   sortProgramSchedules,
 } from '../../services/programs.service';
+import { getProtectedScheduleBundle } from '../../services/program-schedules.service';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { useSession } from '../../hooks/useSession';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import type { ProgramCode, ProgramRepeatType, ProgramSchedule, UcapsaProgram } from '../../types/app.types';
 
 type ProgramFilter = 'all' | ProgramCode;
@@ -58,9 +60,6 @@ function programFor(programs: UcapsaProgram[], schedule: ProgramSchedule | null)
 export default function AdminClassSchedulesScreen() {
   const params = useLocalSearchParams<{ date?: string; scheduleId?: string; program?: string; status?: string }>();
   const routeDate = typeof params.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.date) ? params.date : todayKey();
-  const [programs, setPrograms] = useState<UcapsaProgram[]>([]);
-  const [schedules, setSchedules] = useState<ProgramSchedule[]>([]);
-  const [timeline, setTimeline] = useState<ProgramSchedule[]>([]);
   const [filter, setFilter] = useState<ProgramFilter>(params.program === 'puppy' || params.program === 'comandos' ? params.program : 'all');
   const [showAll, setShowAll] = useState(params.status === 'all');
   const [selected, setSelected] = useState<ProgramSchedule | null>(null);
@@ -75,34 +74,17 @@ export default function AdminClassSchedulesScreen() {
   const [changeNote, setChangeNote] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [programResult, scheduleResult, timelineResult] = await Promise.all([
-        getPrograms(),
-        getProgramSchedules(),
-        getProgramScheduleTimeline(),
-      ]);
-      setPrograms(programResult);
-      setSchedules(scheduleResult);
-      setTimeline(timelineResult);
-
-      const routeScheduleId = typeof params.scheduleId === 'string' ? params.scheduleId : '';
-      if (routeScheduleId) {
-        const target = scheduleResult.find((schedule) => schedule.id === routeScheduleId) ?? null;
-        if (target) openEditor(target, routeDate, timelineResult);
-      }
-    } catch (cause) {
-      Alert.alert('No se pudieron cargar horarios', cause instanceof Error ? cause.message : 'Intenta de nuevo.');
-    } finally {
-      setLoading(false);
-    }
-  }, [params.scheduleId, routeDate]);
-
-  useFocusEffect(useCallback(() => { void load(); return undefined; }, [load]));
+  const { isAdmin } = useSession();
+  const fetch = useCallback((token: string) => getProtectedScheduleBundle(token), []);
+  const read = useVerifiedStaffRead('admin-schedule-timeline', 'all', isAdmin, fetch);
+  const { loading, refresh: load, canWrite } = read;
+  const programs = read.data?.programs ?? [];
+  const timeline = read.data?.timeline ?? [];
+  const schedules = (read.data?.bases ?? []).map(base => getProgramScheduleFromTimeline(timeline, base.id, todayKey()) ?? base);
+  useEffect(() => {
+    if (!read.data) setSelected(null);
+  }, [read.data]);
 
   const filtered = useMemo(() => {
     const programById = new Map(programs.map((program) => [program.id, program]));
@@ -141,6 +123,13 @@ export default function AdminClassSchedulesScreen() {
     applyForm(effective);
   }
 
+  useEffect(() => {
+    const target = read.data?.bases.find(item => item.id === params.scheduleId);
+    if (target) openEditor(target, routeDate, read.data?.timeline ?? []);
+    // Only reopen when route or committed data changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [read.data, params.scheduleId, routeDate]);
+
   function changeEffectiveDate(dateKey: string) {
     setEffectiveDate(dateKey);
     setCalendarOpen(false);
@@ -157,7 +146,7 @@ export default function AdminClassSchedulesScreen() {
   }
 
   async function save() {
-    if (!selected) return;
+    if (!selected || !read.isCurrentWrite()) return;
     if (effectiveDate < todayKey()) {
       Alert.alert('Fecha no permitida', 'El historial no se cambia. Elige hoy o una fecha futura.');
       return;
@@ -178,6 +167,7 @@ export default function AdminClassSchedulesScreen() {
         {
           text: 'Aplicar',
           onPress: async () => {
+            if (!read.isCurrentWrite()) return;
             try {
               setSaving(true);
               await changeProgramScheduleFromDate(selected.id, effectiveDate, {
@@ -237,6 +227,8 @@ export default function AdminClassSchedulesScreen() {
         </View>
       </View>
 
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Horarios guardados hace más de 72 h' : 'Horarios guardados'} onRetry={() => void load()} /> : null}
+      {read.error ? <Pressable onPress={() => void load()}><Text style={styles.muted}>No hay horarios verificados. Reintentar</Text></Pressable> : null}
       {loading ? <View style={styles.loading}><ActivityIndicator color={ucapsaBrand.colors.red} /><Text style={styles.muted}>Cargando horarios...</Text></View> : null}
 
       <View style={styles.list}>
@@ -256,9 +248,9 @@ export default function AdminClassSchedulesScreen() {
         })}
       </View>
 
-      {!loading && filtered.length === 0 ? <View style={styles.empty}><Text style={styles.emptyTitle}>Sin horarios</Text><Text style={styles.muted}>No hay horarios para este filtro.</Text></View> : null}
+      {!loading && !read.error && filtered.length === 0 ? <View style={styles.empty}><Text style={styles.emptyTitle}>Sin horarios</Text><Text style={styles.muted}>No hay horarios para este filtro.</Text></View> : null}
 
-      <KeyboardAwareModal visible={Boolean(selected)} onClose={() => setSelected(null)}>
+      <KeyboardAwareModal visible={Boolean(selected && read.data)} onClose={() => setSelected(null)}>
         <Text style={styles.modalKicker}>Horario</Text>
         <Text style={styles.modalTitle}>{selectedProgram?.name ?? 'Clase'} - {formatProgramScheduleName(selected, selectedProgram)}</Text>
         <Text style={styles.modalHint}>Define desde cuando cambia. Todo lo anterior queda igual.</Text>
@@ -345,7 +337,7 @@ export default function AdminClassSchedulesScreen() {
           </View>
         ) : null}
 
-        <Pressable disabled={saving} style={[styles.primaryButton, saving && styles.disabled]} onPress={() => void save()}>
+        <Pressable disabled={saving || !canWrite} style={[styles.primaryButton, (saving || !canWrite) && styles.disabled]} onPress={() => void save()}>
           <Text style={styles.primaryButtonText}>{saving ? 'Guardando...' : 'Aplicar desde esta fecha'}</Text>
         </Pressable>
         <Pressable disabled={saving} style={styles.secondaryButton} onPress={() => setSelected(null)}><Text style={styles.secondaryButtonText}>Cancelar</Text></Pressable>
@@ -423,3 +415,4 @@ const styles = StyleSheet.create({
   secondaryButtonText: { color: ucapsaBrand.colors.surface, fontSize: 13, fontWeight: '900' },
   disabled: { opacity: 0.5 },
 });
+

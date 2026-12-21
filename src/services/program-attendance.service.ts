@@ -1,3 +1,4 @@
+import { readCompleteSnapshot, incompleteSnapshotError } from '../utils/complete-snapshot.utils';
 import { supabase } from '../lib/supabase';
 import type { AttendanceQrCode } from '../types/app.types';
 
@@ -38,10 +39,21 @@ export type RegisterAttendanceFromQrResult = {
 
 export async function getProgramSessionScheduleMap(
   sessionIds: string[],
+  token?: string,
 ): Promise<Record<string, string>> {
   const ids = [...new Set(sessionIds.map((value) => value.trim()).filter(Boolean))];
   if (ids.length === 0) return {};
 
+  if (token) {
+    const entries: [string,string][] = [];
+    for (let i=0;i<ids.length;i+=50) {
+      const chunk = ids.slice(i,i+50);
+      const rows = await readCompleteSnapshot((from,to) => supabase.from('program_sessions').select('id,schedule_id',{count:'exact'}).in('id',chunk).order('id').range(from,to).setHeader('Authorization','Bearer '+token));
+      if (rows.length !== chunk.length || rows.some(row => !chunk.includes(row.id) || !row.schedule_id)) throw incompleteSnapshotError('Incomplete attendance session references.');
+      entries.push(...rows.map(row => [row.id,row.schedule_id] as [string,string]));
+    }
+    return Object.fromEntries(entries);
+  }
   const { data, error } = await supabase
     .from('program_sessions')
     .select('id, schedule_id')
@@ -139,3 +151,4 @@ export async function setProgramEnrollmentAttendanceCount(
     );
   }
 }
+

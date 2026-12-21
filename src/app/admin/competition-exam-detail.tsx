@@ -1,8 +1,12 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { useSession } from '../../hooks/useSession';
+import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
+import { isOfflineDataStale } from '../../utils/offline-freshness';
 import { KeyboardAwareScreen } from '../../components/ui/KeyboardAwareScreen';
 import { ucapsaBrand } from '../../constants/brand';
 import {
@@ -30,45 +34,23 @@ function dateLabel(value: string | null) {
 export default function AdminCompetitionExamDetailScreen() {
   const { examId: examIdParam } = useLocalSearchParams<{ examId?: string | string[] }>();
   const examId = Array.isArray(examIdParam) ? examIdParam[0] ?? '' : examIdParam ?? '';
-  const [detail, setDetail] = useState<AdminCompetitionExamDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [working, setWorking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!examId) {
-      setError('Falta el examen.');
-      setLoading(false);
-      return;
-    }
-    setError(null);
-    try {
-      setDetail(await getAdminCompetitionExamDetail(examId));
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'No se pudo cargar el examen.');
-    } finally {
-      setLoading(false);
-    }
-  }, [examId]);
+  const { isAdmin } = useSession();
+  const fetch = useCallback((token: string) => getAdminCompetitionExamDetail(examId, token), [examId]);
+  const read = useVerifiedStaffRead('admin-exam-detail', examId, isAdmin && Boolean(examId), fetch);
+  const detail = read.data ?? null;
+  const {loading, refreshing, refresh: load, canWrite} = read;
+  const refresh = load;
+  const error = read.error ? 'No hay una copia verificada del examen.' : null;
 
-  useFocusEffect(useCallback(() => {
-    setLoading(true);
-    void load();
-    return undefined;
-  }, [load]));
-
-  async function refresh() {
-    setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
-  }
 
   const totalMax = useMemo(() => (detail?.items ?? []).reduce((sum, item) => sum + Number(item.max_points ?? 0), 0), [detail?.items]);
   const seasonClosed = detail?.season?.status === 'closed';
   const archived = detail?.exam.status === 'archived';
-  const canEditMetadata = Boolean(detail && !seasonClosed && !archived);
-  const canEditStructure = Boolean(detail && !seasonClosed && !detail.structureLocked);
-  const canPublish = Boolean(detail && detail.exam.status === 'draft' && !seasonClosed && detail.items.length > 0);
+  const canEditMetadata = Boolean(canWrite && detail && !seasonClosed && !archived);
+  const canEditStructure = Boolean(canWrite && detail && !seasonClosed && !detail.structureLocked);
+  const canPublish = Boolean(canWrite && detail && detail.exam.status === 'draft' && !seasonClosed && detail.items.length > 0);
 
   function confirmPublish() {
     if (!detail || !canPublish || working) return;
@@ -83,7 +65,7 @@ export default function AdminCompetitionExamDetailScreen() {
   }
 
   async function runPublish() {
-    if (!detail || working) return;
+    if (!read.isCurrentWrite() || !detail || working) return;
     setWorking(true);
     try {
       await publishCompetitionExam(detail.exam.id);
@@ -108,6 +90,7 @@ export default function AdminCompetitionExamDetailScreen() {
   }
 
   async function runDelete(itemId: string) {
+    if (!read.isCurrentWrite()) return;
     setWorking(true);
     try {
       await deleteCompetitionExamItem(itemId);
@@ -121,6 +104,7 @@ export default function AdminCompetitionExamDetailScreen() {
 
   return (
     <KeyboardAwareScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={ucapsaBrand.colors.red} />}>
+      {read.cached ? <OfflineDataNotice label={isOfflineDataStale(read.savedAt) ? 'Examen guardado hace más de 72 h' : 'Examen guardado. Solo consulta.'} onRetry={() => void refresh()} /> : null}
       {loading ? <View style={styles.loadingRow}><ActivityIndicator color={ucapsaBrand.colors.red} /><Text style={styles.muted}>Cargando examen…</Text></View> : null}
       {error ? <View style={styles.errorCard}><Text style={styles.errorTitle}>No se pudo cargar</Text><Text style={styles.muted}>{error}</Text></View> : null}
 
@@ -196,7 +180,7 @@ export default function AdminCompetitionExamDetailScreen() {
               </Pressable>
             ) : null}
             {canPublish ? (
-              <Pressable disabled={working} style={[styles.publishButton, working && styles.disabled]} onPress={confirmPublish}>
+              <Pressable disabled={working || !canWrite} style={[styles.publishButton, working && styles.disabled]} onPress={confirmPublish}>
                 {working ? <ActivityIndicator size="small" color={ucapsaBrand.colors.surface} /> : <MaterialIcons name="publish" size={18} color={ucapsaBrand.colors.surface} />}
                 <Text style={styles.publishButtonText}>Publicar</Text>
               </Pressable>
@@ -304,3 +288,4 @@ const styles = StyleSheet.create({
   itemActions: { flexDirection: 'row', gap: 5 },
   iconButton: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: ucapsaBrand.colors.redSoft },
 });
+

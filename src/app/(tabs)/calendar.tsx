@@ -15,6 +15,8 @@ import { OfflineDataNotice } from '../../components/ui/OfflineDataNotice';
 import { ContextualHelpTip } from '../../components/ui/ContextualHelpTip';
 import { CalendarActivityRing } from '../../components/calendar/CalendarActivityRing';
 import { resolveUcapsaFormat } from '../../constants/ucapsaFormats';
+import { useVerifiedStaffRead } from '../../hooks/useVerifiedStaffRead';
+import { getProtectedAdminProgramWorkspace } from '../../services/program-enrollments.service';
 import { useSession } from '../../hooks/useSession';
 import { useMemberAppearance } from '../../hooks/useMemberAppearance';
 import { getVisibleAnnouncements } from '../../services/announcements.service';
@@ -25,7 +27,7 @@ import { subscribeToForegroundReadRecovery } from '../../services/foreground-rea
 import { getVisibleEventOccurrenceCancellations } from '../../services/event-occurrence-cancellations.service';
 import { getVisibleEvents } from '../../services/events.service';
 import { type CalendarClassesOfflineSnapshot } from '../../services/client-read-cache.service';
-import { formatProgramScheduleDetailLabel, formatProgramScheduleName, getAdminProgramRows, getProgramClassCancellations, getProgramScheduleTimeline, getPrograms } from '../../services/programs.service';
+import { formatProgramScheduleDetailLabel, formatProgramScheduleName, getProgramClassCancellations, getProgramScheduleTimeline, getPrograms } from '../../services/programs.service';
 import { type BasicDog } from '../../services/dogs.service';
 import { readClientPrograms, syncClientPrograms, subscribeClientPrograms } from '../../services/client-programs.repository';
 import { readClientIntroAgenda, subscribeClientIntroAgenda, syncClientIntroAgenda, saveClientIntroAgenda } from '../../services/client-intro-agenda.repository';
@@ -116,7 +118,10 @@ function CalendarContent() {
   const [programs, setPrograms] = useState<UcapsaProgram[]>([]);
   const [programSchedules, setProgramSchedules] = useState<ProgramSchedule[]>([]);
   const [classCancellations, setClassCancellations] = useState<ProgramClassCancellation[]>([]);
-  const [adminProgramRows, setAdminProgramRows] = useState<ProgramEnrollmentWithDetails[]>([]);
+  const fetchAdminRoster=useCallback((token:string)=>getProtectedAdminProgramWorkspace(token),[]);
+  const rosterRead=useVerifiedStaffRead('admin-classes','enrollment-list',isAdmin,fetchAdminRoster);
+  const adminProgramRows=rosterRead.data?.rows ?? [];
+  const adminRosterWarning=rosterRead.error?'Los inscritos por clase no se pudieron actualizar.':null;
   const [clientDogs, setClientDogs] = useState<BasicDog[]>([]);
   const [clientEnrollments, setClientEnrollments] = useState<ProgramEnrollmentWithDetails[]>([]);
   const [introPlans, setIntroPlans] = useState<IntroAgendaPlan[]>([]);
@@ -151,7 +156,6 @@ function CalendarContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [classLoadWarning, setClassLoadWarning] = useState<string | null>(null);
-  const [adminRosterWarning, setAdminRosterWarning] = useState<string | null>(null);
   const [partialLoadWarning, setPartialLoadWarning] = useState<string | null>(null);
   const [usingSavedData, setUsingSavedData] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -178,7 +182,6 @@ function CalendarContent() {
     const isCurrent = () => calendarLoadRun.current === runId;
     setError(null);
     setClassLoadWarning(null);
-    setAdminRosterWarning(null);
     setPartialLoadWarning(null);
     setPracticeLoadWarning(null);
     setUsingSavedData(false);
@@ -190,7 +193,7 @@ function CalendarContent() {
       cacheScope === 'public' ? readPublicCalendar()
         : clientAgenda ? readClientCalendar(cacheScope) : Promise.resolve(null),
       cacheScope === 'public' ? readPublicAnnouncements() : clientAgenda ? readClientAnnouncements(cacheScope) : Promise.resolve(null),
-      cacheScope === 'public' ? readPublicClasses() : clientAgenda ? readClientClassSchedules(cacheScope) : Promise.resolve(null),
+      cacheScope === 'public' || isStaff ? readPublicClasses() : clientAgenda ? readClientClassSchedules(cacheScope) : Promise.resolve(null),
       user && !isAdmin ? getCachedMyPracticeActivity(user.id) : Promise.resolve(null),
     ]);
 
@@ -225,7 +228,7 @@ function CalendarContent() {
     if (cacheScope === 'public' || clientAgenda) setLoading(false);
     if (clientAgenda && !canSync) return;
 
-    const [eventResult, announcementResult, classResult, practiceResult, adminRosterResult] = await Promise.allSettled([
+    const [eventResult, announcementResult, classResult, practiceResult] = await Promise.allSettled([
       cacheScope === 'public'
         ? refreshPublicCalendar().then(snapshot => { if (isCurrent()) setAgendaSavedAt(snapshot.saved_at); return snapshot.data; })
         : clientAgenda
@@ -235,16 +238,13 @@ function CalendarContent() {
       cacheScope === 'public' ? refreshPublicAnnouncements().then(snapshot => { if (isCurrent()) setAnnouncementsSavedAt(snapshot.saved_at); return snapshot.data; })
         : clientAgenda ? syncClientAnnouncements(cacheScope).then(snapshot => snapshot.data)
         : withOperationTimeout(getVisibleAnnouncements(), DEFAULT_READ_TIMEOUT_MS, 'staff-calendar-announcements'),
-      cacheScope === 'public'
+      cacheScope === 'public' || isStaff
           ? refreshPublicClasses().then(snapshot => { if (isCurrent()) setClassesSavedAt(snapshot.saved_at); return snapshot.data; })
           : clientAgenda ? syncClientClassSchedules(cacheScope).then(snapshot => snapshot.data)
           : withOperationTimeout(Promise.all([getPrograms(), getProgramScheduleTimeline(), getProgramClassCancellations()]).then(([programs, schedules, cancellations]) => ({ programs, schedules, cancellations })), DEFAULT_READ_TIMEOUT_MS, 'staff-calendar-classes'),
       user && !isAdmin
         ? withOperationTimeout(getMyPracticeActivity(user.id), DEFAULT_READ_TIMEOUT_MS, 'calendar-practice')
         : Promise.resolve(null),
-      isAdmin
-        ? withOperationTimeout(getAdminProgramRows(), DEFAULT_READ_TIMEOUT_MS, 'calendar-admin-rosters')
-        : Promise.resolve([] as ProgramEnrollmentWithDetails[]),
     ]);
 
     if (!isCurrent()) return;
@@ -264,12 +264,6 @@ function CalendarContent() {
       setClassCancellations(snapshot.cancellations);
 
     }
-    if (adminRosterResult.status === 'fulfilled') {
-      setAdminProgramRows(adminRosterResult.value);
-    } else if (isAdmin) {
-      setAdminRosterWarning('Los inscritos por clase no se pudieron actualizar.');
-    }
-
     if (practiceResult.status === 'fulfilled' && practiceResult.value) {
       setPracticeActivity(practiceResult.value.entries);
       if (practiceResult.value.source !== 'remote' && practiceResult.value.entries.length > 0) {
@@ -492,6 +486,7 @@ function CalendarContent() {
   }
 
   async function onRefresh() {
+    if(isAdmin) void rosterRead.refresh();
     setRefreshing(true);
     try {
       await Promise.all([loadCalendarData(), loadClientClassContext(), rsvp.refresh()]);
@@ -730,6 +725,7 @@ function CalendarContent() {
           </View>
         ) : null}
 
+        {isAdmin && rosterRead.cached ? <OfflineDataNotice label={isOfflineDataStale(rosterRead.savedAt) ? 'Inscritos guardados hace más de 72 h' : 'Inscritos guardados'} onRetry={() => void rosterRead.refresh()} /> : null}
         {isAdmin && adminRosterWarning ? (
           <View style={styles.warningBox}>
             <Text style={styles.warningTitle}>Inscritos no disponibles</Text>
@@ -1044,7 +1040,7 @@ function CalendarContent() {
                           <Text style={[styles.classTitle, { color: isCancelled ? ucapsaBrand.colors.mutedNeutral : theme.title, textDecorationLine: isCancelled ? 'line-through' : 'none' }]}>{title}</Text>
                           <Text style={[styles.classText, { color: isCancelled ? ucapsaBrand.colors.mutedNeutral : theme.text }]}>{detail}</Text>
                           {isCancelled ? <Text style={styles.cancelledText}>Clase cancelada{occurrence.cancellation?.reason ? ` · ${occurrence.cancellation.reason}` : ''}</Text> : null}
-                          <Text style={styles.rosterCount}>{rosterRows.length} inscrito{rosterRows.length === 1 ? '' : 's'} para esta clase</Text>
+                          <Text style={styles.rosterCount}>{rosterRead.data ? rosterRows.length + ' inscrito' + (rosterRows.length === 1 ? '' : 's') + ' para esta clase' : 'Inscritos sin verificar'}</Text>
                           <Text style={[styles.classHint, { color: isCancelled ? ucapsaBrand.colors.red : theme.accent }]}>{rosterState ? 'Ocultar inscritos' : 'Ver inscritos'}</Text>
                         </View>
                         <MaterialIcons name={rosterState ? 'expand-less' : 'expand-more'} size={22} color={isCancelled ? ucapsaBrand.colors.red : theme.accent} />
@@ -1062,7 +1058,7 @@ function CalendarContent() {
                                 onPress={() => setOpenRoster({ occurrenceId: occurrence.id, level })}
                               >
                                 <Text style={[styles.levelChipText, active && styles.levelChipTextActive]}>
-                                  {adminRosterLevelLabel(level)} {count}
+                                  {adminRosterLevelLabel(level)} {rosterRead.data ? count : '—'}
                                 </Text>
                               </Pressable>
                             );
@@ -1074,11 +1070,11 @@ function CalendarContent() {
                         <View style={styles.rosterPanel}>
                           <Text style={styles.rosterHeading}>
                             {occurrence.program?.code === 'comandos'
-                              ? `${adminRosterLevelLabel(rosterState.level)} · ${visibleRoster.length}`
-                              : `Inscritos · ${visibleRoster.length}`}
+                              ? `${adminRosterLevelLabel(rosterState.level)} · ${rosterRead.data ? visibleRoster.length : '—'}`
+                              : `Inscritos · ${rosterRead.data ? visibleRoster.length : '—'}`}
                           </Text>
                           {visibleRoster.length === 0 ? (
-                            <Text style={styles.rosterEmpty}>No hay perros en este grupo para la fecha seleccionada.</Text>
+                            <Text style={styles.rosterEmpty}>{rosterRead.data ? 'No hay perros en este grupo para la fecha seleccionada.' : 'No hay una lista verificada guardada.'}</Text>
                           ) : visibleRoster.map((row) => (
                             <Pressable
                               key={row.enrollmentId}
@@ -1284,3 +1280,4 @@ const styles = StyleSheet.create({
   cancelledText: { color: ucapsaBrand.colors.red, fontSize: 12, fontWeight: '900', marginTop: 4 },
   dayCancelledText: { alignSelf: 'flex-start', overflow: 'hidden', marginTop: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: ucapsaBrand.colors.premiumMuted, color: ucapsaBrand.colors.danger, fontSize: 12, fontWeight: '900', textTransform: 'uppercase' },
 });
+
